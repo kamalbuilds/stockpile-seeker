@@ -1,0 +1,8 @@
+{
+  "name": "shelf-api",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  }
+}

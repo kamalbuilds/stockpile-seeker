@@ -1,0 +1,1185 @@
+{
+ "apple": {
+  "name": "Apple",
+  "symbol": "aapl",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Backpack Securities",
+   "Securitize"
+  ],
+  "brands": [
+   "apple",
+   "iphone",
+   "ipad",
+   "macbook",
+   "airpods",
+   "beats"
+  ]
+ },
+ "nvidia": {
+  "name": "Nvidia",
+  "symbol": "nvda",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Backpack Securities",
+   "Securitize"
+  ],
+  "brands": [
+   "nvidia",
+   "geforce"
+  ]
+ },
+ "tesla": {
+  "name": "Tesla",
+  "symbol": "tsla",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Backpack Securities",
+   "Securitize"
+  ],
+  "brands": [
+   "tesla"
+  ]
+ },
+ "amazon": {
+  "name": "Amazon",
+  "symbol": "amzn",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Backpack Securities",
+   "Securitize"
+  ],
+  "brands": [
+   "amazon",
+   "kindle",
+   "echo",
+   "alexa",
+   "amazon basics",
+   "whole foods"
+  ]
+ },
+ "microsoft": {
+  "name": "Microsoft",
+  "symbol": "msft",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Securitize"
+  ],
+  "brands": [
+   "microsoft",
+   "xbox",
+   "surface"
+  ]
+ },
+ "alphabet-class-a": {
+  "name": "Alphabet Class A",
+  "symbol": "googl",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Backpack Securities",
+   "Securitize"
+  ],
+  "brands": [
+   "google",
+   "pixel",
+   "nest",
+   "fitbit",
+   "chromecast",
+   "youtube"
+  ]
+ },
+ "meta-platforms": {
+  "name": "Meta Platforms",
+  "symbol": "meta",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Backpack Securities",
+   "Securitize"
+  ],
+  "brands": [
+   "meta",
+   "oculus",
+   "meta quest",
+   "ray-ban meta"
+  ]
+ },
+ "netflix": {
+  "name": "Netflix",
+  "symbol": "nflx",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Securitize"
+  ],
+  "brands": [
+   "netflix"
+  ]
+ },
+ "coca-cola": {
+  "name": "Coca-Cola",
+  "symbol": "ko",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance"
+  ],
+  "brands": [
+   "coca-cola",
+   "coca cola",
+   "coke",
+   "sprite",
+   "fanta",
+   "dasani",
+   "minute maid",
+   "smartwater",
+   "powerade",
+   "vitaminwater",
+   "schweppes",
+   "thums up",
+   "limca",
+   "maaza",
+   "costa"
+  ]
+ },
+ "pepsico": {
+  "name": "PepsiCo",
+  "symbol": "pep",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "xStocks"
+  ],
+  "brands": [
+   "pepsi",
+   "pepsico",
+   "lay's",
+   "lays",
+   "doritos",
+   "cheetos",
+   "gatorade",
+   "quaker",
+   "tropicana",
+   "mountain dew",
+   "7up",
+   "7 up",
+   "ruffles",
+   "tostitos",
+   "kurkure",
+   "uncle chipps",
+   "sting",
+   "aquafina"
+  ]
+ },
+ "mcdonald-s": {
+  "name": "McDonald's",
+  "symbol": "mcd",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "xStocks"
+  ],
+  "brands": [
+   "mcdonald's",
+   "mcdonalds"
+  ]
+ },
+ "starbucks": {
+  "name": "Starbucks",
+  "symbol": "sbux",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "xStocks"
+  ],
+  "brands": [
+   "starbucks"
+  ]
+ },
+ "nike": {
+  "name": "Nike",
+  "symbol": "nke",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "Backpack Securities",
+   "xStocks"
+  ],
+  "brands": [
+   "nike",
+   "jordan",
+   "converse"
+  ]
+ },
+ "procter-gamble": {
+  "name": "Procter & Gamble",
+  "symbol": "pg",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "xStocks"
+  ],
+  "brands": [
+   "procter & gamble",
+   "p&g",
+   "tide",
+   "ariel",
+   "gillette",
+   "pampers",
+   "oral-b",
+   "head & shoulders",
+   "pantene",
+   "crest",
+   "vicks",
+   "olay",
+   "old spice",
+   "febreze",
+   "downy",
+   "whisper",
+   "braun",
+   "herbal essences",
+   "always",
+   "charmin",
+   "bounty",
+   "dawn"
+  ]
+ },
+ "unilever": {
+  "name": "Unilever",
+  "symbol": "ul",
+  "type": "stock",
+  "onSolana": false,
+  "issuers": [],
+  "brands": [
+   "unilever",
+   "dove",
+   "lipton",
+   "knorr",
+   "axe",
+   "lynx",
+   "hellmann's",
+   "rexona",
+   "surf excel",
+   "lux",
+   "lifebuoy",
+   "ponds",
+   "pond's",
+   "vaseline",
+   "ben & jerry's",
+   "magnum",
+   "wall's",
+   "kwality wall's",
+   "brooke bond",
+   "horlicks",
+   "sunsilk",
+   "clinic plus",
+   "vim",
+   "rin",
+   "domex",
+   "hindustan unilever"
+  ]
+ },
+ "mondelez-international": {
+  "name": "Mondelez International",
+  "symbol": "mdlz",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "mondelez",
+   "oreo",
+   "cadbury",
+   "milka",
+   "toblerone",
+   "ritz",
+   "trident",
+   "côte d'or",
+   "cote d'or",
+   "5 star",
+   "bournvita",
+   "tang",
+   "halls",
+   "belvita",
+   "chips ahoy",
+   "philadelphia"
+  ]
+ },
+ "general-mills": {
+  "name": "General Mills",
+  "symbol": "gis",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "general mills",
+   "cheerios",
+   "häagen-dazs",
+   "haagen-dazs",
+   "nature valley",
+   "betty crocker",
+   "pillsbury",
+   "yoplait",
+   "old el paso"
+  ]
+ },
+ "colgate-palmolive": {
+  "name": "Colgate-Palmolive",
+  "symbol": "cl",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "colgate",
+   "palmolive",
+   "hill's",
+   "softsoap",
+   "ajax"
+  ]
+ },
+ "kimberly-clark": {
+  "name": "Kimberly-Clark",
+  "symbol": "kmb",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "kimberly-clark",
+   "kleenex",
+   "huggies",
+   "kotex",
+   "scott",
+   "cottonelle"
+  ]
+ },
+ "kenvue": {
+  "name": "Kenvue",
+  "symbol": "kvue",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "kenvue",
+   "listerine",
+   "neutrogena",
+   "tylenol",
+   "band-aid",
+   "johnson's",
+   "aveeno",
+   "clean & clear",
+   "benadryl",
+   "zyrtec",
+   "nicorette"
+  ]
+ },
+ "walmart": {
+  "name": "Walmart",
+  "symbol": "wmt",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance"
+  ],
+  "brands": [
+   "walmart",
+   "great value",
+   "equate",
+   "flipkart"
+  ]
+ },
+ "costco": {
+  "name": "Costco",
+  "symbol": "cost",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "Backpack Securities",
+   "xStocks"
+  ],
+  "brands": [
+   "costco",
+   "kirkland",
+   "kirkland signature"
+  ]
+ },
+ "target": {
+  "name": "Target",
+  "symbol": "tgt",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "target",
+   "up & up",
+   "good & gather"
+  ]
+ },
+ "disney": {
+  "name": "Disney",
+  "symbol": "dis",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "xStocks"
+  ],
+  "brands": [
+   "disney",
+   "marvel",
+   "pixar",
+   "star wars"
+  ]
+ },
+ "sony": {
+  "name": "Sony",
+  "symbol": "6758.t",
+  "type": "stock",
+  "onSolana": false,
+  "issuers": [],
+  "brands": [
+   "sony",
+   "playstation"
+  ]
+ },
+ "intel": {
+  "name": "Intel",
+  "symbol": "intc",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Backpack Securities"
+  ],
+  "brands": [
+   "intel"
+  ]
+ },
+ "amd": {
+  "name": "Advanced Micro Devices",
+  "symbol": "amd",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Backpack Securities"
+  ],
+  "brands": [
+   "amd",
+   "radeon",
+   "ryzen"
+  ]
+ },
+ "qualcomm": {
+  "name": "Qualcomm",
+  "symbol": "qcom",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "xStocks"
+  ],
+  "brands": [
+   "qualcomm",
+   "snapdragon"
+  ]
+ },
+ "dell": {
+  "name": "Dell",
+  "symbol": "dell",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "Backpack Securities",
+   "xStocks"
+  ],
+  "brands": [
+   "dell",
+   "alienware"
+  ]
+ },
+ "logitech-international-s-a": {
+  "name": "Logitech International S.A.",
+  "symbol": "logi",
+  "type": "stock",
+  "onSolana": false,
+  "issuers": [],
+  "brands": [
+   "logitech",
+   "logi"
+  ]
+ },
+ "lululemon": {
+  "name": "Lululemon Athletica",
+  "symbol": "lulu",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Backpack Securities",
+   "xStocks"
+  ],
+  "brands": [
+   "lululemon"
+  ]
+ },
+ "chipotle": {
+  "name": "Chipotle",
+  "symbol": "cmg",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "xStocks"
+  ],
+  "brands": [
+   "chipotle"
+  ]
+ },
+ "yum-brands": {
+  "name": "Yum! Brands",
+  "symbol": "yum",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "kfc",
+   "pizza hut",
+   "taco bell"
+  ]
+ },
+ "domino-s-pizza": {
+  "name": "Domino's Pizza",
+  "symbol": "dpz",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "domino's",
+   "dominos"
+  ]
+ },
+ "anheuser-busch-inbev-sa": {
+  "name": "Anheuser-Busch Inbev SA",
+  "symbol": "bud",
+  "type": "stock",
+  "onSolana": false,
+  "issuers": [],
+  "brands": [
+   "ab inbev",
+   "budweiser",
+   "stella artois",
+   "corona",
+   "beck's",
+   "hoegaarden",
+   "michelob",
+   "leffe"
+  ]
+ },
+ "constellation-brands": {
+  "name": "Constellation Brands",
+  "symbol": "stz",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "modelo",
+   "pacifico"
+  ]
+ },
+ "keurig-dr-pepper": {
+  "name": "Keurig Dr Pepper",
+  "symbol": "kdp",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "keurig",
+   "dr pepper",
+   "canada dry",
+   "snapple",
+   "7up us"
+  ]
+ },
+ "philip-morris": {
+  "name": "Philip Morris",
+  "symbol": "pm",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "philip morris",
+   "marlboro",
+   "iqos",
+   "zyn"
+  ]
+ },
+ "clorox": {
+  "name": "Clorox",
+  "symbol": "clx",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "clorox",
+   "glad",
+   "brita",
+   "burt's bees",
+   "kingsford"
+  ]
+ },
+ "church-dwight": {
+  "name": "Church & Dwight",
+  "symbol": "chd",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "church & dwight",
+   "arm & hammer",
+   "oxiclean",
+   "trojan",
+   "batiste",
+   "waterpik"
+  ]
+ },
+ "tyson-foods": {
+  "name": "Tyson Foods",
+  "symbol": "tsn",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "tyson",
+   "jimmy dean",
+   "hillshire"
+  ]
+ },
+ "hormel-foods-corporation": {
+  "name": "Hormel Foods Corporation",
+  "symbol": "hrl",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "hormel",
+   "spam",
+   "skippy",
+   "planters"
+  ]
+ },
+ "mccormick": {
+  "name": "McCormick",
+  "symbol": "mkc",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "mccormick",
+   "frank's redhot",
+   "french's"
+  ]
+ },
+ "samsung-electronics": {
+  "name": "Samsung Electronics",
+  "symbol": "005930.ks",
+  "type": "stock",
+  "onSolana": false,
+  "issuers": [],
+  "brands": [
+   "samsung",
+   "galaxy"
+  ]
+ },
+ "toyota-motor": {
+  "name": "Toyota Motor",
+  "symbol": "7203.t",
+  "type": "stock",
+  "onSolana": false,
+  "issuers": [],
+  "brands": [
+   "toyota",
+   "lexus"
+  ]
+ },
+ "nintendo": {
+  "name": "Nintendo",
+  "symbol": "7974.t",
+  "type": "stock",
+  "onSolana": false,
+  "issuers": [],
+  "brands": [
+   "nintendo",
+   "switch"
+  ]
+ },
+ "celsius": {
+  "name": "Celsius",
+  "symbol": "celh",
+  "type": "stock",
+  "onSolana": false,
+  "issuers": [],
+  "brands": [
+   "celsius"
+  ]
+ },
+ "diageo-plc": {
+  "name": "Diageo plc",
+  "symbol": "deo",
+  "type": "stock",
+  "onSolana": false,
+  "issuers": [],
+  "brands": [
+   "diageo",
+   "johnnie walker",
+   "guinness",
+   "smirnoff",
+   "baileys",
+   "tanqueray",
+   "captain morgan"
+  ]
+ },
+ "haleon-plc": {
+  "name": "Haleon plc",
+  "symbol": "hln",
+  "type": "stock",
+  "onSolana": false,
+  "issuers": [],
+  "brands": [
+   "haleon",
+   "sensodyne",
+   "panadol",
+   "advil",
+   "centrum",
+   "voltaren",
+   "eno",
+   "crocin",
+   "otrivin"
+  ]
+ },
+ "brown-forman-corporation-class-b": {
+  "name": "Brown-Forman Corporation (Class B)",
+  "symbol": "bf.b",
+  "type": "stock",
+  "onSolana": false,
+  "issuers": [],
+  "brands": [
+   "jack daniel's",
+   "jack daniels",
+   "woodford reserve"
+  ]
+ },
+ "ferrari": {
+  "name": "Ferrari",
+  "symbol": "race",
+  "type": "stock",
+  "onSolana": false,
+  "issuers": [],
+  "brands": [
+   "ferrari"
+  ]
+ },
+ "peloton-interactive": {
+  "name": "Peloton Interactive",
+  "symbol": "pton",
+  "type": "stock",
+  "onSolana": false,
+  "issuers": [],
+  "brands": [
+   "peloton"
+  ]
+ },
+ "oura-pre-ipo": {
+  "name": "Oura (Pre-IPO)",
+  "symbol": "oura",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "PreStocks"
+  ],
+  "brands": [
+   "oura"
+  ]
+ },
+ "jio-pre-ipo": {
+  "name": "Jio (Pre-IPO)",
+  "symbol": "jio",
+  "type": "stock",
+  "onSolana": false,
+  "issuers": [],
+  "brands": [
+   "jio",
+   "reliance jio",
+   "jiofiber"
+  ]
+ },
+ "openai-pre-ipo": {
+  "name": "OpenAI (Pre-IPO)",
+  "symbol": "openai",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Republic",
+   "PreStocks",
+   "Tessera Tokenized Pre-IPO Assets"
+  ],
+  "brands": [
+   "openai",
+   "chatgpt"
+  ]
+ },
+ "spacex": {
+  "name": "SpaceX",
+  "symbol": "spcx",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Backpack Securities",
+   "Securitize"
+  ],
+  "brands": [
+   "spacex",
+   "starlink"
+  ]
+ },
+ "anthropic": {
+  "name": "Anthropic",
+  "symbol": "ant",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance"
+  ],
+  "brands": [
+   "anthropic",
+   "claude"
+  ]
+ },
+ "gold": {
+  "name": "Gold",
+  "symbol": "xau",
+  "type": "commodity",
+  "onSolana": true,
+  "issuers": [
+   "Paxos Global",
+   "Tether",
+   "Matrixdock",
+   "MKS PAMP",
+   "VNX",
+   "Japaul"
+  ],
+  "brands": [
+   "gold"
+  ]
+ },
+ "roblox": {
+  "name": "Roblox",
+  "symbol": "rblx",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Backpack Securities",
+   "xStocks"
+  ],
+  "brands": [
+   "roblox"
+  ]
+ },
+ "spotify": {
+  "name": "Spotify",
+  "symbol": "spot",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance"
+  ],
+  "brands": [
+   "spotify"
+  ]
+ },
+ "uber": {
+  "name": "Uber",
+  "symbol": "uber",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "xStocks"
+  ],
+  "brands": [
+   "uber"
+  ]
+ },
+ "airbnb": {
+  "name": "Airbnb",
+  "symbol": "abnb",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "xStocks"
+  ],
+  "brands": [
+   "airbnb"
+  ]
+ },
+ "coinbase": {
+  "name": "Coinbase",
+  "symbol": "coin",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Backpack Securities"
+  ],
+  "brands": [
+   "coinbase"
+  ]
+ },
+ "robinhood-markets": {
+  "name": "Robinhood Markets",
+  "symbol": "hood",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Backpack Securities"
+  ],
+  "brands": [
+   "robinhood"
+  ]
+ },
+ "gamestop": {
+  "name": "GameStop",
+  "symbol": "gme",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance"
+  ],
+  "brands": [
+   "gamestop"
+  ]
+ },
+ "duolingo": {
+  "name": "Duolingo",
+  "symbol": "duol",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks"
+  ],
+  "brands": [
+   "duolingo"
+  ]
+ },
+ "reddit": {
+  "name": "Reddit",
+  "symbol": "rddt",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "Backpack Securities",
+   "xStocks"
+  ],
+  "brands": [
+   "reddit"
+  ]
+ },
+ "paypal": {
+  "name": "PayPal",
+  "symbol": "pypl",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "xStocks"
+  ],
+  "brands": [
+   "paypal",
+   "venmo"
+  ]
+ },
+ "visa": {
+  "name": "Visa",
+  "symbol": "v",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "xStocks"
+  ],
+  "brands": [
+   "visa"
+  ]
+ },
+ "mastercard": {
+  "name": "Mastercard",
+  "symbol": "ma",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "xStocks",
+   "Backpack Securities"
+  ],
+  "brands": [
+   "mastercard"
+  ]
+ },
+ "johnson-johnson": {
+  "name": "Johnson & Johnson",
+  "symbol": "jnj",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Backpack Securities",
+   "Ondo Finance"
+  ],
+  "brands": [
+   "johnson & johnson"
+  ]
+ },
+ "home-depot": {
+  "name": "Home Depot",
+  "symbol": "hd",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance"
+  ],
+  "brands": [
+   "home depot"
+  ]
+ },
+ "shopify": {
+  "name": "Shopify",
+  "symbol": "shop",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "Backpack Securities"
+  ],
+  "brands": [
+   "shopify"
+  ]
+ },
+ "palantir-technologies": {
+  "name": "Palantir Technologies",
+  "symbol": "pltr",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "Ondo Finance",
+   "xStocks",
+   "Securitize",
+   "Backpack Securities"
+  ],
+  "brands": [
+   "palantir"
+  ]
+ },
+ "microstrategy": {
+  "name": "Strategy",
+  "symbol": "mstr",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Backpack Securities"
+  ],
+  "brands": [
+   "strategy",
+   "microstrategy"
+  ]
+ },
+ "circle-internet-group": {
+  "name": "Circle Internet Group",
+  "symbol": "crcl",
+  "type": "stock",
+  "onSolana": true,
+  "issuers": [
+   "xStocks",
+   "Ondo Finance",
+   "Securitize",
+   "Backpack Securities"
+  ],
+  "brands": [
+   "circle",
+   "usdc"
+  ]
+ }
+}
