@@ -2,7 +2,7 @@
 
 **Your groceries, now in stocks.**
 
-[Demo video](https://github.com/kamalbuilds/stockpile-seeker/releases/download/v0.2.0/stockpile-demo.mp4) · [Android APK](https://github.com/kamalbuilds/stockpile-seeker/releases/download/v0.2.0/stockpile-v0.2.0.apk)
+[Demo video](https://github.com/kamalbuilds/stockpile-seeker/releases/download/v0.2.0/stockpile-demo.mp4) · [Android APK](https://github.com/kamalbuilds/stockpile-seeker/releases/download/v0.3.0/stockpile-v0.3.0.apk)
 
 **Scan what you buy. Own the company that makes it.**
 
