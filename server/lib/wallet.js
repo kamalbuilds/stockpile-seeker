@@ -11,9 +11,14 @@ function mintIndex() {
       .filter(([, c]) => c.onSolana)
       .map(async ([id, c]) => {
         const d = await cg(`/rwas/${id}?tokens=true`, 3_600_000)
-        return (d.tokens || []).filter((t) => t.platforms?.solana).map((t) => [t.platforms.solana, { assetId: id, company: c.name, issuer: t.issuer_details?.name || null }])
+        return (d.tokens || [])
+          .filter((t) => t.platforms?.solana)
+          .map((t) => [t.platforms.solana, { assetId: id, company: c.name, issuer: t.issuer_details?.name || null }])
       }),
-  ).then((rows) => new Map(rows.flat()), (e) => ((index = null), Promise.reject(e)))
+  ).then(
+    (rows) => new Map(rows.flat()),
+    (e) => ((index = null), Promise.reject(e)),
+  )
   return index
 }
 

@@ -12,12 +12,25 @@ async function holders(mint) {
   const [at, count] = list[list.length - 1]
   const weekAgo = at - 7 * 86_400_000
   const base = list.reduce((m, p) => (Math.abs(p[0] - weekAgo) < Math.abs(m[0] - weekAgo) ? p : m), list[0])
-  return { count, baseCount: base[1], baseAt: base[0], change: count - base[1], changePct: ((count - base[1]) / base[1]) * 100, at, series: list.map((p) => p[1]) }
+  return {
+    count,
+    baseCount: base[1],
+    baseAt: base[0],
+    change: count - base[1],
+    changePct: ((count - base[1]) / base[1]) * 100,
+    at,
+    series: list.map((p) => p[1]),
+  }
 }
 
 async function concentration(mint) {
   const j = await cg(`${GT}/tokens/${mint}/top_holders`, 300_000)
-  const hs = j.data.attributes.holders.map((h) => ({ rank: h.rank, address: h.address, label: h.label, pct: num(h.percentage) }))
+  const hs = j.data.attributes.holders.map((h) => ({
+    rank: h.rank,
+    address: h.address,
+    label: h.label,
+    pct: num(h.percentage),
+  }))
   const top10Pct = hs.reduce((s, h) => s + h.pct, 0)
   const read =
     top10Pct >= 90
@@ -30,7 +43,14 @@ async function concentration(mint) {
 
 async function tape(pool) {
   const j = await cg(`${GT}/pools/${pool}/trades`, 20_000)
-  const ts = j.data.map((t) => ({ at: Date.parse(t.attributes.block_timestamp), kind: t.attributes.kind, usd: num(t.attributes.volume_in_usd), price: num(t.attributes.price_to_in_usd) })).sort((a, b) => b.at - a.at)
+  const ts = j.data
+    .map((t) => ({
+      at: Date.parse(t.attributes.block_timestamp),
+      kind: t.attributes.kind,
+      usd: num(t.attributes.volume_in_usd),
+      price: num(t.attributes.price_to_in_usd),
+    }))
+    .sort((a, b) => b.at - a.at)
   if (!ts.length) throw new Error('no trades returned')
   const side = (k) => ts.filter((t) => t.kind === k)
   const sum = (a) => a.reduce((s, t) => s + t.usd, 0)
@@ -55,7 +75,10 @@ async function candles(pool) {
 async function exchanges(id) {
   const j = await cg(`/rwas/${encodeURIComponent(id)}/tickers?depth=true`, 60_000)
   const venues = j.tickers
-    .filter((t) => isSymbol(t.base) && isSymbol(t.target) && !NOT_A_VENUE.has(t.market.identifier) && !t.is_stale && !t.is_anomaly)
+    .filter(
+      (t) =>
+        isSymbol(t.base) && isSymbol(t.target) && !NOT_A_VENUE.has(t.market.identifier) && !t.is_stale && !t.is_anomaly,
+    )
     .map((t) => ({
       venue: t.market.name,
       pair: `${t.base}/${t.target}`,
@@ -114,7 +137,11 @@ async function poolOf(mint) {
   return j.data?.[0]?.relationships?.top_pools?.data?.[0]?.id?.replace(/^solana_/, '')
 }
 
-const part = (fn) => fn().then((data) => ({ ok: true, data }), (e) => ({ ok: false, error: String(e.message || e) }))
+const part = (fn) =>
+  fn().then(
+    (data) => ({ ok: true, data }),
+    (e) => ({ ok: false, error: String(e.message || e) }),
+  )
 
 export async function getInsights({ id, mint, pool, cur }) {
   pool = pool || (await poolOf(mint).catch(() => null))
@@ -129,5 +156,15 @@ export async function getInsights({ id, mint, pool, cur }) {
     part(() => tokenFacts(mint)),
     cur ? part(() => fx(cur)) : Promise.resolve({ ok: false, error: 'no currency requested' }),
   ])
-  return { holders: h, concentration: c, tape: t, candles: k, exchanges: x, smartMoney: s, token: f, fx: fxr, pool: pool || null }
+  return {
+    holders: h,
+    concentration: c,
+    tape: t,
+    candles: k,
+    exchanges: x,
+    smartMoney: s,
+    token: f,
+    fx: fxr,
+    pool: pool || null,
+  }
 }

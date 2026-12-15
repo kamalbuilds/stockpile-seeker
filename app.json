@@ -25,6 +25,7 @@
       "icon": "./assets/expo.icon"
     },
     "name": "Stockpile",
+    "version": "0.3.0",
     "orientation": "portrait",
     "plugins": [
       [
@@ -53,7 +54,8 @@
           "cameraPermission": "Stockpile uses the camera to read product barcodes.",
           "recordAudioAndroid": false
         }
-      ]
+      ],
+      "expo-localization"
     ],
     "scheme": "shelf",
     "slug": "shelf",

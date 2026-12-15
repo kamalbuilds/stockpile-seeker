@@ -37,6 +37,16 @@ A $0.10 USDC buy of Coca-Cola, run through the same path the app uses (Stockpile
 | Per-issuer onchain price, liquidity, volume, decimals | `/onchain/networks/solana/tokens/multi/{mints}` |
 | Brand graph build | `/rwas/list` |
 | Stockpile portfolio prices | `/rwas/{id}` |
+| Holders now and 7 days ago | `/onchain/networks/solana/tokens/{mint}/holders_chart` |
+| Top-10 holder concentration | `/onchain/networks/solana/tokens/{mint}/top_holders` |
+| Live tape: buys vs sells, last trade | `/onchain/networks/solana/pools/{pool}/trades` |
+| 48-hour candles of the Solana token | `/onchain/networks/solana/pools/{pool}/ohlcv/hour?limit=48` |
+| Solana vs exchanges: best venue price, spread, 2% depth | `/rwas/{id}/tickers?depth=true` |
+| Smart money: top traders and realized profit | `/onchain/networks/solana/tokens/{mint}/top_traders` |
+| Token facts: authorities, websites, verification | `/onchain/networks/solana/tokens/{mint}/info` |
+| Prices in the phone's own currency | `/simple/price?ids=usd-coin&vs_currencies={cur}` |
+| Connected wallet's tokenized stocks with PnL | `/onchain/wallets/{address}/pnl?networks=solana` |
+| Discover: most traded tokenized stocks today | `/rwas/markets` |
 
 Every screen that shows CoinGecko data credits CoinGecko with a link.
 
@@ -48,7 +58,7 @@ Every screen that shows CoinGecko data credits CoinGecko with a link.
 
 ## API key handling
 
-The APK holds no API key. All CoinGecko calls go through `server/`, a set of Vercel functions at `https://shelf-api-rose.vercel.app`. The key lives only in the Vercel environment. The proxy only answers fixed routes (`/api/asset`, `/api/lookup`, `/api/search`, `/api/prices`, `/api/catalog`), so it cannot be used as an open CoinGecko relay.
+The APK holds no API key. All CoinGecko calls go through `server/`, a set of Vercel functions at `https://shelf-api-rose.vercel.app`. The key lives only in the Vercel environment. The proxy only answers fixed routes (`/api/asset`, `/api/insights`, `/api/wallet`, `/api/discover`, `/api/lookup`, `/api/search`, `/api/prices`, `/api/catalog`), validates every parameter, isolates each CoinGecko call so one slow endpoint never blanks a screen, so it cannot be used as an open CoinGecko relay.
 
 ## Run it
 

@@ -12,7 +12,10 @@ async function jupiterProbe(mint) {
   if (hit && hit.until > Date.now()) return hit.value
   let value = { routable: false, priceImpactPct: null }
   try {
-    const r = await fetch(`https://lite-api.jup.ag/swap/v1/quote?inputMint=${USDC}&outputMint=${mint}&amount=5000000&slippageBps=100`, { signal: AbortSignal.timeout(5000) })
+    const r = await fetch(
+      `https://lite-api.jup.ag/swap/v1/quote?inputMint=${USDC}&outputMint=${mint}&amount=5000000&slippageBps=100`,
+      { signal: AbortSignal.timeout(5000) },
+    )
     const q = r.ok ? await r.json() : null
     if (q?.outAmount && q.outAmount !== '0') value = { routable: true, priceImpactPct: Number(q.priceImpactPct) * 100 }
   } catch {}
@@ -27,9 +30,15 @@ export async function getAsset(id) {
   const reference = Number(md.current_price) || null
 
   const onchain = sol.length
-    ? (await cg(`/onchain/networks/solana/tokens/multi/${sol.map((t) => t.platforms.solana).join(',')}`, 30_000)).data || []
+    ? (await cg(`/onchain/networks/solana/tokens/multi/${sol.map((t) => t.platforms.solana).join(',')}`, 30_000))
+        .data || []
     : []
-  const byMint = Object.fromEntries(onchain.map((x) => [x.attributes.address, { ...x.attributes, pool: x.relationships?.top_pools?.data?.[0]?.id?.replace(/^solana_/, '') ?? null }]))
+  const byMint = Object.fromEntries(
+    onchain.map((x) => [
+      x.attributes.address,
+      { ...x.attributes, pool: x.relationships?.top_pools?.data?.[0]?.id?.replace(/^solana_/, '') ?? null },
+    ]),
+  )
 
   const issuers = sol
     .map((t) => {
@@ -50,7 +59,11 @@ export async function getAsset(id) {
     })
     .sort((a, b) => b.liquidityUsd - a.liquidityUsd)
 
-  await Promise.all(issuers.filter((i) => i.price && i.liquidityUsd >= MIN_LIQUIDITY_USD).map(async (i) => Object.assign(i, await jupiterProbe(i.mint))))
+  await Promise.all(
+    issuers
+      .filter((i) => i.price && i.liquidityUsd >= MIN_LIQUIDITY_USD)
+      .map(async (i) => Object.assign(i, await jupiterProbe(i.mint))),
+  )
   const liquid = issuers.filter((i) => i.routable)
   const best = liquid.length ? liquid.reduce((a, b) => (b.price < a.price ? b : a)) : null
 
@@ -60,10 +73,17 @@ export async function getAsset(id) {
     const c = await cg(`/rwas/${encodeURIComponent(id)}/market_chart?days=7`, 300_000)
     chart = (c.tokenized_prices || []).map(([t, p]) => [t, Number(p.toFixed(4))])
     const closeAt = lastCloseMs()
-    const nearest = chart.reduce((acc, pt) => (Math.abs(pt[0] - closeAt) < Math.abs((acc?.[0] ?? Infinity) - closeAt) ? pt : acc), null)
+    const nearest = chart.reduce(
+      (acc, pt) => (Math.abs(pt[0] - closeAt) < Math.abs((acc?.[0] ?? Infinity) - closeAt) ? pt : acc),
+      null,
+    )
     if (nearest && Math.abs(nearest[0] - closeAt) <= 90 * 60_000) {
       // Same series on both sides: CoinGecko's all-issuer tokenized price now vs at the close.
-      close = { at: closeAt, price: nearest[1], movePct: reference ? ((reference - nearest[1]) / nearest[1]) * 100 : null }
+      close = {
+        at: closeAt,
+        price: nearest[1],
+        movePct: reference ? ((reference - nearest[1]) / nearest[1]) * 100 : null,
+      }
     }
   }
 
@@ -74,7 +94,12 @@ export async function getAsset(id) {
     type: d.asset_type,
     image: d.image?.large || d.image?.small || null,
     brands: catalog[d.id]?.brands || [],
-    reference: { price: reference, change24hPct: Number(md.price_change_percentage_24h) || null, change7dPct: Number(md.price_change_percentage_7d_in_currency) || null, updatedAt: md.last_updated || null },
+    reference: {
+      price: reference,
+      change24hPct: Number(md.price_change_percentage_24h) || null,
+      change7dPct: Number(md.price_change_percentage_7d_in_currency) || null,
+      updatedAt: md.last_updated || null,
+    },
     session: d.asset_type === 'stock' ? sessionAt(Date.now()) : null,
     close,
     issuers,

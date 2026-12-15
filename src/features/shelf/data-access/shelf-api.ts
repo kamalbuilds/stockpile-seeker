@@ -5,6 +5,7 @@ export interface Issuer {
   symbol: string
   name: string
   mint: string
+  pool: string | null
   decimals: number | null
   price: number | null
   premiumPct: number | null
@@ -29,6 +30,88 @@ export interface Asset {
   minLiquidityUsd: number
   chart: [number, number][]
   issuerCountAllChains: number
+}
+
+export type Part<T> = { ok: true; data: T } | { ok: false; error: string }
+
+export interface Insights {
+  pool: string | null
+  holders: Part<{
+    count: number
+    baseCount: number
+    baseAt: number
+    change: number
+    changePct: number
+    at: number
+    series: number[]
+  }>
+  concentration: Part<{
+    top10Pct: number
+    top1Pct: number | null
+    top: { rank: number; address: string; label: string | null; pct: number }[]
+    read: string
+  }>
+  tape: Part<{
+    trades: number
+    buys: number
+    sells: number
+    buyUsd: number
+    sellUsd: number
+    spanHours: number
+    lastTradeAt: number
+    last: { at: number; kind: 'buy' | 'sell'; usd: number; price: number }[]
+  }>
+  candles: Part<[number, number, number, number, number, number][]>
+  exchanges: Part<{
+    venues: number
+    best: { venue: string; pair: string; price: number; spreadPct: number | null; depthUsd: number; volumeUsd: number }
+  }>
+  smartMoney: Part<{ traders: number; inProfit: number; exited: number; biggestPnlUsd: number; totalPnlUsd: number }>
+  token: Part<{
+    name: string
+    freezeAuthority: string | null
+    mintAuthority: string | null
+    websites: string[]
+    twitter: string | null
+    verified: boolean
+    score: number | null
+    note: string
+  }>
+  fx: Part<{ cur: string; rate: number }>
+}
+
+export interface WalletHolding {
+  mint: string
+  symbol: string
+  decimals: number
+  assetId: string
+  company: string
+  issuer: string | null
+  price: number | null
+  avgBuyUsd: number
+  boughtQty: number
+  soldQty: number
+  realizedPnlUsd: number
+  unrealizedPnlUsd: number | null
+}
+
+export interface WalletPnl {
+  address: string
+  holdings: WalletHolding[]
+  realizedPnlUsd: number
+  unrealizedPnlUsd: number
+}
+
+export interface DiscoverAsset {
+  id: string
+  name: string
+  symbol: string
+  type: string
+  image: string | null
+  price: number
+  change24hPct: number | null
+  volumeUsd: number
+  brands: string[]
 }
 
 export interface Company {
@@ -68,5 +151,11 @@ export const shelfApi = {
   lookup: (code: string) => get<Lookup>(`/api/lookup?code=${encodeURIComponent(code)}`),
   search: (q: string) => get<{ results: Company[] }>(`/api/search?q=${encodeURIComponent(q)}`),
   catalog: () => get<{ companies: Company[] }>('/api/catalog'),
+  insights: (id: string, mint: string, pool: string | null, cur: string | null) =>
+    get<Insights>(
+      `/api/insights?id=${encodeURIComponent(id)}&mint=${mint}${pool ? `&pool=${pool}` : ''}${cur ? `&cur=${cur.toLowerCase()}` : ''}`,
+    ),
+  wallet: (address: string) => get<WalletPnl>(`/api/wallet?address=${address}`),
+  discover: () => get<{ assets: DiscoverAsset[] }>('/api/discover'),
   prices: (ids: string[]) => get<{ prices: Record<string, number | null> }>(`/api/prices?ids=${ids.join(',')}`),
 }
