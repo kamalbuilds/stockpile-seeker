@@ -44,7 +44,7 @@ export async function executeBuy(wallet: Wallet, owner: string, q: Quote): Promi
       quoteResponse: q,
       userPublicKey: owner,
       dynamicComputeUnitLimit: true,
-      prioritizationFeeLamports: 'auto',
+      prioritizationFeeLamports: { priorityLevelWithMaxLamports: { maxLamports: 20000, priorityLevel: 'medium' } },
     }),
   })
   const body = await res.json()

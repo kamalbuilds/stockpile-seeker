@@ -16,6 +16,14 @@ Every Solana version of the stock gets compared side by side. Shelf picks the on
 6. **Buy.** Jupiter builds the swap (pay with USDC or SOL). Your wallet signs it through Mobile Wallet Adapter. Shelf then polls mainnet until the transaction is confirmed.
 7. **Your shelf.** Every scan is saved with the price at the moment you scanned it. The Shelf tab shows what $5 in each scanned brand would be worth now.
 
+## Live on mainnet
+
+A $0.10 USDC buy of Coca-Cola, run through the same path the app uses (Shelf API picks the issuer, Jupiter quotes and builds the swap, the wallet signs, Shelf polls until confirmed), finalized on Solana mainnet:
+
+- Transaction: [62qwVFi5…GtfT](https://solscan.io/tx/62qwVFi5yWC62TnWL9ELNj6jpixfG7d4KEAG7nQuaEW2YpGW28kecqGYw2d174sGkUJKyQSvMT6GKVJdUtTtGfT)
+- Received: 0.00107017 KOx (xStocks) for 0.10 USDC
+- Reproduce: `node scripts/proof-buy.mjs <keypair.json> coca-cola 0.1`
+
 ## How CoinGecko API is used
 
 | Feature | Endpoint |
