@@ -29,7 +29,7 @@ export async function getAsset(id) {
   const onchain = sol.length
     ? (await cg(`/onchain/networks/solana/tokens/multi/${sol.map((t) => t.platforms.solana).join(',')}`, 30_000)).data || []
     : []
-  const byMint = Object.fromEntries(onchain.map((x) => [x.attributes.address, x.attributes]))
+  const byMint = Object.fromEntries(onchain.map((x) => [x.attributes.address, { ...x.attributes, pool: x.relationships?.top_pools?.data?.[0]?.id?.replace(/^solana_/, '') ?? null }]))
 
   const issuers = sol
     .map((t) => {
@@ -40,6 +40,7 @@ export async function getAsset(id) {
         symbol: a.symbol || t.symbol.toUpperCase(),
         name: t.name,
         mint: t.platforms.solana,
+        pool: a.pool ?? null,
         decimals: a.decimals ?? null,
         price,
         premiumPct: price && reference ? ((price - reference) / reference) * 100 : null,
