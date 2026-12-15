@@ -22,27 +22,33 @@ function mintIndex() {
   return index
 }
 
-export async function getWallet(address) {
-  const [idx, pnl] = await Promise.all([mintIndex(), cg(`/onchain/wallets/${address}/pnl?networks=solana`, 60_000)])
-  const stats = (pnl.data?.attributes?.token_stats || []).filter((t) => idx.has(t.address))
-  const prices = {}
-  for (let i = 0; i < stats.length; i += 30) {
-    const mints = stats.slice(i, i + 30).map((t) => t.address)
-    const j = await cg(`/onchain/networks/solana/tokens/multi/${mints.join(',')}`, 30_000)
-    for (const d of j.data || []) prices[d.attributes.address] = num(d.attributes.price_usd)
+// held: mints the wallet's token accounts report, so tokens that arrived by transfer (no swap history, no cost basis) still show.
+export async function getWallet(address, held = []) {
+  const noHistory = (e) => (/ 404 /.test(e.message) ? { data: { attributes: { token_stats: [] } } } : Promise.reject(e))
+  const [idx, pnl] = await Promise.all([mintIndex(), cg(`/onchain/wallets/${address}/pnl?networks=solana`, 60_000).catch(noHistory)])
+  const stats = new Map((pnl.data?.attributes?.token_stats || []).filter((t) => idx.has(t.address)).map((t) => [t.address, t]))
+  const mints = [...new Set([...stats.keys(), ...held.filter((m) => idx.has(m))])]
+  const live = {}
+  for (let i = 0; i < mints.length; i += 30) {
+    const j = await cg(`/onchain/networks/solana/tokens/multi/${mints.slice(i, i + 30).join(',')}`, 30_000)
+    for (const d of j.data || []) live[d.attributes.address] = d.attributes
   }
-  const holdings = stats.map((t) => ({
-    mint: t.address,
-    symbol: t.symbol,
-    decimals: t.decimals,
-    ...idx.get(t.address),
-    price: prices[t.address] || null,
-    avgBuyUsd: num(t.average_buy_price_usd),
-    boughtQty: num(t.total_buy_token_amount),
-    soldQty: num(t.total_sell_token_amount),
-    realizedPnlUsd: num(t.realized_pnl_usd),
-    unrealizedPnlUsd: t.unrealized_pnl_usd == null ? null : num(t.unrealized_pnl_usd),
-  }))
+  const holdings = mints.map((mint) => {
+    const t = stats.get(mint)
+    const a = live[mint] || {}
+    return {
+      mint,
+      symbol: t?.symbol || a.symbol,
+      decimals: t?.decimals ?? a.decimals,
+      ...idx.get(mint),
+      price: num(a.price_usd) || null,
+      avgBuyUsd: t ? num(t.average_buy_price_usd) : null,
+      boughtQty: t ? num(t.total_buy_token_amount) : 0,
+      soldQty: t ? num(t.total_sell_token_amount) : 0,
+      realizedPnlUsd: t ? num(t.realized_pnl_usd) : 0,
+      unrealizedPnlUsd: t && t.unrealized_pnl_usd != null ? num(t.unrealized_pnl_usd) : null,
+    }
+  })
   return {
     address,
     holdings,

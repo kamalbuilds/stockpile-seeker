@@ -96,6 +96,10 @@ assert.ok(
   wallet.holdings.every((x) => x.assetId) && !wallet.holdings.some((x) => x.symbol === 'USDC'),
   'only catalog stocks, no USDC',
 )
+const FW = 'D6qmg2xRab2eMs6yj39Rt8raJKcdboNp2r7YHyksnuQB' // never swapped, holds KOx by transfer
+const noSwaps = await getWallet(FW, [KO.mint, 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'])
+assert.equal(noSwaps.holdings.length, 1, 'transferred stock shows without swap history, USDC filtered')
+assert.ok(noSwaps.holdings[0].mint === KO.mint && noSwaps.holdings[0].avgBuyUsd === null && noSwaps.holdings[0].price > 50, 'no cost basis is null, not zero')
 const disc = await getDiscover()
 assert.ok(
   disc.length >= 5 &&

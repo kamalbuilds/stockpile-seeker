@@ -88,7 +88,7 @@ export interface WalletHolding {
   company: string
   issuer: string | null
   price: number | null
-  avgBuyUsd: number
+  avgBuyUsd: number | null
   boughtQty: number
   soldQty: number
   realizedPnlUsd: number
@@ -155,7 +155,7 @@ export const shelfApi = {
     get<Insights>(
       `/api/insights?id=${encodeURIComponent(id)}&mint=${mint}${pool ? `&pool=${pool}` : ''}${cur ? `&cur=${cur.toLowerCase()}` : ''}`,
     ),
-  wallet: (address: string) => get<WalletPnl>(`/api/wallet?address=${address}`),
+  wallet: (address: string, held: string[]) => get<WalletPnl>(`/api/wallet?address=${address}&held=${held.join(',')}`),
   discover: () => get<{ assets: DiscoverAsset[] }>('/api/discover'),
   prices: (ids: string[]) => get<{ prices: Record<string, number | null> }>(`/api/prices?ids=${ids.join(',')}`),
 }

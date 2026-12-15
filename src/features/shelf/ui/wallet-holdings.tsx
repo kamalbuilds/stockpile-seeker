@@ -15,7 +15,8 @@ export function WalletHoldings() {
   const q = useQuery({
     enabled: !!owner,
     queryFn: async () => {
-      const [pnl, bal] = await Promise.all([shelfApi.wallet(owner!), tokenBalances(owner!).catch(() => null)])
+      const bal = await tokenBalances(owner!).catch(() => null)
+      const pnl = await shelfApi.wallet(owner!, bal ? Object.keys(bal).filter((m) => bal[m] > 0) : [])
       return { pnl, bal }
     },
     queryKey: ['wallet-pnl', owner],
@@ -35,7 +36,7 @@ export function WalletHoldings() {
   }
   const rows = (q.data?.pnl.holdings ?? []).map((h) => {
     const qty = q.data?.bal ? (q.data.bal[h.mint] ?? 0) : Math.max(0, h.boughtQty - h.soldQty)
-    return { h, qty, value: h.price ? qty * h.price : null, cost: qty * h.avgBuyUsd }
+    return { h, qty, value: h.price ? qty * h.price : null, cost: h.avgBuyUsd == null ? null : qty * h.avgBuyUsd }
   })
   const held = rows.filter((r) => r.qty > 0)
   const total = held.reduce((s, r) => s + (r.value ?? 0), 0)
@@ -56,7 +57,7 @@ export function WalletHoldings() {
         <Text className="text-3xl font-bold text-neutral-900 dark:text-white">{usd(total, total < 1 ? 4 : 2)}</Text>
       ) : null}
       {held.map(({ h, qty, value, cost }) => {
-        const gain = value != null ? value - cost : null
+        const gain = value != null && cost != null ? value - cost : null
         return (
           <Pressable
             key={h.mint}
@@ -68,7 +69,7 @@ export function WalletHoldings() {
                 {h.company} <Text className="font-normal text-neutral-500">· {h.symbol}</Text>
               </Text>
               <Text className="text-xs text-neutral-500">
-                {qty.toFixed(6)} held · avg cost {usd(h.avgBuyUsd)}
+                {qty.toFixed(6)} held · {h.avgBuyUsd == null ? 'received by transfer, no cost basis' : `avg cost ${usd(h.avgBuyUsd)}`}
               </Text>
             </View>
             <View className="items-end">
@@ -77,8 +78,8 @@ export function WalletHoldings() {
               </Text>
               <Text className={(gain ?? 0) >= 0 ? 'text-xs text-emerald-600' : 'text-xs text-rose-500'}>
                 {gain != null
-                  ? `${gain >= 0 ? '+' : '-'}${usd(Math.abs(gain), 4)} (${pct(cost > 0 ? (gain / cost) * 100 : null)})`
-                  : 'n/a'}
+                  ? `${gain >= 0 ? '+' : '-'}${usd(Math.abs(gain), 4)} (${pct(cost != null && cost > 0 ? (gain / cost) * 100 : null)})`
+                  : 'cost basis n/a'}
               </Text>
             </View>
           </Pressable>
