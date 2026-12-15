@@ -135,7 +135,7 @@ type BuyState =
 
 function BuyPanel({ asset, issuer }: { asset: Asset; issuer: Issuer }) {
   const wallet = useMobileWallet()
-  const [amount, setAmount] = useState(5)
+  const [amount, setAmount] = useState(1)
   const [payWith, setPayWith] = useState<PayWith>('USDC')
   const [st, setSt] = useState<BuyState>({ s: 'idle' })
   const decimals = issuer.decimals ?? 0
@@ -167,8 +167,8 @@ function BuyPanel({ asset, issuer }: { asset: Asset; issuer: Issuer }) {
     <Card className="gap-3 p-4">
       <Text className="text-lg font-bold text-neutral-900 dark:text-white">Own a slice of {asset.name}</Text>
       <View className="flex-row gap-2">
-        {[5, 10, 25].map((n) => (
-          <Chip key={n} color={amount === n ? 'accent' : 'default'} onPress={() => { setAmount(n); setSt({ s: 'idle' }) }} variant={amount === n ? 'primary' : 'secondary'}>{`$${n}`}</Chip>
+        {[0.1, 1, 5, 25].map((n) => (
+          <Chip key={n} color={amount === n ? 'accent' : 'default'} onPress={() => { setAmount(n); setSt({ s: 'idle' }) }} variant={amount === n ? 'primary' : 'secondary'}>{n < 1 ? `$${n.toFixed(2)}` : `$${n}`}</Chip>
         ))}
         <View className="flex-1" />
         {(['USDC', 'SOL'] as const).map((p) => (
@@ -188,12 +188,15 @@ function BuyPanel({ asset, issuer }: { asset: Asset; issuer: Issuer }) {
         </Pressable>
       ) : null}
       {st.s === 'error' ? <Text className="text-sm text-rose-500">{st.message}</Text> : null}
+      {wallet.account ? (
+        <Text selectable className="text-xs text-neutral-500">Paying from {wallet.account.address}</Text>
+      ) : null}
 
       {st.s === 'quoted' ? (
         <Button onPress={() => void buy(st.q)}>{wallet.account ? `Sign and buy ${issuer.symbol}` : 'Connect wallet and buy'}</Button>
       ) : (
         <Button isDisabled={busy} onPress={() => void getQuote()}>
-          {busy ? (st.s === 'quoting' ? 'Getting best route…' : 'Waiting for wallet…') : `Buy $${amount} of ${issuer.symbol}`}
+          {busy ? (st.s === 'quoting' ? 'Getting best route…' : 'Waiting for wallet…') : `Buy $${amount < 1 ? amount.toFixed(2) : amount} of ${issuer.symbol}`}
         </Button>
       )}
       <Text className="text-xs text-neutral-500">Routed by Jupiter, signed in your wallet through Mobile Wallet Adapter. Mainnet. Tokenized stocks are not available to US persons.</Text>

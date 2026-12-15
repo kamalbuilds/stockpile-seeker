@@ -36,6 +36,7 @@ export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: 
 type Wallet = ReturnType<typeof useMobileWallet>
 
 export async function executeBuy(wallet: Wallet, owner: string, q: Quote): Promise<string> {
+  console.log('[shelf] swap owner', owner)
   const res = await fetch(`${JUP}/swap`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
