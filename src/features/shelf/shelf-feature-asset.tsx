@@ -77,7 +77,7 @@ function SessionStrip({ asset, best }: { asset: Asset; best: Issuer | null }) {
       </View>
       {asset.close ? (
         <Text className="text-sm text-neutral-500">
-          {best ? best.symbol : asset.symbol} has moved {pct(asset.close.movePct)} since the {closeLabel(asset.close.at)} close ({usd(asset.close.price)}).
+          Tokenized {asset.symbol} has moved {pct(asset.close.movePct)} since the {closeLabel(asset.close.at)} close ({usd(asset.close.price)}).
           You can buy it right now, hours before any broker opens.
         </Text>
       ) : null}
@@ -151,9 +151,10 @@ function BuyPanel({ asset, issuer }: { asset: Asset; issuer: Issuer }) {
 
   async function buy(q: Quote) {
     try {
-      if (!wallet.account) await wallet.connect()
+      // connect() resolves the fresh account; wallet.account in this closure is still the pre-connect value.
+      const account = wallet.account ?? (await wallet.connect())
       setSt({ s: 'signing', q })
-      const sig = await executeBuy(wallet, q)
+      const sig = await executeBuy(wallet, account.address, q)
       setSt({ s: 'confirming', sig })
       setSt({ s: 'done', sig, status: await confirmSignature(sig) })
     } catch (e) {

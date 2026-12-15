@@ -9,7 +9,7 @@ Every Solana version of the stock gets compared side by side. Shelf picks the on
 ## What happens when you scan
 
 1. **Barcode to product.** The camera reads EAN/UPC codes. The product comes from Open Food Facts, Open Beauty Facts, Open Products Facts or UPCitemdb.
-2. **Product to company.** A brand graph maps more than 400 brand names to 76 listed companies, for example Sprite to Coca-Cola, Cadbury to Mondelez and Gatorade to PepsiCo. 62 of those companies have tokenized stock on Solana.
+2. **Product to company.** A brand graph maps 296 brand names to 76 companies, for example Sprite to Coca-Cola, Cadbury to Mondelez and Gatorade to PepsiCo. 62 of those companies have tokenized stock on Solana (checked against `/rwas/{id}?tokens=true`).
 3. **Company to tokenized stock.** CoinGecko's RWA endpoints list every issuer's token for that company: xStocks, Ondo, Backpack Securities, Securitize and the pre-IPO issuers.
 4. **Issuer comparison.** For each Solana token, Shelf shows the onchain price, the premium or discount against the all-issuer price, pool liquidity, 24h volume and a live $5 Jupiter route probe with its price impact.
 5. **Wall Street is closed, Solana isn't.** Outside NYSE hours, Shelf shows how far the token has moved since the last 4:00 PM ET close, so you can act hours before a broker opens.

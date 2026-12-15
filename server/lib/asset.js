@@ -61,8 +61,8 @@ export async function getAsset(id) {
     const closeAt = lastCloseMs()
     const nearest = chart.reduce((acc, pt) => (Math.abs(pt[0] - closeAt) < Math.abs((acc?.[0] ?? Infinity) - closeAt) ? pt : acc), null)
     if (nearest && Math.abs(nearest[0] - closeAt) <= 90 * 60_000) {
-      const now = best?.price ?? reference
-      close = { at: closeAt, price: nearest[1], movePct: now ? ((now - nearest[1]) / nearest[1]) * 100 : null }
+      // Same series on both sides: CoinGecko's all-issuer tokenized price now vs at the close.
+      close = { at: closeAt, price: nearest[1], movePct: reference ? ((reference - nearest[1]) / nearest[1]) * 100 : null }
     }
   }
 

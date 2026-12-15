@@ -35,14 +35,13 @@ export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: 
 
 type Wallet = ReturnType<typeof useMobileWallet>
 
-export async function executeBuy(wallet: Wallet, q: Quote): Promise<string> {
-  if (!wallet.account) throw new Error('Connect a wallet first')
+export async function executeBuy(wallet: Wallet, owner: string, q: Quote): Promise<string> {
   const res = await fetch(`${JUP}/swap`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       quoteResponse: q,
-      userPublicKey: wallet.account.address,
+      userPublicKey: owner,
       dynamicComputeUnitLimit: true,
       prioritizationFeeLamports: 'auto',
     }),
