@@ -7,9 +7,14 @@
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
-      "package": "com.anonymous.seeker_app",
-      "predictiveBackGestureEnabled": false
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
+      "package": "com.kamalbuilds.shelf",
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
     },
     "experiments": {
       "reactCompiler": true,
@@ -19,7 +24,7 @@
     "ios": {
       "icon": "./assets/expo.icon"
     },
-    "name": "Seeker App",
+    "name": "Shelf",
     "orientation": "portrait",
     "plugins": [
       [
@@ -41,10 +46,17 @@
         }
       ],
       "expo-status-bar",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Shelf uses the camera to read product barcodes.",
+          "recordAudioAndroid": false
+        }
+      ]
     ],
-    "scheme": "seeker-app",
-    "slug": "seeker-app",
+    "scheme": "shelf",
+    "slug": "shelf",
     "userInterfaceStyle": "automatic",
     "web": {
       "favicon": "./assets/images/favicon.png",

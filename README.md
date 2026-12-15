@@ -1,63 +1,55 @@
-# seeker-app
+# Shelf
 
-This is an [Expo](https://expo.dev) development-client app template for Solana Mobile wallets. It uses
-[@solana/kit](https://www.solanakit.com/) and [@wallet-ui/react-native-kit](https://wallet-ui.dev/) to connect to a
-mobile wallet, read account state, and run example wallet actions.
+**Scan what you buy. Own the company that makes it.**
 
-## Technologies
+Shelf is a native Android app for Solana Seeker. Point the camera at the barcode on a Coke can, a bag of Doritos or a box of Tide. Shelf reads the barcode, works out which listed company makes that product, and opens that company's tokenized stock on Solana. Then you can buy $5 of it, signed in your own wallet.
 
-- [@solana/kit](https://www.solanakit.com/)
-- [@wallet-ui/react-native-kit](https://wallet-ui.dev/)
-- [Expo](https://expo.dev)
-- [HeroUI Native](https://heroui.com/docs/native)
-- [Uniwind](https://uniwind.dev/) (Tailwind CSS for React Native)
+Every Solana version of the stock gets compared side by side. Shelf picks the one with real liquidity, a live Jupiter route and the lowest price.
 
-## Included wallet flows
+## What happens when you scan
 
-- Connect and disconnect a mobile wallet.
-- Read the connected account balance and recent activity for the selected cluster.
-- Show the connected wallet's primary `.skr` domain and a "Seeker verified" badge when it holds a Seeker Genesis Token.
-- Sign a message with the connected account.
-- Sign a memo transaction.
-- Sign a Solana Sign-In payload.
-- Sign and submit a memo transaction after checking the connected account can pay the transaction fee.
+1. **Barcode to product.** The camera reads EAN/UPC codes. The product comes from Open Food Facts, Open Beauty Facts, Open Products Facts or UPCitemdb.
+2. **Product to company.** A brand graph maps more than 400 brand names to 76 listed companies, for example Sprite to Coca-Cola, Cadbury to Mondelez and Gatorade to PepsiCo. 62 of those companies have tokenized stock on Solana.
+3. **Company to tokenized stock.** CoinGecko's RWA endpoints list every issuer's token for that company: xStocks, Ondo, Backpack Securities, Securitize and the pre-IPO issuers.
+4. **Issuer comparison.** For each Solana token, Shelf shows the onchain price, the premium or discount against the all-issuer price, pool liquidity, 24h volume and a live $5 Jupiter route probe with its price impact.
+5. **Wall Street is closed, Solana isn't.** Outside NYSE hours, Shelf shows how far the token has moved since the last 4:00 PM ET close, so you can act hours before a broker opens.
+6. **Buy.** Jupiter builds the swap (pay with USDC or SOL). Your wallet signs it through Mobile Wallet Adapter. Shelf then polls mainnet until the transaction is confirmed.
+7. **Your shelf.** Every scan is saved with the price at the moment you scanned it. The Shelf tab shows what $5 in each scanned brand would be worth now.
 
-## Get started
+## How CoinGecko API is used
 
-1. Install dependencies.
+| Feature | Endpoint |
+|---|---|
+| Company, issuers and Solana mints | `/rwas/{id}?tokens=true&tokenized_market_data=true` |
+| 7-day chart and last NYSE close | `/rwas/{id}/market_chart?days=7` |
+| Per-issuer onchain price, liquidity, volume, decimals | `/onchain/networks/solana/tokens/multi/{mints}` |
+| Brand graph build | `/rwas/list` |
+| Shelf portfolio prices | `/rwas/{id}` |
 
-   ```bash
-   npm install
-   ```
+Every screen that shows CoinGecko data credits CoinGecko with a link.
 
-2. Build and run the Android development client.
+## How Solana Mobile is used
 
-   ```bash
-   npm run android
-   ```
+- Built from the official `expo-kit-wallet` template (`npx solana-mobile@latest create`).
+- Mobile Wallet Adapter handles connect and `signAndSendTransaction` for Jupiter swaps on mainnet.
+- The wallet tab shows the user's .skr domain and a Seeker Genesis Token badge.
 
-This template depends on native modules and `expo-dev-client`, so use a development build instead of Expo Go.
+## API key handling
 
-You can start developing by editing the files inside the `src` directory. Expo Router routes live in `src/app`, and
-feature code lives in `src/features`.
+The APK holds no API key. All CoinGecko calls go through `server/`, a set of Vercel functions at `https://shelf-api-rose.vercel.app`. The key lives only in the Vercel environment. The proxy only answers fixed routes (`/api/asset`, `/api/lookup`, `/api/search`, `/api/prices`, `/api/catalog`), so it cannot be used as an open CoinGecko relay.
 
-## Wallet and network notes
+## Run it
 
-- Devnet and Testnet have default RPC URLs. Localhost and Mainnet are disabled until you add an RPC URL in
-  Settings > Cluster.
-- The `.skr` domain and Seeker Genesis Token lookups always read from mainnet through the public
-  `https://api.mainnet-beta.solana.com` RPC, whichever cluster is selected.
-- The app asks the selected mobile wallet to approve connection, message signing, sign-in, transaction signing, and
-  transaction submission requests.
-- The sign-and-send demo creates a Memo Program transaction with the text entered in the app. It checks the wallet
-  balance for the estimated fee before submitting.
+```bash
+npm install
+npx expo prebuild -p android
+cd android && ./gradlew assembleRelease   # needs JDK 17
+```
 
-## Learn more
+Server:
 
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Solana documentation](https://solana.com/docs): Learn how to build on Solana.
-- [Solana Kit documentation](https://www.solanakit.com/): Learn how to use the JavaScript SDK for Solana.
-- [Uniwind documentation](https://uniwind.dev/): Learn how to style your app with Tailwind CSS.
-- [Wallet UI documentation](https://wallet-ui.dev/): Learn how to build wallet-enabled Solana apps on web and mobile.
+```bash
+cd server
+COINGECKO_API_KEY=... node check.mjs      # self-check against live data
+vercel deploy --prod                      # set COINGECKO_API_KEY in the Vercel project
+```
