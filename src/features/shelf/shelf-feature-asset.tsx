@@ -90,7 +90,7 @@ function Verdict({ asset, best }: { asset: Asset; best: Issuer | null }) {
   const priciest = skipped.reduce<Issuer | null>((m, i) => ((i.premiumPct ?? -1e9) > (m?.premiumPct ?? -1e9) ? i : m), null)
   return (
     <Card className="gap-2 border border-emerald-500/40 p-4">
-      <Text className="text-xs font-semibold uppercase tracking-wider text-emerald-600">Shelf verdict</Text>
+      <Text className="text-xs font-semibold uppercase tracking-wider text-emerald-600">Stockpile verdict</Text>
       {best ? (
         <Text className="text-base text-neutral-900 dark:text-white">
           Buy <Text className="font-bold">{best.symbol}</Text> from {best.issuer}: {usd(best.price)}, {pct(best.premiumPct)} vs the all-issuer price,

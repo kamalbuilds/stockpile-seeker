@@ -11,7 +11,7 @@ export default function ScanLayout() {
       <Stack.Screen
         name="index"
         options={{
-          headerTitle: () => <ShellUiHeaderTitle foregroundColor={foregroundColor} icon="scan-outline" tintColor={tintColor} title="Shelf" />,
+          headerTitle: () => <ShellUiHeaderTitle foregroundColor={foregroundColor} icon="scan-outline" tintColor={tintColor} title="Stockpile" />,
           title: 'Scan',
         }}
       />

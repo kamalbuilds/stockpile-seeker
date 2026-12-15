@@ -1,24 +1,26 @@
-# Shelf
+# Stockpile
+
+**Your groceries, now in stocks.**
 
 **Scan what you buy. Own the company that makes it.**
 
-Shelf is a native Android app for Solana Seeker. Point the camera at the barcode on a Coke can, a bag of Doritos or a box of Tide. Shelf reads the barcode, works out which listed company makes that product, and opens that company's tokenized stock on Solana. Then you can buy $5 of it, signed in your own wallet.
+Stockpile is a native Android app for Solana Seeker. Point the camera at the barcode on a Coke can, a bag of Doritos or a box of Tide. Stockpile reads the barcode, works out which listed company makes that product, and opens that company's tokenized stock on Solana. Then you can buy $5 of it, signed in your own wallet.
 
-Every Solana version of the stock gets compared side by side. Shelf picks the one with real liquidity, a live Jupiter route and the lowest price.
+Every Solana version of the stock gets compared side by side. Stockpile picks the one with real liquidity, a live Jupiter route and the lowest price.
 
 ## What happens when you scan
 
 1. **Barcode to product.** The camera reads EAN/UPC codes. The product comes from Open Food Facts, Open Beauty Facts, Open Products Facts or UPCitemdb.
 2. **Product to company.** A brand graph maps 296 brand names to 76 companies, for example Sprite to Coca-Cola, Cadbury to Mondelez and Gatorade to PepsiCo. 62 of those companies have tokenized stock on Solana (checked against `/rwas/{id}?tokens=true`).
 3. **Company to tokenized stock.** CoinGecko's RWA endpoints list every issuer's token for that company: xStocks, Ondo, Backpack Securities, Securitize and the pre-IPO issuers.
-4. **Issuer comparison.** For each Solana token, Shelf shows the onchain price, the premium or discount against the all-issuer price, pool liquidity, 24h volume and a live $5 Jupiter route probe with its price impact.
-5. **Wall Street is closed, Solana isn't.** Outside NYSE hours, Shelf shows how far the token has moved since the last 4:00 PM ET close, so you can act hours before a broker opens.
-6. **Buy.** Jupiter builds the swap (pay with USDC or SOL). Your wallet signs it through Mobile Wallet Adapter. Shelf then polls mainnet until the transaction is confirmed.
+4. **Issuer comparison.** For each Solana token, Stockpile shows the onchain price, the premium or discount against the all-issuer price, pool liquidity, 24h volume and a live $5 Jupiter route probe with its price impact.
+5. **Wall Street is closed, Solana isn't.** Outside NYSE hours, Stockpile shows how far the token has moved since the last 4:00 PM ET close, so you can act hours before a broker opens.
+6. **Buy.** Jupiter builds the swap (pay with USDC or SOL). Your wallet signs it through Mobile Wallet Adapter. Stockpile then polls mainnet until the transaction is confirmed.
 7. **Your shelf.** Every scan is saved with the price at the moment you scanned it. The Shelf tab shows what $5 in each scanned brand would be worth now.
 
 ## Live on mainnet
 
-A $0.10 USDC buy of Coca-Cola, run through the same path the app uses (Shelf API picks the issuer, Jupiter quotes and builds the swap, the wallet signs, Shelf polls until confirmed), finalized on Solana mainnet:
+A $0.10 USDC buy of Coca-Cola, run through the same path the app uses (Stockpile API picks the issuer, Jupiter quotes and builds the swap, the wallet signs, Stockpile polls until confirmed), finalized on Solana mainnet:
 
 - Transaction: [62qwVFi5…GtfT](https://solscan.io/tx/62qwVFi5yWC62TnWL9ELNj6jpixfG7d4KEAG7nQuaEW2YpGW28kecqGYw2d174sGkUJKyQSvMT6GKVJdUtTtGfT)
 - Received: 0.00107017 KOx (xStocks) for 0.10 USDC
@@ -32,7 +34,7 @@ A $0.10 USDC buy of Coca-Cola, run through the same path the app uses (Shelf API
 | 7-day chart and last NYSE close | `/rwas/{id}/market_chart?days=7` |
 | Per-issuer onchain price, liquidity, volume, decimals | `/onchain/networks/solana/tokens/multi/{mints}` |
 | Brand graph build | `/rwas/list` |
-| Shelf portfolio prices | `/rwas/{id}` |
+| Stockpile portfolio prices | `/rwas/{id}` |
 
 Every screen that shows CoinGecko data credits CoinGecko with a link.
 

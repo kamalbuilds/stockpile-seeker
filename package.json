@@ -1,5 +1,5 @@
 {
-  "name": "shelf",
+  "name": "stockpile",
   "scripts": {
     "android": "expo run:android",
     "android:build": "expo prebuild -p android",
@@ -15,7 +15,7 @@
     "start": "expo start",
     "web": "expo start --web"
   },
-  "displayName": "Shelf",
+  "displayName": "Stockpile",
   "description": "Scan what you buy. Own the company that makes it, as a tokenized stock on Solana.",
   "usecase": "Mobile",
   "keywords": [

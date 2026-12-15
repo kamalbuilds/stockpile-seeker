@@ -10,7 +10,7 @@ import { ClusterProvider, useAppCluster } from '@/features/cluster/data-access/c
 import { createClusterProps } from '@/features/cluster/data-access/create-cluster-props'
 import { ShellUiThemeStatusBar } from '@/features/shell/ui/shell-ui-theme-status-bar'
 
-const identity: AppIdentity = { name: 'Shelf', uri: 'https://shelf-api-rose.vercel.app', icon: 'favicon.ico' }
+const identity: AppIdentity = { name: 'Stockpile', uri: 'https://shelf-api-rose.vercel.app', icon: 'favicon.ico' }
 const queryClient = new QueryClient()
 const clusterConfig = createClusterProps()
 

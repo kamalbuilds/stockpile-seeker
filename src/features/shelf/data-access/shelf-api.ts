@@ -59,7 +59,7 @@ export interface Lookup {
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(SHELF_API_URL + path)
   const body = await res.json().catch(() => null)
-  if (!res.ok) throw new Error(body?.error || `Shelf API ${res.status}`)
+  if (!res.ok) throw new Error(body?.error || `Stockpile API ${res.status}`)
   return body as T
 }
 
