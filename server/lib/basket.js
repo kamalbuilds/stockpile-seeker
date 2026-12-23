@@ -47,7 +47,7 @@ export function parseBasket({ ids, micros: amounts, index } = {}) {
 // One Jupiter quote per candidate issuer at the leg's own dollar size. Buyable only at or under 1% impact. Never substitutes silently:
 // the leg names the issuer and mint it would buy, or says why it cannot.
 async function quoteLeg(id, amount) {
-  const leg = { id, name: catalog[id]?.name ?? null, symbol: catalog[id]?.symbol.toUpperCase() ?? null, image: null, issuer: null, mint: null, decimals: null, multiplier: null, price: null, micros: amount, buyable: false, priceImpactPct: null, roundTripPct: null, reason: null }
+  const leg = { id, name: catalog[id]?.name ?? null, symbol: catalog[id]?.symbol.toUpperCase() ?? null, image: null, issuer: null, mint: null, decimals: null, multiplier: null, price: null, micros: amount, buyable: false, priceImpactPct: null, roundTripPct: null, reference: null, referenceSource: null, referenceAt: null, reason: null }
   const fail = (reason) => ({ ...leg, reason })
   if (id !== INDEX_ID && !catalog[id].onSolana) return fail('No Solana token for this company')
   let asset
@@ -59,6 +59,8 @@ async function quoteLeg(id, amount) {
   leg.name = asset.d.name
   leg.symbol = asset.d.symbol?.toUpperCase() ?? leg.symbol
   leg.image = asset.d.image?.large || asset.d.image?.small || null
+  // The price the app checks the swap against: CoinGecko's per-share price with its time, or null. Never derived from a Jupiter quote.
+  if (asset.reference) Object.assign(leg, { reference: asset.reference, referenceSource: 'coingecko', referenceAt: asset.referenceAt })
   const usable = asset.issuers.filter((i) => i.multiplier != null && i.decimals != null).slice(0, 3)
   if (!usable.length) {
     return fail(

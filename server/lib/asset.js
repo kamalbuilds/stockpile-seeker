@@ -7,12 +7,17 @@ import { lastCloseMs, sessionAt } from './session.js'
 const MIN_LIQUIDITY_USD = 25_000
 const PROBE_MICROS = 5_000_000
 
+// A reference price is a positive finite number per share. Anything else is no reference.
+const positive = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null)
+
 // Issuer rows for one RWA. Prices are per share: CoinGecko's onchain price is per raw token, the mint's multiplier turns raw into shares.
 export async function getIssuers(id) {
   const d = await cg(`/rwas/${encodeURIComponent(id)}?tokens=true&tokenized_market_data=true`, 60_000)
   const sol = (d.tokens || []).filter((t) => t.platforms?.solana)
   const md = d.tokenized_market_data || {}
-  const reference = Number(md.current_price) || null
+  // CoinGecko's all-issuer tokenized price per share. Never a Jupiter quote: a swap cannot be checked against its own route.
+  const reference = positive(md.current_price)
+  const referenceAt = reference ? md.last_updated || null : null
 
   const [onchain, cfgs] = await Promise.all([
     sol.length
@@ -62,7 +67,7 @@ export async function getIssuers(id) {
         if (q.routable && reference) i.premiumPct = ((i.price - reference) / reference) * 100
       }),
   )
-  return { d, md, reference, issuers }
+  return { d, md, reference, referenceAt, issuers }
 }
 
 export async function getAsset(id) {
@@ -99,6 +104,7 @@ export async function getAsset(id) {
     brands: catalog[d.id]?.brands || [],
     reference: {
       price: reference,
+      source: reference ? 'coingecko' : null,
       change24hPct: Number(md.price_change_percentage_24h) || null,
       change7dPct: Number(md.price_change_percentage_7d_in_currency) || null,
       updatedAt: md.last_updated || null,

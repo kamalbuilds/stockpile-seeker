@@ -12,10 +12,10 @@ const SPLIT = { multiplier: '1', newMultiplier: '10', newMultiplierEffectiveTime
 const token = (id, m, issuer) => ({ id, symbol: id, name: id, platforms: { solana: m }, issuer_details: { name: issuer } })
 const row = (address, price, reserve) => ({ attributes: { address, symbol: 'T', decimals: 8, price_usd: String(price), total_reserve_in_usd: String(reserve) } })
 
-const routes = (id, x, o, accounts) => [
+const routes = (id, x, o, accounts, price = 64.46) => [
   [RPC, rpc(accounts)],
   [new RegExp('/rwas/' + id + '\\?tokens=true'), () => ({
-    id, name: id, symbol: 'nflx', asset_type: 'stock', tokenized_market_data: { current_price: 64.46 },
+    id, name: id, symbol: 'nflx', asset_type: 'stock', tokenized_market_data: { current_price: price, last_updated: '2026-12-23T10:00:00Z' },
     tokens: [token('nflxx', x, 'xStocks'), token('nflxon', o, 'Ondo Finance')],
   })],
   [new RegExp('/rwas/' + id + '/market_chart'), () => ({ tokenized_prices: [] })],
@@ -49,4 +49,24 @@ test('an unreadable multiplier gives null price and premium, not the raw price',
     assert.equal(i.routable, false)
   }
   assert.equal(a.best, null)
+})
+
+test('the single-stock reference is CoinGecko per share with its source, not the Jupiter-derived pool price', async () => {
+  stub = stubFetch(routes('netflix', XSTOCK, ONDO, { [XSTOCK]: mint(8, SPLIT), [ONDO]: mint(9, SPLIT) }))
+  const a = await getAsset('netflix')
+  assert.equal(a.reference.price, 64.46)
+  assert.equal(a.reference.source, 'coingecko')
+  assert.equal(a.reference.updatedAt, '2026-12-23T10:00:00Z')
+  assert.notEqual(a.reference.price, a.issuers.find((i) => i.mint === XSTOCK).price)
+})
+
+test('a missing, zero or negative CoinGecko price is no reference, never a pool or Jupiter price', async () => {
+  for (const [id, price] of [['nvidia', null], ['tesla', 0], ['microsoft', -5], ['amazon', 'abc']]) {
+    stub = stubFetch(routes(id, 'X' + id, 'O' + id, { ['X' + id]: mint(8, SPLIT), ['O' + id]: mint(9, SPLIT) }, price))
+    const a = await getAsset(id)
+    assert.equal(a.reference.price, null, id)
+    assert.equal(a.reference.source, null, id)
+    assert.ok(a.issuers.some((i) => i.price > 0 && i.routable), 'a Jupiter-routable price exists and is not used: ' + id)
+    stub.restore()
+  }
 })

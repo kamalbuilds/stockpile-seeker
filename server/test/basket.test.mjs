@@ -52,11 +52,11 @@ function routes({ netflixImpact, spyxImpact, offOut = '1240000', extra = {} }) {
       [SPYX]: mint(8, { multiplier: '1.0097654634480615', newMultiplier: '1.0097654634480615', newMultiplierEffectiveTimestamp: 1797562800 }),
       [SPYON]: mint(9, { multiplier: '1.011785049427111', newMultiplier: '1.011785049427111', newMultiplierEffectiveTimestamp: 1797555844 }),
     })],
-    [/\/rwas\/netflix\?tokens=true/, () => ({ id: 'netflix', name: 'Netflix', symbol: 'nflx', asset_type: 'stock', tokenized_market_data: { current_price: 64.46 }, tokens: [token('nflxx', X, 'xStocks')] })],
+    [/\/rwas\/netflix\?tokens=true/, () => ({ id: 'netflix', name: 'Netflix', symbol: 'nflx', asset_type: 'stock', tokenized_market_data: { current_price: 64.46, last_updated: '2026-12-23T10:00:00Z' }, tokens: [token('nflxx', X, 'xStocks')] })],
     [/\/rwas\/netflix\/market_chart/, () => ({ tokenized_prices: [] })],
     [new RegExp('/rwas/' + INDEX_ID + '\\?tokens=true'), () => ({
       id: INDEX_ID, name: 'SPDR S&P 500 ETF Trust', symbol: 'spy', asset_type: 'etf', image: { large: 'spy.png' },
-      tokenized_market_data: { current_price: 730.08 },
+      tokenized_market_data: { current_price: 730.08, last_updated: '2026-12-23T10:05:00Z' },
       tokens: [token('spyx', SPYX, 'xStocks'), token('spyon', SPYON, 'Ondo Finance')],
     })],
     [/onchain\/networks\/solana\/tokens\/multi\/(.+)$/, (m) => ({
@@ -85,12 +85,19 @@ test('getBasket prices a leg per share from the live quote and the multiplier', 
   assert.equal(nflx.multiplier, 10)
   assert.ok(Math.abs(nflx.price - 5 / 0.0771569) < 1e-9, 'five dollars buys 0.0771569 shares')
   assert.equal(nflx.priceImpactPct, 0.06)
+  assert.equal(nflx.reference, 64.46, 'the reference is CoinGecko per-share, not the 64.80 the Jupiter quote implies')
+  assert.notEqual(nflx.reference, nflx.price)
+  assert.equal(nflx.referenceSource, 'coingecko')
+  assert.equal(nflx.referenceAt, '2026-12-23T10:00:00Z')
   assert.equal(uni.buyable, false)
   assert.match(uni.reason, /No Solana token/)
+  assert.deepEqual([uni.reference, uni.referenceSource, uni.referenceAt], [null, null, null])
   assert.equal(uni.mint, null)
   assert.equal(index.id, INDEX_ID)
   assert.equal(index.buyable, true)
   assert.equal(index.image, 'spy.png')
+  assert.deepEqual([index.reference, index.referenceSource, index.referenceAt], [730.08, 'coingecko', '2026-12-23T10:05:00Z'])
+  assert.notEqual(index.reference, index.price)
   assert.ok(index.mint === SPYX || index.mint === SPYON)
   assert.ok(Math.abs(index.price - 730) < 10, 'S&P 500 token is priced per share, near the reference')
 })
@@ -131,6 +138,8 @@ test('a leg with no reference price is not buyable, the stale-pool guard cannot 
   assert.equal(legs[0].mint, A)
   assert.equal(legs[0].buyable, false)
   assert.match(legs[0].reason, /No reference price/)
+  assert.ok(legs[0].price > 0, 'a Jupiter-derived price exists')
+  assert.deepEqual([legs[0].reference, legs[0].referenceSource, legs[0].referenceAt], [null, null, null], 'and is not offered as the reference')
 })
 
 const sellCalls = (s) => s.calls.filter((c) => c.url.includes('outputMint=' + USDC)).map((c) => c.url.match(/inputMint=(\w+)/)[1])
