@@ -11,7 +11,7 @@
         "android.permission.SYSTEM_ALERT_WINDOW"
       ],
       "package": "com.kamalbuilds.shelf",
-      "versionCode": 3,
+      "versionCode": 4,
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "android.permission.CAMERA"
@@ -26,7 +26,7 @@
       "icon": "./assets/expo.icon"
     },
     "name": "Stockpile",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "orientation": "portrait",
     "plugins": [
       [
@@ -56,7 +56,8 @@
           "recordAudioAndroid": false
         }
       ],
-      "expo-localization"
+      "expo-localization",
+      "expo-notifications"
     ],
     "scheme": "shelf",
     "slug": "shelf",

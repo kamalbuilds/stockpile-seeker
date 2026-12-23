@@ -9,6 +9,9 @@ import { useRef, useState } from 'react'
 import { ActivityIndicator, Image, Pressable, Text, View } from 'react-native'
 
 import { shelfApi, type Company, type Lookup } from '@/features/shelf/data-access/shelf-api'
+import { addEntry, useSpend } from '@/features/basket/data-access/spend-store'
+import { AmountForm } from '@/features/basket/ui/amount-form'
+import { spendMoney } from '@/features/basket/ui/money'
 import { Discover } from '@/features/shelf/ui/discover'
 import { addToShelf } from '@/features/shelf/data-access/shelf-store'
 import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
@@ -49,7 +52,6 @@ export function ShelfFeatureScan() {
     try {
       const result = await shelfApi.lookup(code)
       setScan({ status: 'done', result })
-      if (result.company?.onSolana) await openCompany(result.company, result)
     } catch (e) {
       setScan({ status: 'error', message: formatError(e) })
     }
@@ -109,7 +111,9 @@ export function ShelfFeatureScan() {
       </View>
 
       <ScanResult
+        key={scan.status === 'done' ? scan.result.code : scan.status}
         scan={scan}
+        onOpen={(company, from) => void openCompany(company, from)}
         onRetry={() => {
           lastCode.current = null
           setScan({ status: 'idle' })
@@ -163,7 +167,10 @@ export function ShelfFeatureScan() {
   )
 }
 
-function ScanResult({ scan, onRetry }: { scan: ScanState; onRetry: () => void }) {
+function ScanResult({ scan, onRetry, onOpen }: { scan: ScanState; onRetry: () => void; onOpen: (company: Company, from: Lookup) => void }) {
+  const spend = useSpend()
+  const [asking, setAsking] = useState(false)
+  const [saved, setSaved] = useState<string | null>(null)
   if (scan.status === 'idle') return null
   if (scan.status === 'loading') return <ActivityIndicator />
   if (scan.status === 'error') {
@@ -178,28 +185,63 @@ function ScanResult({ scan, onRetry }: { scan: ScanState; onRetry: () => void })
     )
   }
   const { product, company, code } = scan.result
+  const name = company?.name ?? product?.name ?? product?.brand ?? `Barcode ${code}`
+  const { currency } = spend
   return (
-    <Card className="flex-row items-center gap-3 p-4">
-      {product?.image ? (
-        <Image source={{ uri: product.image }} style={{ width: 56, height: 56, borderRadius: 12 }} />
-      ) : null}
-      <View className="flex-1 gap-1">
-        <Text className="text-base font-semibold text-neutral-900 dark:text-white">
-          {product?.name || product?.brand || `Barcode ${code}`}
-        </Text>
-        <Text className="text-sm text-neutral-500">
-          {!product
-            ? 'No product database knows this barcode yet. Try typing the brand below.'
-            : company
-              ? company.onSolana
-                ? `Made by ${company.name}. Opening its stock.`
-                : `Made by ${company.name}, which has no tokenized stock on Solana yet.`
-              : `${product.brand ?? 'This brand'} isn't linked to a tokenized company yet.`}
-        </Text>
+    <Card className="gap-3 p-4">
+      <View className="flex-row items-center gap-3">
+        {product?.image ? (
+          <Image source={{ uri: product.image }} style={{ width: 56, height: 56, borderRadius: 12 }} />
+        ) : null}
+        <View className="flex-1 gap-1">
+          <Text className="text-base font-semibold text-neutral-900 dark:text-white">
+            {product?.name || product?.brand || `Barcode ${code}`}
+          </Text>
+          <Text className="text-sm text-neutral-500">
+            {!product
+              ? 'No product database knows this barcode yet. Try typing the brand below.'
+              : company
+                ? company.onSolana
+                  ? `Made by ${company.name}.`
+                  : `Made by ${company.name}, which has no tokenized stock on Solana yet. It counts toward your index share.`
+                : `${product.brand ?? 'This brand'} isn't linked to a tokenized company yet. It counts toward your index share.`}
+          </Text>
+        </View>
+        <Pressable accessibilityLabel="Scan again" accessibilityRole="button" className="min-h-11 min-w-11 items-center justify-center" onPress={onRetry}>
+          <Ionicons color="#9CA3AF" name="refresh" size={20} />
+        </Pressable>
       </View>
-      <Pressable accessibilityLabel="Scan again" onPress={onRetry}>
-        <Ionicons color="#9CA3AF" name="refresh" size={20} />
-      </Pressable>
+      {saved ? (
+        <Text accessibilityRole="alert" className="text-sm font-semibold text-neutral-900 dark:text-white">
+          {saved} added to this Friday&apos;s basket.
+        </Text>
+      ) : asking && currency ? (
+        <AmountForm
+          action="Add"
+          cadences={['once']}
+          currency={currency}
+          onCancel={() => setAsking(false)}
+          onSave={(cents) => {
+            addEntry({ amountCents: cents, assetId: company?.id ?? null, image: product?.image ?? null, name })
+            setSaved(spendMoney(cents, currency) + ' at ' + name)
+            setAsking(false)
+          }}
+          title={`How much did you spend on ${name}?`}
+        />
+      ) : currency ? (
+        <Button accessibilityLabel={`I bought ${name}`} onPress={() => setAsking(true)}>
+          I bought this
+        </Button>
+      ) : (
+        <Button accessibilityLabel="Choose your currency to record this purchase" onPress={() => router.push('/basket')}>
+          Set up your basket to record this
+        </Button>
+      )}
+      {company?.onSolana ? (
+        <Button accessibilityLabel={`Open ${company.name} stock`} variant="outline" onPress={() => onOpen(company, scan.result)}>
+          {`Open ${company.name} stock`}
+        </Button>
+      ) : null}
     </Card>
   )
 }

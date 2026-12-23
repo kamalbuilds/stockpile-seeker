@@ -1,0 +1,20 @@
+import type { OrderLeg } from '@/features/basket/data-access/basket-orders'
+import type { Tone } from '@/features/basket/ui/paper'
+
+export const LEG_WORD: Record<OrderLeg['status'], { text: string; tone: Tone }> = {
+  confirmed: { text: 'OWNED', tone: 'good' },
+  expired: { text: 'EXPIRED', tone: 'bad' },
+  failed: { text: 'FAILED', tone: 'bad' },
+  sent: { text: 'CONFIRMING', tone: 'warn' },
+  signed: { text: 'SENDING', tone: 'warn' },
+}
+
+// Shares a leg bought: raw token amount over its decimals, times the share multiplier. Null when the multiplier is unreadable, never 0.
+export function legShares(l: Pick<OrderLeg, 'multiplier' | 'outAmount' | 'decimals'>): number | null {
+  if (l.multiplier === null || !l.outAmount) return null
+  return (Number(l.outAmount) / 10 ** l.decimals) * l.multiplier
+}
+
+export function sharesText(n: number | null) {
+  return n === null ? null : `${n.toLocaleString(undefined, { maximumFractionDigits: n < 1 ? 5 : 3 })} shares`
+}
