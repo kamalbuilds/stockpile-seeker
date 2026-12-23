@@ -32,7 +32,8 @@ export async function enableFridayReminder(): Promise<ReminderState> {
   if (old) await Notifications.cancelScheduledNotificationAsync(old)
   const id = await Notifications.scheduleNotificationAsync({
     content: {
-      body: 'This week\'s basket is ready. One approval and you own a piece of what you bought.',
+      body: 'This week\'s basket is ready. One approval buys a little stock in what you spent on.',
+      data: { url: '/basket' },
       title: 'Your Friday basket is open',
     },
     trigger: {

@@ -3,31 +3,41 @@ import { useMemo, useState } from 'react'
 import { TextInput, View } from 'react-native'
 
 import { addEntry, useSpend } from '@/features/basket/data-access/spend-store'
-import { InkButton, LineButton, Notice } from '@/features/basket/ui/buttons'
+import { InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
 import { useCatalog } from '@/features/basket/ui/company-picker'
-import { spendMoney } from '@/features/basket/ui/money'
-import { Label, Leader, Mono, MONO, Receipt, Serif, usePaper } from '@/features/basket/ui/paper'
-import { readStatement, type StatementRead } from '@/features/basket/util/statement'
+import { useDraft } from '@/features/basket/ui/draft'
+import { dayLabel, shortDate, spendMoney } from '@/features/basket/ui/money'
+import { displayName } from '@/features/basket/ui/names'
+import { Label, Leader, Mono, MONO, Receipt, Rule, usePaper } from '@/features/basket/ui/paper'
+import { basketOpensAt, openWeek, weekKey } from '@/features/basket/util/basket'
+import { periodOf, readStatement, SKIP_WORDS, type StatementPeriod, type StatementRead, type StatementRow } from '@/features/basket/util/statement'
 import type { Company } from '@/features/shelf/data-access/shelf-api'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 
 type Read = StatementRead<Company>
+type Row = StatementRow<Company>
 
 const dayStart = (iso: string) => {
   const [y, m, d] = iso.split('-').map(Number)
   return new Date(y, m - 1, d, 12).getTime()
 }
 
+const dateText = (iso: string | null) => (iso ? shortDate(dayStart(iso)) : null)
+
 // Paste text from a card or bank statement. It is read on this phone, nothing is saved until the user confirms.
+// Every row is shown under the basket it counts toward, or as too old to add, and skipped lines can be opened.
 export function BasketFeatureStatement() {
   const p = usePaper()
   const spend = useSpend()
   const catalog = useCatalog()
-  const [text, setText] = useState('')
+  const [text, setText, clearText] = useDraft('statement')
   const [read, setRead] = useState<Read | null>(null)
-  const [skipped, setSkipped] = useState<Set<number>>(new Set())
+  const [left, setLeft] = useState<Set<number>>(new Set())
+  const [showSkipped, setShowSkipped] = useState(false)
+  const [saved, setSaved] = useState<{ open: number; next: number; old: number } | null>(null)
+  const [now] = useState(() => Date.now())
   const { currency } = spend
-  const habitIds = useMemo(() => new Set(spend.habits.map((h) => h.assetId)), [spend.habits])
+  const habitEvery = useMemo(() => new Map(spend.habits.map((h) => [h.assetId, h.every])), [spend.habits])
 
   if (!currency) {
     return (
@@ -40,34 +50,84 @@ export function BasketFeatureStatement() {
     )
   }
 
+  const rows = read?.kind === 'ok' ? read.rows : []
+  const skipped = read?.kind === 'ok' ? read.skipped : []
+  const periods = rows.map((r) => periodOf(r.date, now, { openWeek, weekKey }))
+  const nextOpens = dayLabel(basketOpensAt(now))
+  const chosen = rows.flatMap((r, i) => (periods[i] !== 'old' && !left.has(i) ? [{ r, period: periods[i] }] : []))
+  const total = chosen.reduce((s, c) => s + c.r.amountCents, 0)
+  const countNow = chosen.filter((c) => c.period === 'open').length
+  const old = periods.filter((x) => x === 'old').length
+
   function run(confirmed: boolean) {
     if (!currency) return
-    const next = readStatement(text, catalog.data?.companies ?? [], currency, { confirmed })
+    const next = readStatement(text, catalog.data?.companies ?? [], currency, { confirmed, now })
     setRead(next)
-    setSkipped(
+    setShowSkipped(false)
+    setLeft(
       next.kind === 'ok'
-        ? new Set(next.rows.flatMap((r, i) => (r.company && habitIds.has(r.company.id) ? [i] : [])))
+        ? new Set(next.rows.flatMap((r, i) => (r.company && habitEvery.has(r.company.id) ? [i] : [])))
         : new Set(),
     )
   }
 
-  const rows = read?.kind === 'ok' ? read.rows : []
-  const chosen = rows.filter((_, i) => !skipped.has(i))
-  const total = chosen.reduce((s, r) => s + r.amountCents, 0)
-
   function save() {
-    if (!currency) return
-    for (const r of chosen) {
-      addEntry({ amountCents: r.amountCents, assetId: r.company?.id ?? null, at: r.date ? dayStart(r.date) : undefined, image: null, name: r.company?.name ?? r.merchant })
+    for (const { r } of chosen) {
+      addEntry({
+        amountCents: r.amountCents,
+        assetId: r.company?.id ?? null,
+        at: r.date ? dayStart(r.date) : undefined,
+        image: null,
+        name: r.company ? displayName(r.company.id, r.company.name) : r.merchant,
+      })
     }
-    router.replace('/basket')
+    clearText()
+    setSaved({ next: chosen.length - countNow, old, open: countNow })
+  }
+
+  if (saved) {
+    return (
+      <ShellUiPage>
+        <Receipt>
+          <Label>Added</Label>
+          {saved.open > 0 ? <Leader label="In the basket open now" value={String(saved.open)} /> : null}
+          {saved.next > 0 ? <Leader label={`In the basket that opens ${nextOpens}`} value={String(saved.next)} /> : null}
+          {saved.old > 0 ? <Leader label="Too old, not added" value={String(saved.old)} /> : null}
+        </Receipt>
+        <InkButton label="Back to the basket" onPress={() => router.dismissTo('/basket')} />
+        <LineButton label="Paste another statement" onPress={() => { setSaved(null); setRead(null); setLeft(new Set()) }} />
+      </ShellUiPage>
+    )
+  }
+
+  const section = (period: StatementPeriod, title: string, note: string) => {
+    const mine = rows.flatMap((r, i) => (periods[i] === period ? [{ i, r }] : []))
+    if (mine.length === 0) return null
+    return (
+      <Receipt key={period}>
+        <Label>{title}</Label>
+        <Mono style={{ color: p.mute, fontSize: 12, lineHeight: 17 }}>{note}</Mono>
+        {mine.map(({ i, r }) => (period === 'old' ? <OldRow key={i} r={r} currency={currency} /> : (
+          <ChosenRow
+            key={i}
+            currency={currency}
+            habit={r.company ? habitEvery.get(r.company.id) : undefined}
+            off={left.has(i)}
+            onToggle={() => {
+              const n = new Set(left)
+              if (n.has(i)) n.delete(i)
+              else n.add(i)
+              setLeft(n)
+            }}
+            r={r}
+          />
+        )))}
+      </Receipt>
+    )
   }
 
   return (
     <ShellUiPage>
-      <Serif accessibilityRole="header" style={{ fontSize: 28, fontWeight: '700' }}>
-        Paste a statement
-      </Serif>
       <Mono style={{ color: p.mute, fontSize: 13, lineHeight: 19 }}>
         Copy lines from your card or bank app and paste them here. They are read on this phone and nothing is saved until you confirm. Amounts are read in {currency}.
       </Mono>
@@ -96,37 +156,69 @@ export function BasketFeatureStatement() {
         </View>
       ) : null}
 
-      {read?.kind === 'ok' && rows.length === 0 ? <Notice title="No spending found" tone="warn">Paste lines that show a merchant and an amount. Payments and refunds are skipped.</Notice> : null}
-
-      {rows.length > 0 ? (
-        <Receipt>
-          <Label>Found {rows.length}, confirm what to add</Label>
-          {rows.map((r, i) => {
-            const off = skipped.has(i)
-            const dup = !!r.company && habitIds.has(r.company.id)
-            return (
-              <View key={i} style={{ gap: 6, opacity: off ? 0.5 : 1 }}>
-                <Leader
-                  label={r.company?.name ?? r.merchant}
-                  sub={[r.date, r.company ? (r.company.onSolana ? r.company.symbol.toUpperCase() : 'counts toward the index') : 'no company match', dup ? 'already a weekly habit' : null].filter(Boolean).join('  ')}
-                  value={spendMoney(r.amountCents, currency)}
-                />
-                <LineButton
-                  label={off ? 'Add this' : 'Leave out'}
-                  onPress={() => {
-                    const n = new Set(skipped)
-                    if (off) n.delete(i)
-                    else n.add(i)
-                    setSkipped(n)
-                  }}
-                />
-              </View>
-            )
-          })}
-        </Receipt>
+      {read?.kind === 'ok' && rows.length === 0 ? (
+        <Notice title="No spending found" tone="warn">Paste lines that show a merchant and an amount.</Notice>
       ) : null}
 
-      {chosen.length > 0 ? <InkButton label={`Add ${chosen.length} for ${spendMoney(total, currency)}`} onPress={save} /> : null}
+      {rows.length > 0 ? (
+        <Notice title={`Found ${rows.length} spending line${rows.length > 1 ? 's' : ''}`} tone="ink">
+          {[
+            countNow > 0 ? `${countNow} count${countNow > 1 ? '' : 's'} in the basket open now.` : null,
+            chosen.length - countNow > 0 ? `${chosen.length - countNow} count toward the basket that opens ${nextOpens}.` : null,
+            old > 0 ? `${old} ${old > 1 ? 'are' : 'is'} too old to add.` : null,
+          ]
+            .filter(Boolean)
+            .join(' ') || 'Nothing here can be added.'}
+        </Notice>
+      ) : null}
+
+      {section('open', 'Counts in the basket open now', 'These are dated this week. Buy them on the next approval.')}
+      {section('next', `Counts toward the basket that opens ${nextOpens}`, 'Dated after this Friday, so they wait for the next basket.')}
+      {section('old', 'Too old, not added', 'A basket only counts the week it belongs to. These stay out.')}
+
+      {skipped.length > 0 ? (
+        <View style={{ gap: 6 }}>
+          <Mono style={{ fontSize: 14, fontWeight: '700' }}>{`${skipped.length} line${skipped.length > 1 ? 's' : ''} skipped`}</Mono>
+          <TextAction label={showSkipped ? 'Hide skipped lines' : 'See skipped lines'} onPress={() => setShowSkipped(!showSkipped)} />
+          {showSkipped ? (
+            <Receipt>
+              {skipped.map((s, i) => (
+                <Leader key={i} label={s.merchant} sub={[dateText(s.date), SKIP_WORDS[s.reason]].filter(Boolean).join('. ')} value={spendMoney(s.amountCents, currency)} />
+              ))}
+            </Receipt>
+          ) : null}
+        </View>
+      ) : null}
+
+      {chosen.length > 0 ? (
+        <>
+          <Rule dashed={false} />
+          <InkButton label={`Add ${chosen.length} for ${spendMoney(total, currency)}`} onPress={save} />
+        </>
+      ) : null}
     </ShellUiPage>
   )
+}
+
+function rowSub(r: Row, habit?: 'week' | 'month') {
+  return [
+    dateText(r.date),
+    r.company ? (r.company.onSolana ? r.company.symbol.toUpperCase() : 'counts toward the index') : 'no company match',
+    habit ? `already a ${habit === 'week' ? 'weekly' : 'monthly'} habit` : null,
+  ]
+    .filter(Boolean)
+    .join('  ')
+}
+
+function ChosenRow({ r, currency, habit, off, onToggle }: { r: Row; currency: string; habit?: 'week' | 'month'; off: boolean; onToggle: () => void }) {
+  return (
+    <View style={{ gap: 6, opacity: off ? 0.5 : 1 }}>
+      <Leader label={r.company ? displayName(r.company.id, r.company.name) : r.merchant} sub={rowSub(r, habit)} value={spendMoney(r.amountCents, currency)} />
+      <LineButton label={off ? 'Add this' : 'Leave out'} onPress={onToggle} />
+    </View>
+  )
+}
+
+function OldRow({ r, currency }: { r: Row; currency: string }) {
+  return <Leader label={r.company ? displayName(r.company.id, r.company.name) : r.merchant} sub={rowSub(r)} value={spendMoney(r.amountCents, currency)} />
 }

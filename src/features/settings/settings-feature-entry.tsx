@@ -1,37 +1,25 @@
 import Constants from 'expo-constants'
-import Ionicons from '@expo/vector-icons/Ionicons'
-import { Link } from 'expo-router'
-import { Card } from 'heroui-native/card'
-import { Pressable, Text, View } from 'react-native'
 
-import { useTheme } from '@/features/shell/data-access/use-theme'
+import { Label, Mono, Receipt, usePaper } from '@/features/basket/ui/paper'
+import { Preferences } from '@/features/basket/ui/preferences'
+import { ReminderCard } from '@/features/basket/ui/reminder-card'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import { ShellUiThemeSwitcher } from '@/features/shell/ui/shell-ui-theme-switcher'
-import packageJson from '../../../package.json'
 
 export function SettingsFeatureEntry() {
-  const { tintColor } = useTheme()
-  const appName = Constants.expoConfig?.name ?? 'Seeker App'
-  const appVersion = packageJson.version
+  const p = usePaper()
+  const appName = Constants.expoConfig?.name ?? 'Stockpile'
+  const appVersion = Constants.expoConfig?.version ?? ''
 
   return (
-    <ShellUiPage contentClassName="flex-1 justify-between gap-0">
-      <View className="gap-6">
-        <Link asChild href="/settings/cluster">
-          <Pressable accessibilityRole="button">
-            <Card className="gap-2 p-5">
-              <View className="flex-row items-center gap-2">
-                <Ionicons color={tintColor} name="server-outline" size={22} />
-                <Card.Title className="flex-1 text-xl font-bold">Cluster</Card.Title>
-                <Ionicons color={tintColor} name="chevron-forward" size={18} />
-              </View>
-              <Card.Description className="leading-relaxed">RPC and wallet authorization target.</Card.Description>
-            </Card>
-          </Pressable>
-        </Link>
+    <ShellUiPage contentClassName="gap-4">
+      <Preferences />
+      <ReminderCard />
+      <Receipt>
+        <Label>Theme</Label>
         <ShellUiThemeSwitcher />
-      </View>
-      <Text className="w-full py-3 text-center text-muted">{`${appName} v${appVersion}`}</Text>
+      </Receipt>
+      <Mono style={{ color: p.mute, fontSize: 12, paddingVertical: 12, textAlign: 'center' }}>{appVersion ? `${appName} v${appVersion}` : appName}</Mono>
     </ShellUiPage>
   )
 }

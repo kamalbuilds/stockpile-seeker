@@ -1,14 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { router } from 'expo-router'
-import { Button } from 'heroui-native/button'
 import { Card } from 'heroui-native/card'
 import { Pressable, Text, View } from 'react-native'
 
+import { Label } from '@/features/basket/ui/paper'
 import { shelfApi } from '@/features/shelf/data-access/shelf-api'
 import { tokenBalances } from '@/features/shelf/data-access/wallet-balances'
 import { pct, usd } from '@/features/shelf/util/format'
 import { sharesFromRaw } from '@/features/shelf/util/shares'
+import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
 
 export function WalletHoldings() {
   const wallet = useMobileWallet()
@@ -27,11 +28,11 @@ export function WalletHoldings() {
   if (!owner) {
     return (
       <Card className="gap-2 p-4">
-        <Text className="text-xs font-semibold uppercase tracking-wider text-neutral-500">Your wallet</Text>
-        <Text className="text-base text-neutral-900 dark:text-white">
+        <Label>Your wallet</Label>
+        <Text className="text-base text-foreground">
           Connect a wallet to see the tokenized stocks you hold, with profit and loss against your real cost.
         </Text>
-        <Button onPress={() => void wallet.connect()}>Connect wallet</Button>
+        <WalletUiConnectButton connect={wallet.connect}>Connect wallet</WalletUiConnectButton>
       </Card>
     )
   }
@@ -54,33 +55,33 @@ export function WalletHoldings() {
   const total = held.every((r) => r.value != null) ? held.reduce((s, r) => s + (r.value ?? 0), 0) : null
   return (
     <Card className="gap-2 p-4">
-      <Text className="text-xs font-semibold uppercase tracking-wider text-neutral-500">Your wallet</Text>
-      <Text selectable className="text-xs text-neutral-500">
+      <Label>Your wallet</Label>
+      <Text selectable className="text-xs text-muted">
         {owner}
       </Text>
-      {q.isPending ? <Text className="text-neutral-500">Reading your wallet…</Text> : null}
-      {q.isError ? <Text className="text-sm text-rose-500">Could not read this wallet right now.</Text> : null}
+      {q.isPending ? <Text className="text-muted">Reading your wallet…</Text> : null}
+      {q.isError ? <Text className="text-sm text-danger">Could not read this wallet right now.</Text> : null}
       {q.data && held.length === 0 ? (
-        <Text className="text-neutral-500">
-          No tokenized stocks in this wallet yet. Buy your first slice from any asset page.
+        <Text className="text-muted">
+          No tokenized stocks in this wallet yet. Buy a little of a company from its page.
         </Text>
       ) : null}
       {held.length > 0 && total != null ? (
-        <Text className="text-3xl font-bold text-neutral-900 dark:text-white">{usd(total, total < 1 ? 4 : 2)}</Text>
+        <Text className="text-3xl font-bold text-foreground">{usd(total, total < 1 ? 4 : 2)}</Text>
       ) : null}
       {held.map(({ h, qty, value, cost }) => {
         const gain = value != null && cost != null ? value - cost : null
         return (
           <Pressable
             key={h.mint}
-            className="flex-row items-center justify-between rounded-2xl bg-neutral-100 px-4 py-3 dark:bg-neutral-900"
-            onPress={() => router.push({ params: { id: h.assetId }, pathname: '/asset/[id]' })}
+            className="flex-row items-center justify-between rounded-2xl border border-border bg-surface px-4 py-3"
+            onPress={() => router.push({ params: { id: h.assetId }, pathname: '/scan/asset/[id]' })}
           >
             <View className="flex-1">
-              <Text className="font-semibold text-neutral-900 dark:text-white">
-                {h.company} <Text className="font-normal text-neutral-500">· {h.symbol}</Text>
+              <Text className="font-semibold text-foreground">
+                {h.company} <Text className="font-normal text-muted">· {h.symbol}</Text>
               </Text>
-              <Text className="text-xs text-neutral-500">
+              <Text className="text-xs text-muted">
                 {qty != null ? `${qty.toFixed(6)} shares held` : 'Share count unreadable'} ·{' '}
                 {h.avgBuyUsd != null
                   ? `avg cost ${usd(h.avgBuyUsd)}`
@@ -96,12 +97,12 @@ export function WalletHoldings() {
                 className="min-h-12 justify-center px-2"
                 onPress={() => router.push({ params: { id: h.assetId, mint: h.mint }, pathname: '/sell/[mint]' })}
               >
-                <Text className="font-semibold text-neutral-900 underline dark:text-white">Sell</Text>
+                <Text className="font-semibold text-foreground underline">Sell</Text>
               </Pressable>
-              <Text className="font-semibold text-neutral-900 dark:text-white">
+              <Text className="font-semibold text-foreground">
                 {usd(value, (value ?? 0) < 1 ? 4 : 2)}
               </Text>
-              <Text className={(gain ?? 0) >= 0 ? 'text-xs text-emerald-600' : 'text-xs text-rose-500'}>
+              <Text className={(gain ?? 0) >= 0 ? 'text-xs text-success' : 'text-xs text-danger'}>
                 {gain != null
                   ? `${gain >= 0 ? '+' : '-'}${usd(Math.abs(gain), 4)} (${pct(cost != null && cost > 0 ? (gain / cost) * 100 : null)})`
                   : 'cost basis n/a'}
@@ -111,7 +112,7 @@ export function WalletHoldings() {
         )
       })}
       {held.length > 0 && q.data ? (
-        <Text className="text-xs text-neutral-500">
+        <Text className="text-xs text-muted">
           Unrealized {usd(q.data.pnl.unrealizedPnlUsd, 4)} · realized {usd(q.data.pnl.realizedPnlUsd, 4)} on tokenized
           stocks. Only stocks from the Stockpile catalog are counted.
         </Text>

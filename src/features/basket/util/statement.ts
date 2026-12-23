@@ -58,9 +58,18 @@ export const CURRENCIES = [
 ] as const
 const CODES = CURRENCIES.join('|')
 const CURRENCY_CODE = new RegExp('^(?:' + CODES + ')$', 'i')
-// Lines that are money moving in, or statement furniture, never spending.
-const NOT_SPEND =
-  /\b(payments?|thank you|refunds?|reversals?|deposits?|payroll|salary|interest|balance|totals?|opening|closing|autopay|cash ?back|credit|statement|minimum|due|summary|page)\b/i
+// Statement furniture: never listed. Money in: payments to the card, refunds, salary, interest. Listed as skipped.
+const FURNITURE =
+  /\b(balance|opening|closing|summary|credit limit|available credit|minimum payment|payment due|amount due|due date|statement (period|date|balance|closing)|page \d)\b|^(sub|grand )?totals?( for| this| spend| charges| purchases| amount| due)?$/i
+const MONEY_IN =
+  /\b(payments? received|payment[- ]+thank|thank you|online payment|mobile payment|autopay|automatic payment|credit card payment|refunds?|reversals?|deposits?|payroll|salary|interest|cash ?back|credit (voucher|adjustment|memo)|chargeback)\b|^payments?$/i
+// Not spending on a company. A company in the line wins over these words.
+const RENT = /\b(rent|miete|loyer|alquiler|affitto|huur|landlord|lease|leasing|mortgage|hypothek)\b(?!\s*-?\s*a\s*-?\s*car)/i
+const TRANSFER =
+  /\b(transfers?|trf|xfer|[uü]berweisung|ueberweisung|virement|bonifico|transferencia|zelle|venmo|standing order|dauerauftrag|upi|neft|imps|rtgs)\b/i
+const CASH = /\b(atm|cash (withdrawal|advance)|geldautomat|bargeld|barabhebung|retrait|prelievo|bancomat|withdrawal)\b/i
+// Descriptors a bank prints instead of the brand.
+const ALIASES: Record<string, string[]> = { amazon: ['amzn', 'amzn mktp'] }
 const CORPORATE = /\b(inc|incorporated|corp|corporation|co|company|ltd|limited|plc|holdings?|group|llc|sa|ag|nv|the)\b/g
 
 const norm = (s: string) =>
@@ -236,7 +245,7 @@ function matchCompany<C extends StatementCompany>(merchant: string, companies: r
   let bestLen = 0
   for (const c of companies) {
     const phrases = new Set<string>()
-    for (const p of [c.name, ...c.brands]) {
+    for (const p of [c.name, ...c.brands, ...(ALIASES[c.id] ?? [])]) {
       const n = norm(p)
       const bare = n.replace(CORPORATE, ' ').replace(/ +/g, ' ').trim()
       for (const x of [n, bare]) if (x.length >= 3) phrases.add(x)
@@ -253,30 +262,91 @@ function matchCompany<C extends StatementCompany>(merchant: string, companies: r
   return best
 }
 
-// Pasted card or bank text to spending rows. Runs on device. Credits and payments are dropped; bank statements
-// (mostly negative amounts) count the negative rows, card statements (mostly positive) count the positive rows.
+export type SkipReason = 'rent' | 'transfer' | 'cash' | 'money-in'
+
+export interface SkippedLine {
+  merchant: string
+  amountCents: number
+  date: string | null
+  reason: SkipReason
+}
+
+export const SKIP_WORDS: Record<SkipReason, string> = {
+  cash: 'Cash withdrawal, not spending on a company',
+  'money-in': 'Money coming in, or a payment to your card',
+  rent: 'Rent, not spending on a company',
+  transfer: 'Transfer, not spending on a company',
+}
+
+export interface StatementScan<C extends StatementCompany> {
+  rows: StatementRow<C>[]
+  skipped: SkippedLine[]
+}
+
+// Pasted card or bank text to spending rows, plus the lines that were left out and why. Runs on device. Bank statements
+// (mostly negative amounts) count the negative rows, card statements (mostly positive) count the positive rows; the
+// other direction is money in. Rent, transfers and cash withdrawals are skipped unless the line names a company.
+export function scanStatement<C extends StatementCompany>(
+  text: string,
+  companies: readonly C[],
+  now = Date.now(),
+): StatementScan<C> {
+  const lines = text
+    .split(/\r?\n/)
+    .map(parseLine)
+    .filter((r): r is Parsed => r !== null && /\p{L}{2}/u.test(r.merchant) && !FURNITURE.test(r.merchant))
+  const moneyIn = (r: Parsed) => r.money.credit || MONEY_IN.test(r.merchant)
+  const voters = lines.filter((r) => !moneyIn(r))
+  const negatives = voters.filter((r) => r.money.negative).length
+  const spendingIsNegative = negatives > voters.length - negatives
+  const spending = voters.filter((r) => r.money.negative === spendingIsNegative)
+  const numeric = spending.flatMap((r) => (r.date && !r.date.ordered ? [r.date] : []))
+  const dayFirst = numeric.some((d) => d.a > 12) || !numeric.some((d) => d.b > 12)
+  const rows: StatementRow<C>[] = []
+  const skipped: SkippedLine[] = []
+  for (const r of lines) {
+    const date = r.date ? resolveDate(r.date, dayFirst, now) : null
+    const company = moneyIn(r) || r.money.negative !== spendingIsNegative ? null : matchCompany(r.merchant, companies)
+    const reason: SkipReason | null =
+      moneyIn(r) || r.money.negative !== spendingIsNegative
+        ? 'money-in'
+        : company
+          ? null
+          : RENT.test(r.merchant)
+            ? 'rent'
+            : TRANSFER.test(r.merchant)
+              ? 'transfer'
+              : CASH.test(r.merchant)
+                ? 'cash'
+                : null
+    if (reason) skipped.push({ merchant: r.merchant, amountCents: r.money.cents, date, reason })
+    else rows.push({ merchant: r.merchant, amountCents: r.money.cents, date, company })
+  }
+  return { rows, skipped }
+}
+
 export function parseStatement<C extends StatementCompany>(
   text: string,
   companies: readonly C[],
   now = Date.now(),
 ): StatementRow<C>[] {
-  const rows = text
-    .split(/\r?\n/)
-    .map(parseLine)
-    .filter(
-      (r): r is Parsed => r !== null && !r.money.credit && !NOT_SPEND.test(r.merchant) && /\p{L}{2}/u.test(r.merchant),
-    )
-  const negatives = rows.filter((r) => r.money.negative).length
-  const spendingIsNegative = negatives > rows.length - negatives
-  const spending = rows.filter((r) => r.money.negative === spendingIsNegative)
-  const numeric = spending.flatMap((r) => (r.date && !r.date.ordered ? [r.date] : []))
-  const dayFirst = numeric.some((d) => d.a > 12) || !numeric.some((d) => d.b > 12)
-  return spending.map((r) => ({
-    merchant: r.merchant,
-    amountCents: r.money.cents,
-    date: r.date ? resolveDate(r.date, dayFirst, now) : null,
-    company: matchCompany(r.merchant, companies),
-  }))
+  return scanStatement(text, companies, now).rows
+}
+
+export type StatementPeriod = 'open' | 'next' | 'old'
+
+// Which basket a dated row counts toward: the one open now, the one that opens next Friday, or one already closed.
+// An undated row is saved as spent today, so it counts toward the next one.
+export function periodOf(
+  date: string | null,
+  now: number,
+  weeks: { openWeek: (ms: number) => string; weekKey: (ms: number) => string },
+): StatementPeriod {
+  if (!date) return 'next'
+  const [y, m, d] = date.split('-').map(Number)
+  const week = weeks.weekKey(new Date(y, m - 1, d, 12).getTime())
+  if (week === weeks.openWeek(now)) return 'open'
+  return week === weeks.weekKey(now) ? 'next' : 'old'
 }
 
 const SYMBOL_CURRENCIES: Record<string, readonly string[]> = {
@@ -386,7 +456,7 @@ export function checkStatementCurrency(text: string, currency: string): Currency
 }
 
 export type StatementRead<C extends StatementCompany> =
-  | { kind: 'ok'; rows: StatementRow<C>[] }
+  | { kind: 'ok'; rows: StatementRow<C>[]; skipped: SkippedLine[] }
   | { kind: 'ask'; found: string[]; message: string }
   | { kind: 'refused'; found: string[]; message: string }
 
@@ -401,5 +471,5 @@ export function readStatement<C extends StatementCompany>(
   const check = checkStatementCurrency(text, currency)
   if (check.kind === 'refused' || (check.kind === 'ask' && !confirmed))
     return { kind: check.kind, found: check.found, message: check.message }
-  return { kind: 'ok', rows: parseStatement(text, companies, now) }
+  return { kind: 'ok', ...scanStatement(text, companies, now) }
 }

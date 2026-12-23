@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { checkStatementCurrency, parseStatement, readStatement } from './statement.ts'
+import { openWeek, weekKey } from './basket.ts'
+import { checkStatementCurrency, parseStatement, periodOf, readStatement, scanStatement } from './statement.ts'
 
 const NOW = new Date(2026, 11, 20).getTime()
 const companies = [
@@ -186,4 +187,73 @@ test('currency: confirming never overrides a refusal, and a refusal returns no r
 test('currency: a code-like word inside a merchant is not a currency', () => {
   assert.equal(checkStatementCurrency('Try again cafe 5.75\nEurope Trip 12.00', 'EUR').kind, 'ask')
   assert.equal(checkStatementCurrency('Netflix 15.49 eur', 'EUR').kind, 'ask')
+})
+
+const scan = (text) => scanStatement(text, companies, NOW)
+const skippedOf = (s) => s.skipped.map((x) => [x.merchant, x.amountCents, x.reason])
+
+test('a merchant with "payments" in its name is spending, not a card payment', () => {
+  const s = scan('03/12 ZALANDO PAYMENTS -79,95\n04/12 Starbucks -5,75')
+  assert.deepEqual(s.rows.map((r) => [r.merchant, r.amountCents]), [['ZALANDO PAYMENTS', 7995], ['Starbucks', 575]])
+})
+
+test('rent, transfers and cash withdrawals are not spending on a company: skipped and listed with a reason', () => {
+  const s = scan(
+    [
+      '01/12 LASTSCHRIFT MIETE -980,00',
+      '02/12 Starbucks -5,75',
+      '03/12 UEBERWEISUNG Max Mustermann -50,00',
+      '04/12 ATM WITHDRAWAL BERLIN -100,00',
+      '05/12 Zelle payment to Sam -20,00',
+      '06/12 Netflix -15,49',
+    ].join('\n'),
+  )
+  assert.deepEqual(s.rows.map((r) => r.company?.id), ['starbucks', 'netflix'])
+  assert.deepEqual(skippedOf(s), [
+    ['LASTSCHRIFT MIETE', 98000, 'rent'],
+    ['UEBERWEISUNG Max Mustermann', 5000, 'transfer'],
+    ['ATM WITHDRAWAL BERLIN', 10000, 'cash'],
+    ['Zelle payment to Sam', 2000, 'transfer'],
+  ])
+})
+
+test('a company in the line wins over a transfer or rent word', () => {
+  const s = scan('UPI-STARBUCKS 120.00\nHertz rent a car 50.00')
+  assert.deepEqual(s.rows.map((r) => r.company?.id ?? null), ['starbucks', null])
+  assert.deepEqual(s.skipped, [])
+})
+
+test('refunds, credits and money coming in are listed as skipped, statement furniture is not', () => {
+  const s = scan(
+    ['REFUND NIKE 20.00', 'Starbucks 5.75 CR', 'PAYMENT THANK YOU 500.00', 'Total 1234.00', 'Closing balance 1,000.00', 'Nike 10.00'].join('\n'),
+  )
+  assert.deepEqual(s.rows.map((r) => r.company?.id), ['nike'])
+  assert.deepEqual(skippedOf(s).map((x) => x[2]), ['money-in', 'money-in', 'money-in'])
+})
+
+test('a deposit on a bank statement is skipped as money in', () => {
+  const s = scan('"2026-12-08","Starbucks Reserve","-9.99","100.00"\n"2026-12-09","SALARY ACME","2,500.00","2,600.00"')
+  assert.equal(s.rows.length, 1)
+  assert.deepEqual(skippedOf(s), [['SALARY ACME', 250000, 'money-in']])
+})
+
+test('Amazon marketplace descriptors match Amazon', () => {
+  const [row] = parse('03/12 AMZN Mktp US*2K4 19.99')
+  assert.equal(row.company?.id, 'amazon')
+})
+
+test('parseStatement keeps returning only the spending rows', () => {
+  assert.equal(parse('MIETE 500.00\nNike 10.00').length, 1)
+})
+
+test('periodOf bins a date into the basket open now, the next one, or too old', () => {
+  // NOW is Sunday 20 Dec 2026. The open basket is the Friday 18 Dec one, the next opens Friday 25 Dec.
+  const when = (iso) => periodOf(iso, NOW, { openWeek, weekKey })
+  assert.equal(when('2026-12-17'), 'open')
+  assert.equal(when('2026-12-11'), 'open')
+  assert.equal(when('2026-12-10'), 'old')
+  assert.equal(when('2026-12-18'), 'next')
+  assert.equal(when('2026-12-20'), 'next')
+  assert.equal(when('2025-12-28'), 'old')
+  assert.equal(when(null), 'next')
 })

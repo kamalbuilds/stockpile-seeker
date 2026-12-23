@@ -14,6 +14,7 @@ interface ButtonProps {
 export function InkButton({ label, onPress, disabled, busy, hint }: ButtonProps) {
   const p = usePaper()
   const off = disabled || busy
+  const dim = disabled && !busy
   return (
     <Pressable
       accessibilityHint={hint}
@@ -24,19 +25,22 @@ export function InkButton({ label, onPress, disabled, busy, hint }: ButtonProps)
       onPress={onPress}
       style={({ pressed }) => ({
         alignItems: 'center',
-        backgroundColor: p.ink,
+        backgroundColor: dim ? 'transparent' : p.ink,
+        borderColor: p.mute,
         borderRadius: 12,
+        borderStyle: 'dashed',
+        borderWidth: dim ? 1.5 : 0,
         flexDirection: 'row',
         gap: 10,
         justifyContent: 'center',
         minHeight: 56,
-        opacity: off ? 0.4 : pressed ? 0.8 : 1,
+        opacity: pressed ? 0.8 : 1,
         paddingHorizontal: 18,
         paddingVertical: 12,
       })}
     >
       {busy ? <ActivityIndicator color={p.paper} /> : null}
-      <Mono style={{ color: p.paper, flexShrink: 1, fontSize: 16, fontWeight: '800', letterSpacing: 0.6, textAlign: 'center' }}>{label}</Mono>
+      <Mono style={{ color: dim ? p.mute : p.paper, flexShrink: 1, fontSize: 16, fontWeight: '800', letterSpacing: 0.6, textAlign: 'center' }}>{label}</Mono>
     </Pressable>
   )
 }
@@ -54,17 +58,18 @@ export function LineButton({ label, onPress, disabled, hint, danger }: ButtonPro
       onPress={onPress}
       style={({ pressed }) => ({
         alignItems: 'center',
-        borderColor: color,
+        borderColor: disabled ? p.mute : color,
         borderRadius: 12,
+        borderStyle: disabled ? 'dashed' : 'solid',
         borderWidth: 1.5,
         justifyContent: 'center',
         minHeight: 48,
-        opacity: disabled ? 0.4 : pressed ? 0.7 : 1,
+        opacity: pressed ? 0.7 : 1,
         paddingHorizontal: 16,
         paddingVertical: 10,
       })}
     >
-      <Mono style={{ color, fontSize: 14, fontWeight: '700', textAlign: 'center' }}>{label}</Mono>
+      <Mono style={{ color: disabled ? p.mute : color, fontSize: 14, fontWeight: '700', textAlign: 'center' }}>{label}</Mono>
     </Pressable>
   )
 }

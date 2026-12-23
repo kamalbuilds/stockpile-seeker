@@ -20,6 +20,10 @@ export function dayLabel(ms: number) {
   return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', weekday: 'long' })
 }
 
+export function shortDate(ms: number) {
+  return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
 // "because you spent $42 at Costco". Built only from what this basket's spending really holds.
 export function reasonFor(assetId: string | null, entries: readonly Entry[], habits: readonly Habit[], week: string, currency: string) {
   const mine = (id: string | null) => id === assetId

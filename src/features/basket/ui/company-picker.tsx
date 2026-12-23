@@ -1,8 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { Button } from 'heroui-native/button'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { ActivityIndicator, Pressable, TextInput, View } from 'react-native'
 
+import { useDraft } from '@/features/basket/ui/draft'
+import { everydayFirst } from '@/features/basket/ui/everyday'
+import { displayName } from '@/features/basket/ui/names'
 import { Mono, MONO, usePaper } from '@/features/basket/ui/paper'
 import { shelfApi, type Company } from '@/features/shelf/data-access/shelf-api'
 import { formatError } from '@/features/wallet/util/format-error'
@@ -11,16 +14,16 @@ export function useCatalog() {
   return useQuery({ queryFn: () => shelfApi.catalog(), queryKey: ['catalog'], staleTime: 3_600_000 })
 }
 
-// Brands people pay for, searchable by company or by any brand it owns ("iphone" finds Apple).
+// Brands people pay for, searchable by company or by any brand it sells ("iphone" finds Apple).
 export function CompanyPicker({ chosen, onPick }: { chosen: string[]; onPick: (c: Company) => void }) {
   const p = usePaper()
   const catalog = useCatalog()
-  const [q, setQ] = useState('')
+  const [q, setQ] = useDraft('brand-search')
   const rows = useMemo(() => {
-    const all = catalog.data?.companies ?? []
+    const all = everydayFirst(catalog.data?.companies ?? [])
     const needle = q.trim().toLowerCase()
     const hit = needle
-      ? all.filter((c) => c.name.toLowerCase().includes(needle) || c.brands.some((b) => b.toLowerCase().includes(needle)))
+      ? all.filter((c) => c.name.toLowerCase().includes(needle) || displayName(c.id, c.name).toLowerCase().includes(needle) || c.brands.some((b) => b.toLowerCase().includes(needle)))
       : all
     return hit.slice(0, 30)
   }, [catalog.data, q])
@@ -55,15 +58,18 @@ export function CompanyPicker({ chosen, onPick }: { chosen: string[]; onPick: (c
           <Pressable
             key={c.id}
             accessibilityHint={on ? 'Already in your list' : 'Adds this company to what you spend on'}
-            accessibilityLabel={`${c.name}${c.onSolana ? '' : ', no stock on Solana yet'}`}
+            accessibilityLabel={`${displayName(c.id, c.name)}${c.onSolana ? '' : ', counts toward the index'}`}
             accessibilityRole="button"
             accessibilityState={{ disabled: on }}
             disabled={on}
-            onPress={() => onPick(c)}
+            onPress={() => {
+              setQ('')
+              onPick(c)
+            }}
             style={{ alignItems: 'center', borderBottomColor: p.rule, borderBottomWidth: 1, borderStyle: 'dashed', flexDirection: 'row', gap: 10, minHeight: 52, opacity: on ? 0.45 : 1, paddingVertical: 8 }}
           >
             <View style={{ flex: 1 }}>
-              <Mono style={{ fontSize: 15, fontWeight: '700' }}>{c.name}</Mono>
+              <Mono style={{ fontSize: 15, fontWeight: '700' }}>{displayName(c.id, c.name)}</Mono>
               <Mono numberOfLines={1} style={{ color: p.mute, fontSize: 12 }}>
                 {c.brands.slice(0, 5).join(' / ')}
               </Mono>

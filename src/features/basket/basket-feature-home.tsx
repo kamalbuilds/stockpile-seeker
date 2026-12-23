@@ -8,12 +8,13 @@ import { useSpend } from '@/features/basket/data-access/spend-store'
 import { LineButton, TextAction } from '@/features/basket/ui/buttons'
 import { useCatalog } from '@/features/basket/ui/company-picker'
 import { dayLabel } from '@/features/basket/ui/money'
+import { displayName } from '@/features/basket/ui/names'
 import { Mono, Serif, usePaper } from '@/features/basket/ui/paper'
 import { OpenBasket } from '@/features/basket/ui/open-basket'
 import { OrderReceipt, type NotSent } from '@/features/basket/ui/order-receipt'
 import { ReminderCard } from '@/features/basket/ui/reminder-card'
 import { useSetupDone } from '@/features/basket/ui/setup-flag'
-import { basketOpensAt, openWeek } from '@/features/basket/util/basket'
+import { basketOpensAt, buyBlock, openWeek } from '@/features/basket/util/basket'
 import type { Skipped } from '@/features/basket/util/buy-basket'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 
@@ -32,6 +33,7 @@ function Basket({ currency }: { currency: string }) {
   const [now, setNow] = useState(() => Date.now())
   const [notSent, setNotSent] = useState<NotSent[]>([])
   const week = openWeek(now)
+  const blocked = buyBlock(useSpend().country)
   const mine = orders.filter((o) => o.week === week && o.legs.length > 0)
 
   useEffect(() => {
@@ -40,14 +42,17 @@ function Basket({ currency }: { currency: string }) {
     return () => clearInterval(id)
   }, [])
 
-  const nameOf = (id: string) => catalog.data?.companies.find((c) => c.id === id)?.name ?? id
+  const nameOf = (id: string) => {
+    const c = catalog.data?.companies.find((x) => x.id === id)
+    return c ? displayName(c.id, c.name) : id
+  }
   const named = (s: Skipped[]) => s.map((x) => ({ name: nameOf(x.assetId), reason: x.reason }))
 
   return (
     <ShellUiPage>
       <View style={{ gap: 4 }}>
         <Mono style={{ color: p.mute, fontSize: 12, letterSpacing: 1.6, textTransform: 'uppercase' }}>{dayLabel(now)}</Mono>
-        <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700' }}>Own a piece of what you bought</Serif>
+        <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700' }}>Buy a little of what you spend on</Serif>
       </View>
 
       {mine.length > 0 ? (
@@ -57,7 +62,7 @@ function Basket({ currency }: { currency: string }) {
       )}
 
       {mine.length > 0 ? <Mono style={{ color: p.mute, fontSize: 13 }}>{`The next basket opens ${dayLabel(basketOpensAt(now))}.`}</Mono> : null}
-      <ReminderCard />
+      {blocked ? null : <ReminderCard />}
 
       <View style={{ gap: 10 }}>
         <LineButton label="What you spend on" onPress={() => router.push('/basket/spend')} />

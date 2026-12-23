@@ -58,7 +58,7 @@
         }
       ],
       "expo-localization",
-      "expo-notifications"
+      ["expo-notifications", { "icon": "./assets/images/android-icon-monochrome.png", "color": "#D93520" }]
     ],
     "scheme": "shelf",
     "slug": "shelf",

@@ -11,6 +11,7 @@ import { useCatalog } from '@/features/basket/ui/company-picker'
 import { CountryPicker } from '@/features/basket/ui/country-picker'
 import { marketClosed } from '@/features/basket/ui/market'
 import { dayLabel, reasonFor, spendMoney, usdc } from '@/features/basket/ui/money'
+import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, usePaper } from '@/features/basket/ui/paper'
 import { BasketError, buyBasket, quoteBasket, type QuotedBasket, type Skipped } from '@/features/basket/util/buy-basket'
 import {
@@ -74,8 +75,8 @@ export function OpenBasket({ week, now, currency, onBought }: { week: string; no
 
   const names = useMemo(() => {
     const m = new Map<string, string>()
-    for (const c of catalog.data?.companies ?? []) m.set(c.id, c.name)
-    for (const x of [...spend.habits, ...spend.entries]) if (x.assetId && !m.has(x.assetId)) m.set(x.assetId, x.name)
+    for (const c of catalog.data?.companies ?? []) m.set(c.id, displayName(c.id, c.name))
+    for (const x of [...spend.habits, ...spend.entries]) if (x.assetId && !m.has(x.assetId)) m.set(x.assetId, displayName(x.assetId, x.name))
     return m
   }, [catalog.data, spend.habits, spend.entries])
   const nameOf = (id: string) => (id === INDEX_LEG ? 'S&P 500 index' : (names.get(id) ?? id))
@@ -88,6 +89,7 @@ export function OpenBasket({ week, now, currency, onBought }: { week: string; no
     [again, last, spend.budgetMicros, spend.never, spend.entries, spend.habits, currency, week],
   )
   const empty = plan.legs.length === 0 && plan.indexMicros === 0
+  const localLegs = [...plan.legs.map((l) => ({ assetId: l.assetId, micros: l.micros })), ...(plan.indexMicros ? [{ assetId: INDEX_LEG, micros: plan.indexMicros }] : [])]
 
   const preview = useQuery({
     enabled: !blocked && !skipped && !empty,
@@ -158,7 +160,7 @@ export function OpenBasket({ week, now, currency, onBought }: { week: string; no
     <View style={{ gap: 14 }}>
       {closed ? (
         <Notice title="The stock market is closed" tone="warn">
-          US stocks do not trade on weekends and exchange holidays, so a tokenized share can price differently from the real share until the market opens.
+          Tokenized shares can price differently from the real share until it opens.
         </Notice>
       ) : null}
 
@@ -185,8 +187,11 @@ export function OpenBasket({ week, now, currency, onBought }: { week: string; no
           {preview.isPending && !offline ? <Mono style={{ color: p.mute, fontSize: 14 }}>Pricing every company...</Mono> : null}
           {offline ? (
             <View style={{ gap: 8 }}>
-              <Notice title="Could not price your basket" tone="bad">{formatError(preview.error)}</Notice>
-              <LineButton label="Try again" onPress={() => void preview.refetch()} />
+              <Notice title="Prices are not live right now" tone="warn">{formatError(preview.error)}</Notice>
+              <Mono style={{ color: p.mute, fontSize: 13, lineHeight: 19 }}>Here is how your spending splits, before prices:</Mono>
+              {localLegs.map((l) => (
+                <Leader key={l.assetId} label={nameOf(l.assetId)} sub={l.assetId === INDEX_LEG ? 'spending with no company on Solana' : (reasonFor(l.assetId, spend.entries, spend.habits, week, currency) ?? undefined)} value={usdc(l.micros)} />
+              ))}
             </View>
           ) : null}
           {(quoted ? quoted.legs : (preview.data?.plan.legs ?? []).map((l) => ({ assetId: l.assetId, micros: l.micros }))).map((l) => {
@@ -204,7 +209,7 @@ export function OpenBasket({ week, now, currency, onBought }: { week: string; no
             ].filter(Boolean)
             return (
               <View key={l.assetId} style={{ gap: 2 }}>
-                <Leader label={s?.name ?? nameOf(l.assetId)} sub={bits.join('. ')} value={usdc(l.micros)} />
+                <Leader label={s?.name ? displayName(l.assetId, s.name) : nameOf(l.assetId)} sub={bits.join('. ')} value={usdc(l.micros)} />
                 {reviewing || l.assetId === INDEX_LEG ? null : <TextAction label={'Never buy ' + nameOf(l.assetId)} onPress={() => never(l.assetId)} />}
               </View>
             )
@@ -231,7 +236,7 @@ export function OpenBasket({ week, now, currency, onBought }: { week: string; no
           <Leader
             strong
             label="Basket"
-            value={usdc(quoted ? quoted.budgetMicros : (preview.data?.plan.legs.reduce((s, l) => s + l.micros, 0) ?? 0) + (preview.data?.plan.indexMicros ?? 0))}
+            value={usdc(quoted ? quoted.budgetMicros : preview.data ? preview.data.plan.legs.reduce((s, l) => s + l.micros, 0) + preview.data.plan.indexMicros : offline ? localLegs.reduce((s, l) => s + l.micros, 0) : 0)}
           />
           {quoted ? (
             <>
@@ -261,6 +266,8 @@ export function OpenBasket({ week, now, currency, onBought }: { week: string; no
       ) : null}
       {quoted && quoted.mode === 'signAndSend' ? <Notice title="Your wallet sends for you" tone="ink">It signs and sends each purchase in one step, then we confirm it on Solana.</Notice> : null}
 
+      {reviewing ? <Notice title="A tokenized stock follows a company's share price. Its value can fall, and it may not carry voting rights." tone="ink" /> : null}
+
       {blocked ? null : reviewing && quoted ? (
         <InkButton
           busy={review.s === 'signing'}
@@ -271,17 +278,19 @@ export function OpenBasket({ week, now, currency, onBought }: { week: string; no
         />
       ) : (
         <InkButton
-          busy={review.s === 'quoting'}
-          disabled={!preview.data || preview.data.plan.legs.length + (preview.data.plan.indexMicros ? 1 : 0) === 0}
-          label={review.s === 'quoting' ? 'Checking every leg' : wallet.account ? 'Review and approve' : 'Connect wallet to review'}
-          onPress={() => void quote()}
+          busy={review.s === 'quoting' || (offline && preview.isFetching)}
+          disabled={!offline && (!preview.data || preview.data.plan.legs.length + (preview.data.plan.indexMicros ? 1 : 0) === 0)}
+          label={review.s === 'quoting' ? 'Checking every leg' : offline ? 'Try pricing again' : !preview.data ? 'Pricing every company' : wallet.account ? 'Review and approve' : 'Connect wallet to review'}
+          onPress={() => (offline ? void preview.refetch() : void quote())}
         />
       )}
       {reviewing ? <LineButton disabled={review.s === 'signing'} label="Back to the basket" onPress={() => setReview({ s: 'idle' })} /> : null}
       {!blocked && !reviewing ? <LineButton label="Skip this week" onPress={() => skipWeek(week)} /> : null}
-      <Mono style={{ color: p.mute, fontSize: 12, lineHeight: 17 }}>
-        {`Spent so far for the next basket: ${spendMoney(spend.entries.filter((e) => weekKey(e.at) === weekKey(now)).reduce((s, e) => s + e.amountCents, 0), currency)}. It opens ${dayLabel(basketOpensAt(now))}.`}
-      </Mono>
+      {blocked ? null : (
+        <Mono style={{ color: p.mute, fontSize: 12, lineHeight: 17 }}>
+          {`Recorded for the next basket: ${spendMoney(spend.entries.filter((e) => weekKey(e.at) === weekKey(now)).reduce((s, e) => s + e.amountCents, 0), currency)}, plus your habits. It opens ${dayLabel(basketOpensAt(now))}.`}
+        </Mono>
+      )}
       <Serif style={{ color: p.mute, fontSize: 12 }}>You hold what you buy in your own wallet. Stockpile never holds it.</Serif>
     </View>
   )

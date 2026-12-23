@@ -2,6 +2,8 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import type { ComponentProps, ReactNode } from 'react'
 import { Text, View } from 'react-native'
 
+import { MONO, Mono, Serif, usePaper } from '@/features/basket/ui/paper'
+
 export function ShellUiPageHeader({
   description = null,
   icon = null,
@@ -11,14 +13,17 @@ export function ShellUiPageHeader({
   icon?: ReactNode
   title: string
 }) {
+  const p = usePaper()
   return (
-    <View className="gap-2">
-      <View className="flex-row items-center gap-3">
+    <View style={{ gap: 8 }}>
+      <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
         {icon}
-        <Text className="flex-1 text-3xl font-semibold text-neutral-900 dark:text-white">{title}</Text>
+        <Serif accessibilityRole="header" style={{ flex: 1, fontSize: 28, fontWeight: '700' }}>
+          {title}
+        </Serif>
       </View>
       {typeof description === 'string' ? (
-        <Text className="text-base leading-6 text-neutral-600 dark:text-neutral-300">{description}</Text>
+        <Mono style={{ color: p.mute, fontSize: 14, lineHeight: 21 }}>{description}</Mono>
       ) : (
         description
       )}
@@ -39,8 +44,8 @@ export function ShellUiHeaderTitle({
 }) {
   return (
     <View style={{ alignItems: 'center', flexDirection: 'row', gap: 8 }}>
-      <Ionicons color={tintColor} name={icon} size={22} />
-      <Text style={{ color: foregroundColor, fontSize: 20, fontWeight: '600' }}>{title}</Text>
+      <Ionicons color={tintColor} name={icon} size={20} />
+      <Text style={{ color: foregroundColor, fontFamily: MONO, fontSize: 18, fontWeight: '800', letterSpacing: 0.4 }}>{title}</Text>
     </View>
   )
 }

@@ -1,6 +1,7 @@
 import { Card } from 'heroui-native/card'
 import { Linking, Pressable, Text, View } from 'react-native'
 
+import { Label, Mono, usePaper } from '@/features/basket/ui/paper'
 import type { Insights, Issuer, Part } from '@/features/shelf/data-access/shelf-api'
 import { Candles } from '@/features/shelf/ui/candles'
 import { compactUsd, pct, timeAgo, usd } from '@/features/shelf/util/format'
@@ -8,15 +9,13 @@ import { sharePrice } from '@/features/shelf/util/shares'
 
 const ok = <T,>(p: Part<T> | undefined): T | null => (p?.ok ? p.data : null)
 
-const Title = ({ children }: { children: string }) => (
-  <Text className="text-xs font-semibold uppercase tracking-wider text-neutral-500">{children}</Text>
-)
-const Body = ({ children }: { children: React.ReactNode }) => (
-  <Text className="text-base text-neutral-900 dark:text-white">{children}</Text>
-)
-const Note = ({ children }: { children: React.ReactNode }) => (
-  <Text className="text-sm text-neutral-500">{children}</Text>
-)
+const Title = ({ children }: { children: string }) => <Label>{children}</Label>
+const Body = ({ children }: { children: React.ReactNode }) => <Mono style={{ fontSize: 14, lineHeight: 21 }}>{children}</Mono>
+const Note = ({ children }: { children: React.ReactNode }) => <MonoNote>{children}</MonoNote>
+function MonoNote({ children }: { children: React.ReactNode }) {
+  const p = usePaper()
+  return <Mono style={{ color: p.mute, fontSize: 12, lineHeight: 18 }}>{children}</Mono>
+}
 
 export function SolanaChart({
   insights,
@@ -77,11 +76,11 @@ export function LiveTape({ insights, symbol }: { insights: Insights | undefined;
       <Title>{`Live tape · ${symbol}`}</Title>
       <Body>
         Last trade <Text className="font-bold">{timeAgo(t.lastTradeAt)}</Text>. Over the last {hours}h:{' '}
-        <Text className="font-bold text-emerald-600">{t.buys} buys</Text> ({compactUsd(t.buyUsd)}) vs{' '}
-        <Text className="font-bold text-rose-500">{t.sells} sells</Text> ({compactUsd(t.sellUsd)}).
+        <Text className="font-bold text-success">{t.buys} buys</Text> ({compactUsd(t.buyUsd)}) vs{' '}
+        <Text className="font-bold text-danger">{t.sells} sells</Text> ({compactUsd(t.sellUsd)}).
       </Body>
-      <View className="mt-1 h-2 flex-row overflow-hidden rounded-full bg-rose-500">
-        <View className="bg-emerald-500" style={{ width: `${buyShare}%` }} />
+      <View className="mt-1 h-2 flex-row overflow-hidden rounded-full bg-danger">
+        <View className="bg-success" style={{ width: `${buyShare}%` }} />
       </View>
       <Note>
         {buyShare >= 55
@@ -160,7 +159,7 @@ export function TokenFacts({ insights }: { insights: Insights | undefined }) {
         <View className="mt-1 flex-row flex-wrap gap-x-4 gap-y-1">
           {t.websites.map((w) => (
             <Pressable key={w} accessibilityRole="link" onPress={() => void Linking.openURL(w)}>
-              <Text className="text-sm text-emerald-600">{w.replace(/^https?:\/\//, '')}</Text>
+              <Text className="text-sm text-success">{w.replace(/^https?:\/\//, '')}</Text>
             </Pressable>
           ))}
         </View>

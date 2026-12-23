@@ -27,9 +27,7 @@ export function ToolsFeatureWalletActions() {
           <ToolsFeatureSignTransaction account={account} client={client} signTransactions={wallet.signTransactions} />
         </>
       ) : (
-        <WalletUiConnectButton connect={connect} size="lg">
-          Connect Wallet
-        </WalletUiConnectButton>
+        <WalletUiConnectButton connect={connect}>Connect wallet</WalletUiConnectButton>
       )}
     </ShellUiPage>
   )

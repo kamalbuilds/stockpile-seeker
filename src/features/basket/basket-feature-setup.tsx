@@ -1,36 +1,56 @@
+import { getLocales } from 'expo-localization'
 import { useState } from 'react'
 import { View } from 'react-native'
 
-import { removeHabit, setBudget, setCurrency, useSpend } from '@/features/basket/data-access/spend-store'
+import { removeHabit, setBudget, setCountry, setCurrency, useSpend } from '@/features/basket/data-access/spend-store'
 import { AddSpend } from '@/features/basket/ui/add-spend'
-import { Chip, InkButton, LineButton, Notice } from '@/features/basket/ui/buttons'
+import { Chip, InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
+import { CountryPicker, deviceCountry } from '@/features/basket/ui/country-picker'
+import { countryName } from '@/features/basket/ui/countries'
 import { CurrencyPicker } from '@/features/basket/ui/currency-picker'
+import { EVERYDAY } from '@/features/basket/ui/everyday'
+import { EverydayPicker } from '@/features/basket/ui/everyday-picker'
 import { spendMoney, usdc } from '@/features/basket/ui/money'
+import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, usePaper } from '@/features/basket/ui/paper'
 import { finishSetup } from '@/features/basket/ui/setup-flag'
-import { MAX_BUDGET_MICROS, MICROS, MIN_BUDGET_MICROS, planBasket, weekKey } from '@/features/basket/util/basket'
+import { buyBlock, MAX_BUDGET_MICROS, MICROS, MIN_BUDGET_MICROS, planBasket, weekKey } from '@/features/basket/util/basket'
+import { CURRENCIES } from '@/features/basket/util/statement'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 
 const PRESETS = [5, 10, 25, 50]
 
-// Three short steps: your currency, the brands you pay for, a weekly amount. Ends on a real basket.
+function deviceCurrency() {
+  const own = getLocales()[0]?.currencyCode
+  return own && (CURRENCIES as readonly string[]).includes(own) ? own : 'USD'
+}
+
+// Three short steps: your money and country, the brands you pay for, a weekly amount. Both choices on step one start filled from the phone, so a person can finish in a handful of taps.
 export function BasketFeatureSetup() {
   const spend = useSpend()
   const p = usePaper()
   const [adding, setAdding] = useState(false)
   const [today] = useState(() => Date.now())
-  const [step, setStep] = useState(spend.currency ? (spend.habits.length ? 2 : 1) : 0)
+  const [step, setStep] = useState(spend.currency && spend.country ? (spend.habits.length ? 2 : 1) : 0)
   const [custom, setCustom] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [cur, setCur] = useState(spend.currency ?? deviceCurrency())
+  const [country, setLocalCountry] = useState<string | null>(spend.country ?? deviceCountry())
+  const [changingCurrency, setChangingCurrency] = useState(false)
+  const [changingCountry, setChangingCountry] = useState(false)
   const currency = spend.currency
   const dollars = spend.budgetMicros / MICROS
+  const blocked = buyBlock(country)
 
-  function pickCurrency(code: string) {
+  function start() {
+    if (!country) return
     try {
-      setCurrency(code, { clear: true })
+      setCurrency(cur, { clear: true })
+      setCountry(country)
       setError(null)
+      setStep(1)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not set currency')
+      setError(e instanceof Error ? e.message : 'Could not save that. Try again.')
     }
   }
 
@@ -39,7 +59,8 @@ export function BasketFeatureSetup() {
     setBudget(micros)
   }
 
-  const names = new Map(spend.habits.map((h) => [h.assetId ?? '', h.name]))
+  const names = new Map(spend.habits.map((h) => [h.assetId ?? '', displayName(h.assetId, h.name)]))
+  const extra = spend.habits.filter((h) => !EVERYDAY.some((e) => e.id === h.assetId))
   let preview: ReturnType<typeof planBasket> | null = null
   if (step === 2 && currency) {
     try {
@@ -48,49 +69,85 @@ export function BasketFeatureSetup() {
       preview = null
     }
   }
+  const tooSmall = preview ? [...new Set(spend.habits.map((h) => h.assetId ?? ''))].filter((id) => id && !preview.legs.some((l) => l.assetId === id)) : []
 
   return (
     <ShellUiPage>
       <View style={{ gap: 6 }}>
         <Label>Step {step + 1} of 3</Label>
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700', lineHeight: 36 }}>
-          {step === 0 ? 'Which money do you spend in?' : step === 1 ? 'What do you already pay for?' : 'How much each Friday?'}
+          {step === 0 ? 'Your money, your country' : step === 1 ? 'What do you already pay for?' : 'How much each Friday?'}
         </Serif>
         <Mono style={{ color: p.mute, fontSize: 14, lineHeight: 20 }}>
           {step === 0
             ? 'Every amount you record uses this one currency. It stays on your phone.'
             : step === 1
-              ? 'Pick the brands in your week. Each Friday you own a piece of them.'
+              ? 'Tap the brands in your week. Each Friday you buy a little of their stock.'
               : 'Your Friday basket splits this amount across what you spent on.'}
         </Mono>
       </View>
 
       {step === 0 ? (
         <View style={{ gap: 16 }}>
-          <CurrencyPicker onPick={pickCurrency} value={currency} />
-          {error ? <Notice title="Currency not changed" tone="bad">{error}</Notice> : null}
-          <InkButton disabled={!currency} label="Continue" onPress={() => setStep(1)} />
+          <Receipt>
+            <Label>Currency</Label>
+            {changingCurrency ? (
+              <CurrencyPicker
+                onPick={(c) => {
+                  setCur(c)
+                  setChangingCurrency(false)
+                }}
+                value={cur}
+              />
+            ) : (
+              <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
+                <Chip label={cur} on onPress={() => setChangingCurrency(true)} />
+                <TextAction label="Change currency" onPress={() => setChangingCurrency(true)} />
+              </View>
+            )}
+            <Rule />
+            <Label>Where you live</Label>
+            {changingCountry || !country ? (
+              <CountryPicker
+                onPick={(c) => {
+                  setLocalCountry(c)
+                  setChangingCountry(false)
+                }}
+                value={country}
+              />
+            ) : (
+              <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
+                <Mono style={{ flex: 1, fontSize: 16, fontWeight: '700' }}>{countryName(country)}</Mono>
+                <TextAction label="Change country" onPress={() => setChangingCountry(true)} />
+              </View>
+            )}
+          </Receipt>
+          {blocked ? <Notice title="Buying is off in your country" tone="warn">{blocked}</Notice> : null}
+          {error ? <Notice title="Not saved" tone="bad">{error}</Notice> : null}
+          <InkButton disabled={!country} label="Continue" onPress={start} />
         </View>
       ) : null}
 
       {step === 1 && currency ? (
         <View style={{ gap: 16 }}>
-          {spend.habits.length > 0 ? (
+          <EverydayPicker currency={currency} />
+          {extra.length > 0 ? (
             <Receipt>
-              <Label>Your week so far</Label>
-              {spend.habits.map((h) => (
+              <Label>Also in your week</Label>
+              {extra.map((h) => (
                 <View key={h.id} style={{ gap: 4 }}>
-                  <Leader label={h.name} sub={h.every === 'week' ? 'every week' : 'every month'} value={spendMoney(h.amountCents, currency)} />
-                  <LineButton danger label={`Remove ${h.name}`} onPress={() => removeHabit(h.id)} />
+                  <Leader label={displayName(h.assetId, h.name)} sub={h.every === 'week' ? 'every week' : 'every month'} value={spendMoney(h.amountCents, currency)} />
+                  <TextAction danger label={`Remove ${displayName(h.assetId, h.name)}`} onPress={() => removeHabit(h.id)} />
                 </View>
               ))}
             </Receipt>
           ) : null}
-          {adding || spend.habits.length === 0 ? (
+          {adding ? (
             <AddSpend cadences={['week', 'month']} chosen={spend.habits.map((h) => h.assetId ?? '')} currency={currency} onDone={() => setAdding(false)} />
           ) : (
-            <LineButton label="Add another brand" onPress={() => setAdding(true)} />
+            <LineButton label="Search another brand" onPress={() => setAdding(true)} />
           )}
+          <Mono style={{ color: p.mute, fontSize: 13 }}>Change any amount later in What you spend on.</Mono>
           <InkButton disabled={spend.habits.length === 0} label="Next: weekly amount" onPress={() => setStep(2)} />
           <LineButton label="Back" onPress={() => setStep(0)} />
         </View>
@@ -125,6 +182,11 @@ export function BasketFeatureSetup() {
               <Rule />
               <Leader strong label="Total" value={usdc(spend.budgetMicros)} />
             </Receipt>
+          ) : null}
+          {tooSmall.length > 0 ? (
+            <Notice title="Too small for this amount" tone="warn">
+              {`${tooSmall.map((id) => names.get(id) ?? id).join(', ')} would get under $1 a week, so ${tooSmall.length > 1 ? 'their' : 'its'} dollars go to the S&P 500. Raise the amount to buy ${tooSmall.length > 1 ? 'them' : 'it'} directly.`}
+            </Notice>
           ) : null}
           <InkButton label="Make my first basket" onPress={finishSetup} />
           <LineButton label="Back" onPress={() => setStep(1)} />

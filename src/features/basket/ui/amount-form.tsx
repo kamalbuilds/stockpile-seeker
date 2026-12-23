@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { TextInput, View } from 'react-native'
 
-import { Chip, InkButton } from '@/features/basket/ui/buttons'
+import { Chip, InkButton, LineButton } from '@/features/basket/ui/buttons'
+import { useDraft } from '@/features/basket/ui/draft'
 import { spendMoney, toCents } from '@/features/basket/ui/money'
 import { Mono, MONO, usePaper } from '@/features/basket/ui/paper'
 
@@ -10,6 +11,7 @@ export type Cadence = 'week' | 'month' | 'once'
 // Amount in the user's one spending currency. Cadence chips only when the caller offers them.
 export function AmountForm({
   title,
+  draftKey,
   currency,
   cadences,
   action,
@@ -17,6 +19,7 @@ export function AmountForm({
   onCancel,
 }: {
   title: string
+  draftKey: string
   currency: string
   cadences: Cadence[]
   action: string
@@ -24,7 +27,7 @@ export function AmountForm({
   onCancel?: () => void
 }) {
   const p = usePaper()
-  const [text, setText] = useState('')
+  const [text, setText, clearText] = useDraft('amount:' + draftKey)
   const [every, setEvery] = useState<Cadence>(cadences[0])
   const cents = toCents(text)
   const label: Record<Cadence, string> = { month: 'Every month', once: 'Once', week: 'Every week' }
@@ -55,9 +58,21 @@ export function AmountForm({
       <InkButton
         disabled={cents === null}
         label={cents === null ? action : `${action} ${spendMoney(cents, currency)}`}
-        onPress={() => cents !== null && onSave(cents, every)}
+        onPress={() => {
+          if (cents === null) return
+          clearText()
+          onSave(cents, every)
+        }}
       />
-      {onCancel ? <Chip label="Cancel" on={false} onPress={onCancel} /> : null}
+      {onCancel ? (
+        <LineButton
+          label="Cancel"
+          onPress={() => {
+            clearText()
+            onCancel()
+          }}
+        />
+      ) : null}
     </View>
   )
 }

@@ -1,78 +1,37 @@
-import { Button, type ButtonRootProps } from 'heroui-native/button'
-import { useToast } from 'heroui-native/toast'
-import type { PropsWithChildren } from 'react'
+import { useState, type PropsWithChildren } from 'react'
+import { Linking, View } from 'react-native'
 
-import { formatError } from '@/features/wallet/util/format-error'
+import { InkButton, LineButton, Notice } from '@/features/basket/ui/buttons'
+import { CLOSED_WALLET, friendlyError, NO_WALLET } from '@/features/shell/util/friendly-error'
 
-const WALLET_CONNECT_TOAST_ID = 'wallet-connect-error'
+export const GET_A_WALLET_URL = 'https://solana.com/wallets'
 
-function getErrorCode(error: unknown) {
-  if (error !== null && typeof error === 'object' && 'code' in error) {
-    return String(error.code)
-  }
-
-  return ''
-}
-
-function getErrorMessage(error: unknown) {
-  if (error instanceof Error) {
-    return error.message
-  }
-
-  if (error !== null && typeof error === 'object' && 'message' in error) {
-    return String(error.message)
-  }
-
-  return typeof error === 'string' ? error : ''
-}
-
-function isWalletConnectionCanceled(error: unknown) {
-  const code = getErrorCode(error)
-  const message = getErrorMessage(error)
-
-  return (
-    code === 'ERROR_ASSOCIATION_CANCELLED' ||
-    code === 'Session not established: Local association cancelled by user' ||
-    message.includes('CancellationException') ||
-    message.includes('Local association cancelled by user')
-  )
-}
-
-export function WalletUiConnectButton({
-  children = 'Connect Wallet',
-  connect,
-  size,
-}: PropsWithChildren<{ connect: () => Promise<unknown>; size?: ButtonRootProps['size'] }>) {
-  const { toast } = useToast()
+// Connects the wallet app and says in place, in plain words, why it did not.
+export function WalletUiConnectButton({ children = 'Connect wallet', connect }: PropsWithChildren<{ connect: () => Promise<unknown> }>) {
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
 
   async function handleConnect() {
+    setBusy(true)
+    setFailure(null)
     try {
-      toast.hide(WALLET_CONNECT_TOAST_ID)
       await connect()
     } catch (error) {
-      const isCanceled = isWalletConnectionCanceled(error)
-
-      toast.show({
-        actionLabel: 'Try again',
-        description: isCanceled
-          ? 'The wallet connection request was dismissed before authorization completed.'
-          : formatError(error),
-        duration: 'persistent',
-        id: WALLET_CONNECT_TOAST_ID,
-        label: isCanceled ? 'Wallet connection canceled' : 'Could not connect wallet',
-        onActionPress: ({ hide }) => {
-          hide(WALLET_CONNECT_TOAST_ID)
-          void handleConnect()
-        },
-        placement: 'bottom',
-        variant: isCanceled ? 'warning' : 'danger',
-      })
+      setFailure(friendlyError(error))
+    } finally {
+      setBusy(false)
     }
   }
 
   return (
-    <Button size={size} onPress={() => void handleConnect()}>
-      {children}
-    </Button>
+    <View style={{ gap: 12 }}>
+      {failure ? (
+        <Notice title={failure === CLOSED_WALLET ? 'Wallet closed' : 'Could not connect'} tone="warn">
+          {failure}
+        </Notice>
+      ) : null}
+      <InkButton busy={busy} label={String(children)} onPress={() => void handleConnect()} />
+      {failure === NO_WALLET ? <LineButton label="Get a wallet" onPress={() => void Linking.openURL(GET_A_WALLET_URL)} /> : null}
+    </View>
   )
 }

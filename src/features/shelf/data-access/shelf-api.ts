@@ -126,6 +126,8 @@ export interface BasketLeg {
   decimals: number | null
   multiplier: number | null
   price: number | null
+  // The independent price per share the swap is checked against. Missing means the price cannot be checked and the buy is refused.
+  reference?: number | null
   micros: number
   buyable: boolean
   priceImpactPct: number | null
@@ -168,7 +170,7 @@ async function get<T>(path: string): Promise<T> {
   const body = await res.json().catch(() => null)
   if (res.status === 451)
     throw new Error('Baskets are not available in your country. You can still view and sell holdings.')
-  if (!res.ok) throw new Error(body?.error || `Stockpile API ${res.status}`)
+  if (!res.ok) throw Object.assign(new Error(body?.error || 'The Stockpile service did not answer'), { status: res.status })
   return body as T
 }
 

@@ -2,7 +2,7 @@ import type { OrderLeg } from '@/features/basket/data-access/basket-orders'
 import type { Tone } from '@/features/basket/ui/paper'
 
 export const LEG_WORD: Record<OrderLeg['status'], { text: string; tone: Tone }> = {
-  confirmed: { text: 'OWNED', tone: 'good' },
+  confirmed: { text: 'BOUGHT', tone: 'good' },
   expired: { text: 'EXPIRED', tone: 'bad' },
   failed: { text: 'FAILED', tone: 'bad' },
   sent: { text: 'CONFIRMING', tone: 'warn' },

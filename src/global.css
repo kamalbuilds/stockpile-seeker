@@ -3,3 +3,72 @@
 
 @import 'heroui-native/styles';
 @source '../node_modules/heroui-native/lib';
+
+/* Ink, paper and the icon's tomato red and mustard. Same values as usePaper() and use-theme.ts. */
+@layer theme {
+  :root {
+    @variant light {
+      --background: #f6f1e6;
+      --foreground: #1c1a16;
+      --surface: #fbf8f0;
+      --surface-foreground: #1c1a16;
+      --surface-secondary: #ece5d4;
+      --surface-secondary-foreground: #1c1a16;
+      --surface-tertiary: #e3dbc6;
+      --surface-tertiary-foreground: #1c1a16;
+      --overlay: #fbf8f0;
+      --overlay-foreground: #1c1a16;
+      --muted: #6f6859;
+      --default: #ece5d4;
+      --default-foreground: #1c1a16;
+      --accent: #d9341f;
+      --accent-foreground: #fbf8f0;
+      --field-background: #fbf8f0;
+      --field-foreground: #1c1a16;
+      --field-placeholder: #6f6859;
+      --field-border: #cfc6b1;
+      --success: #2f7d46;
+      --warning: #f2b91b;
+      --warning-foreground: #1c1a16;
+      --danger: #a92512;
+      --danger-foreground: #fbf8f0;
+      --segment: #fbf8f0;
+      --segment-foreground: #1c1a16;
+      --border: #cfc6b1;
+      --separator: #cfc6b1;
+      --link: #d9341f;
+    }
+
+    @variant dark {
+      --background: #1b1915;
+      --foreground: #f1ece0;
+      --surface: #24211b;
+      --surface-foreground: #f1ece0;
+      --surface-secondary: #2c2922;
+      --surface-secondary-foreground: #f1ece0;
+      --surface-tertiary: #36322a;
+      --surface-tertiary-foreground: #f1ece0;
+      --overlay: #24211b;
+      --overlay-foreground: #f1ece0;
+      --muted: #a39b8a;
+      --default: #2c2922;
+      --default-foreground: #f1ece0;
+      --accent: #e8604a;
+      --accent-foreground: #1b1915;
+      --field-background: #24211b;
+      --field-foreground: #f1ece0;
+      --field-placeholder: #a39b8a;
+      --field-border: #3a362d;
+      --success: #6bbf84;
+      --warning: #f2b91b;
+      --warning-foreground: #1b1915;
+      --danger: #e8604a;
+      --danger-foreground: #1b1915;
+      --segment: #2c2922;
+      --segment-foreground: #f1ece0;
+      --border: #3a362d;
+      --separator: #3a362d;
+      --link: #e8604a;
+    }
+  }
+}
