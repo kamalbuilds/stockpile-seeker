@@ -189,6 +189,9 @@ export function makeWorld() {
     landed: new Map(),
     swaps: new Map(),
     swapCount: 0,
+    swapByMint: new Map(),
+    fresh: new Map(),
+    freshCount: 0,
     traps: [],
     owner: null,
     shelf: {},
@@ -224,7 +227,7 @@ export function makeWorld() {
     w.traps.push(trap)
     return trap
   }
-  w.assetOfTx = (txBase64) => w.swaps.get(blockhashOf(txBase64))?.id
+  w.assetOfTx = (txBase64) => swapOf(w, txBase64)?.id
   w.sentAssets = () => w.sent.map((s) => s.id)
   w.confirmedAssets = () => [...new Set([...w.landed.values()].filter((l) => !l.err).map((l) => l.id))]
   return w
@@ -232,6 +235,19 @@ export function makeWorld() {
 
 function decodeTx(b64) {
   return getTransactionDecoder().decode(getBase64Encoder().encode(b64))
+}
+// The swap a transaction belongs to. A transaction whose blockhash the app replaced with a fresh one from getLatestBlockhash is matched by the output mint in its route.
+function swapOf(w, b64) {
+  const m = getCompiledTransactionMessageDecoder().decode(decodeTx(b64).messageBytes)
+  return swapOfMessage(w, m)
+}
+function swapOfMessage(w, m) {
+  const direct = w.swaps.get(m.lifetimeToken)
+  if (direct) return direct
+  const limit = w.fresh.get(m.lifetimeToken)
+  if (limit === undefined) return undefined
+  const mint = m.staticAccounts.find((a) => w.swapByMint.has(a))
+  return mint ? { ...w.swapByMint.get(mint), lastValidBlockHeight: limit } : undefined
 }
 function blockhashOf(b64) {
   const tx = decodeTx(b64)
@@ -301,14 +317,16 @@ async function buildSwap(w, body) {
   w.accts.set(usdcAta, { kind: 'usdc' })
   w.accts.set(outAta, { kind: 'out', mint: q.outputMint })
   w.accts.set(drainAta, { kind: 'other', mint: addr(190), amount: 5_000_000n })
-  w.swaps.set(bh, {
+  const built = {
     id: cfg.id,
     mint: q.outputMint,
     lastValidBlockHeight,
     creates: cfg.creates ? [outAta] : [],
     inAmount: BigInt(q.inAmount),
     outAmount: BigInt(q.outAmount),
-  })
+  }
+  w.swaps.set(bh, built)
+  w.swapByMint.set(q.outputMint, built)
   return { swapTransaction: getBase64EncodedWireTransaction(compileTransaction(m)), lastValidBlockHeight }
 }
 
@@ -328,8 +346,7 @@ export class RpcFault extends Error {
 // Puts a signed transaction through the node's front door and applies the leg's fate.
 export async function submit(w, b64) {
   const tx = decodeTx(b64)
-  const bh = blockhashOf(b64)
-  const swap = w.swaps.get(bh)
+  const swap = swapOf(w, b64)
   const sig = getSignatureFromTransaction(tx)
   const attempt = { sig, id: swap?.id, tx: b64, accepted: false }
   w.sent.push(attempt)
@@ -364,7 +381,7 @@ function after(w, swap, key) {
   const a = w.accts.get(key)
   const was = before(w, key)
   if (key === w.owner) {
-    const paid = FEE_LAMPORTS + PRIORITY_LAMPORTS + (swap.creates.length ? BigInt(RENT) : 0n) + (mode === 'solDrain' ? 100_000_000n : mode === 'solDrainOne' ? 1n : 0n)
+    const paid = FEE_LAMPORTS + PRIORITY_LAMPORTS + (swap.creates.some((k) => !w.existing.has(k)) ? BigInt(RENT) : 0n) + (mode === 'solDrain' ? 100_000_000n : mode === 'solDrainOne' ? 1n : 0n)
     return account(BigInt(w.lamports) - paid, SYSTEM)
   }
   if (a?.kind === 'usdc') {
@@ -420,7 +437,7 @@ async function rpc(w, method, params) {
     case 'getMultipleAccounts':
       return { ...ctx, value: params[0].map((a) => before(w, a)) }
     case 'simulateTransaction': {
-      const swap = w.swaps.get(blockhashOf(params[0]))
+      const swap = swapOf(w, params[0])
       w.capture.simulate.push({ id: swap?.id, config: params[1] })
       const mode = swap && w.cfg(swap.id).sim
       const accounts =
@@ -437,6 +454,43 @@ async function rpc(w, method, params) {
       return submit(w, params[0])
     case 'getBlockHeight':
       return w.height
+    case 'getLatestBlockhash': {
+      const n = ++w.freshCount
+      const blockhash = getBase58Decoder().decode(Uint8Array.from({ length: 32 }, (_, i) => (i < 4 ? [n & 255, (n >> 8) & 255, 11, 13][i] : i * 5 + 2)))
+      const lastValidBlockHeight = w.height + (w.freshValidFor ?? 150)
+      w.fresh.set(blockhash, lastValidBlockHeight)
+      return { ...ctx, value: { blockhash, lastValidBlockHeight } }
+    }
+    case 'getSignaturesForAddress': {
+      const a = w.accts.get(params[0])
+      if (a?.kind !== 'out') return []
+      return [...w.landed]
+        .filter(([, l]) => w.mintOf(l.id) === a.mint && !l.err)
+        .map(([signature, l]) => ({ signature, slot: l.slot, err: null, memo: null, blockTime: null, confirmationStatus: l.status }))
+    }
+    case 'getTransaction': {
+      const l = w.landed.get(params[0])
+      if (!l) return null
+      const mint = w.mintOf(l.id)
+      const row = (amount) => ({ accountIndex: 3, mint, owner: w.owner, programId: TOKEN22, uiTokenAmount: { amount, decimals: 8, uiAmount: null, uiAmountString: amount } })
+      return {
+        slot: l.slot,
+        blockTime: null,
+        version: 0,
+        transaction: { signatures: [params[0]], message: { accountKeys: [], header: { numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 0, numRequiredSignatures: 1 }, instructions: [], recentBlockhash: '' } },
+        meta: {
+          err: l.err,
+          fee: Number(FEE_LAMPORTS),
+          preBalances: [],
+          postBalances: [],
+          innerInstructions: [],
+          logMessages: [],
+          preTokenBalances: [row('0')],
+          postTokenBalances: [row(String(w.swapByMint.get(mint).outAmount))],
+          rewards: [],
+        },
+      }
+    }
     case 'getSignatureStatuses':
       return {
         ...ctx,
@@ -551,7 +605,7 @@ export async function makeWallet(w, opts = {}) {
     async signTransactions(txs) {
       const e = proc.epoch
       const request = wallet.calls.sign.length + 1
-      wallet.calls.sign.push(txs.map((t) => w.swaps.get(getCompiledTransactionMessageDecoder().decode(t.messageBytes).lifetimeToken)?.id))
+      wallet.calls.sign.push(txs.map((t) => swapOfMessage(w, getCompiledTransactionMessageDecoder().decode(t.messageBytes))?.id))
       if (proc.dead) return dead()
       const act = wallet.behaviour(txs, { request, mode: 'sign' })
       if (act?.wait) await act.wait
@@ -568,7 +622,7 @@ export async function makeWallet(w, opts = {}) {
     async signAndSendTransactions(txs) {
       const e = proc.epoch
       const request = wallet.calls.signAndSend.length + 1
-      wallet.calls.signAndSend.push(txs.map((t) => w.swaps.get(getCompiledTransactionMessageDecoder().decode(t.messageBytes).lifetimeToken)?.id))
+      wallet.calls.signAndSend.push(txs.map((t) => swapOfMessage(w, getCompiledTransactionMessageDecoder().decode(t.messageBytes))?.id))
       if (proc.dead) return dead()
       const act = wallet.behaviour(txs, { request, mode: 'signAndSend' })
       if (act?.wait) await act.wait

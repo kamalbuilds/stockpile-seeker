@@ -7,11 +7,16 @@ import {
   releaseIntents,
   canRetry,
   EXPIRY_MISSES,
+  expireLate,
   isPending,
   judge,
+  encodeErr,
+  EXPIRY_GAP_MS,
   lastBasket,
   lockedAssets,
   OrderError,
+  RELEASE_AFTER_MS,
+  resolveUnknown,
   restartLegs,
   resume,
   retryableLegs,
@@ -63,6 +68,9 @@ function world() {
     throwSend: new Set(),
     failChain: new Set(),
     stale: new Map(),
+    unreadable: false,
+    hist: [],
+    histDown: false,
   }
   w.chain = {
     async send(tx) {
@@ -74,20 +82,25 @@ function world() {
         w.landed.set(sig, { err: w.failChain.has(sig) ? { InstructionError: [0, 'Custom'] } : null })
     },
     async observe(sig) {
+      if (w.unreadable) throw new Error('HTTP 429')
       const blockHeight = w.height
       const l = w.landed.get(sig)
       const left = w.stale.get(sig) ?? 0
       if (l && left > 0) {
         w.stale.set(sig, left - 1)
-        return { status: null, blockHeight }
+        return { status: null, blockHeight, searched: true }
       }
-      return { status: l ? { err: l.err, confirmation: 'confirmed' } : null, blockHeight }
+      return { status: l ? { err: l.err, confirmation: 'confirmed' } : null, blockHeight, searched: true }
+    },
+    async history() {
+      if (w.histDown) throw new Error('HTTP 429')
+      return w.hist
     },
   }
   w.clock = { now: () => w.t, sleep: async (ms) => void ((w.t += ms), (w.height += w.tick)) }
   return w
 }
-const fast = (w, timeoutMs = 20_000) => ({ timeoutMs, intervalMs: 1000, clock: w.clock })
+const fast = (w, timeoutMs = 40_000) => ({ timeoutMs, intervalMs: 1000, clock: w.clock })
 const statusOf = (store, id) =>
   Object.fromEntries(
     store
@@ -179,15 +192,33 @@ test('timeout leaves the leg sent, never failed, and it cannot be retried; a lat
   assert.equal(statusOf(store, 'o1').a, 'confirmed')
 })
 
-test('expiry needs ' + EXPIRY_MISSES + ' consecutive misses past lastValidBlockHeight; one miss is not enough', () => {
-  const l = { ...leg('a', 's1', 150), status: 'sent' }
-  const miss = { status: null, blockHeight: 151 }
-  const one = judge(l, miss, 1)
-  assert.equal(one.status, 'sent')
-  assert.equal(one.misses, 1)
-  assert.equal(judge(one, { status: null, blockHeight: 140 }, 2).misses, 0)
-  assert.equal(judge(judge(one, miss, 2), miss, 3).status, 'expired')
-  assert.equal(judge(l, { status: null, blockHeight: 150 }, 1).misses, 0)
+test(
+  'expiry needs ' +
+    EXPIRY_MISSES +
+    ' clean misses past lastValidBlockHeight, ' +
+    EXPIRY_GAP_MS +
+    ' ms apart; a read without a history search counts for nothing',
+  () => {
+    const l = { ...leg('a', 's1', 150), status: 'sent' }
+    const miss = { status: null, blockHeight: 151, searched: true }
+    const one = judge(l, miss, 1000)
+    assert.equal(one.status, 'sent')
+    assert.equal(one.misses, 1)
+    assert.equal(judge(one, miss, 1000 + EXPIRY_GAP_MS - 1), one)
+    assert.equal(judge(one, { status: null, blockHeight: 140, searched: true }, 2000).misses, 0)
+    assert.equal(judge(one, miss, 1000 + EXPIRY_GAP_MS).status, 'expired')
+    assert.equal(judge(l, { status: null, blockHeight: 150, searched: true }, 1).misses, 0)
+    assert.equal(judge(l, { status: null, blockHeight: 999 }, 1), l)
+  },
+)
+
+test('a leg the wallet sent never expires by itself: the saved limit proves nothing', () => {
+  const l = { ...leg('a', 's1', 150), status: 'sent', walletSent: true, tx: '' }
+  const miss = { status: null, blockHeight: 9999, searched: true }
+  let cur = l
+  for (let i = 0; i < 5; i++) cur = judge(cur, miss, 1000 + i * EXPIRY_GAP_MS)
+  assert.equal(cur.status, 'sent')
+  assert.equal(cur.misses, 0)
 })
 
 test('a landed transaction that one stale read hid past its expiry is confirmed, not expired, and never retried', async () => {
@@ -375,6 +406,203 @@ test('lastBasket is the confirmed legs of the newest order that bought something
   assert.deepEqual(lastBasket([o1, o2, o3]), [{ assetId: 'b', micros: 3_000_000 }])
   assert.deepEqual(lastBasket([o3]), [])
   assert.deepEqual(lastBasket([]), [])
+})
+
+test('A1: an on-chain error full of BigInt is recorded as failed, not lost', () => {
+  const l = { ...leg('a', 's1', 150), status: 'sent' }
+  const err = { InstructionError: [3n, { Custom: 6001n }] }
+  const next = judge(l, { status: { err, confirmation: 'confirmed' }, blockHeight: 1 }, 1)
+  assert.equal(next.status, 'failed')
+  assert.match(next.error, /Rejected on chain.*6001/)
+  assert.equal(encodeErr(err), '{"InstructionError":["3",{"Custom":"6001"}]}')
+})
+
+test('A3: an error seen only at processed is not final', () => {
+  const l = { ...leg('a', 's1', 150), status: 'sent' }
+  assert.equal(judge(l, { status: { err: { x: 1 }, confirmation: 'processed' }, blockHeight: 1 }, 1).status, 'sent')
+})
+
+async function expiredOrder() {
+  const w = world()
+  const store = memStore()
+  w.dropSend.add('s1')
+  startOrder(store, order('o1', [leg('a', 's1', 150)]))
+  await broadcast(store, w.chain, 'o1', w.clock)
+  w.height = 400
+  await settle(store, w.chain, 'o1', fast(w))
+  assert.equal(statusOf(store, 'o1').a, 'expired')
+  return { w, store }
+}
+
+test('A4: a retry is not offered when the chain could not be read, and the leg stays as it was', async () => {
+  const { w, store } = await expiredOrder()
+  w.landed.set('s1', { err: null })
+  w.unreadable = true
+  await assert.rejects(() => retryableLegs(store, w.chain, 'o1', w.clock), /Could not check the network/)
+  assert.equal(statusOf(store, 'o1').a, 'expired')
+  w.unreadable = false
+  assert.deepEqual(await retryableLegs(store, w.chain, 'o1', w.clock), [])
+  assert.equal(statusOf(store, 'o1').a, 'confirmed')
+})
+
+test('a retry is offered only when this read was clean and searched history', async () => {
+  const { w, store } = await expiredOrder()
+  const blind = { ...w.chain, observe: async () => ({ status: null, blockHeight: 400 }) }
+  assert.deepEqual(await retryableLegs(store, blind, 'o1', w.clock), [])
+  assert.deepEqual(
+    (await retryableLegs(store, w.chain, 'o1', w.clock)).map((l) => l.assetId),
+    ['a'],
+  )
+})
+
+test('A9: two poll loops reading one stale moment do not expire a landed leg', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(store, order('o1', [leg('a', 's1', 150)]))
+  await broadcast(store, w.chain, 'o1', w.clock)
+  w.height = 400
+  const stale = {
+    ...w.chain,
+    observe: async (s) => (w.t === 0 ? { status: null, blockHeight: 400, searched: true } : w.chain.observe(s)),
+  }
+  const [x, y] = [settle(store, stale, 'o1', fast(w)), settle(store, stale, 'o1', fast(w))]
+  assert.equal(x, y)
+  await Promise.all([x, y])
+  assert.equal(statusOf(store, 'o1').a, 'confirmed')
+})
+
+test('A16: an old order is not retryable once a newer order holds this week', async () => {
+  const { w, store } = await expiredOrder()
+  startOrder(store, order('o2', [leg('c', 's9', 900)]))
+  assert.deepEqual(await retryableLegs(store, w.chain, 'o1', w.clock), [])
+  assert.throws(() => restartLegs(store, 'o1', [leg('a', 'n1', 900)]), /Another order/)
+})
+
+test('A12: signatures go only to intent legs and a mismatch throws', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(store, order('o1', [intent('a'), leg('b', 's2', 150)]))
+  assert.throws(() => adoptSignatures(store, 'o1', [{ assetId: 'b', signature: 'x' }], w.clock), OrderError)
+  assert.throws(() => adoptSignatures(store, 'o1', [{ assetId: 'zz', signature: 'x' }], w.clock), OrderError)
+  adoptSignatures(store, 'o1', [{ assetId: 'a', signature: 'sA' }], w.clock)
+  const a = store.all()[0].legs[0]
+  assert.deepEqual([a.signature, a.tx, a.walletSent], ['sA', '', true])
+  assert.throws(() => adoptSignatures(store, 'o1', [{ assetId: 'a', signature: 'sB' }], w.clock), OrderError)
+  assert.equal(store.all()[0].legs[1].signature, 's2')
+})
+
+test('a skipped leg is saved with its reason, holds nothing, and is never sent or observed', async () => {
+  const w = world()
+  const store = memStore()
+  const skipped = { ...leg('c', '', 0, 0), tx: '', status: 'failed', error: 'No route for this stock right now' }
+  const seen = []
+  const chain = { ...w.chain, observe: (s) => (seen.push(s), w.chain.observe(s)) }
+  startOrder(store, order('o1', [leg('a', 's1', 150), skipped]))
+  assert.deepEqual([...lockedAssets(store.all(), '2026-12-25')], ['a'])
+  await resume(store, chain, fast(w))
+  assert.deepEqual(w.sends, ['s1'])
+  assert.deepEqual(
+    seen.filter((s) => s === ''),
+    [],
+  )
+  assert.deepEqual(statusOf(store, 'o1'), { a: 'confirmed', c: 'failed' })
+  assert.equal(store.all()[0].legs[1].error, 'No route for this stock right now')
+  assert.throws(() => startOrder(store, order('o2', [{ ...skipped, error: null }])), OrderError)
+  assert.deepEqual(
+    (await retryableLegs(store, w.chain, 'o1', w.clock)).map((l) => l.assetId),
+    ['c'],
+  )
+})
+
+test('a signed leg that passed its limit before it was sent is saved expired and is never sent', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(
+    store,
+    order('o1', [{ ...leg('a', 's1', 150), status: 'expired', error: 'Approval took too long' }, leg('b', 's2', 150)]),
+  )
+  await resume(store, w.chain, fast(w))
+  assert.deepEqual(w.sends, ['s2'])
+})
+
+const unknownLeg = (startedAt) => ({ ...intent('a'), startedAt })
+
+test('unknown leg: one matching purchase in the wallet history is adopted', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(store, order('o1', [unknownLeg(0)]))
+  w.hist = ['sFound']
+  assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', false, w.clock), 'adopted')
+  const l = store.all()[0].legs[0]
+  assert.deepEqual([l.signature, l.walletSent], ['sFound', true])
+})
+
+test('unknown leg: two candidates are never guessed, and signatures already in an order are ignored', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(store, order('o1', [unknownLeg(0), leg('b', 'sB', 150)]))
+  w.hist = ['x1', 'x2']
+  assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', false, w.clock), 'ambiguous')
+  w.hist = ['sB', 'x2']
+  assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', false, w.clock), 'adopted')
+  assert.equal(store.all()[0].legs[0].signature, 'x2')
+})
+
+test('unknown leg: nothing found waits ' + RELEASE_AFTER_MS + ' ms, then needs the user, then releases', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(store, order('o1', [unknownLeg(1000)]))
+  w.t = 1000 + RELEASE_AFTER_MS - 1
+  assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', true, w.clock), 'waiting')
+  assert.equal(statusOf(store, 'o1').a, 'sent')
+  w.t = 1000 + RELEASE_AFTER_MS
+  assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', false, w.clock), 'needs-confirmation')
+  assert.equal(statusOf(store, 'o1').a, 'sent')
+  assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', true, w.clock), 'released')
+  assert.equal(statusOf(store, 'o1').a, 'failed')
+})
+
+test('unknown leg: a failed history read keeps the lock, whatever the user says', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(store, order('o1', [unknownLeg(0)]))
+  w.t = RELEASE_AFTER_MS * 2
+  w.histDown = true
+  await assert.rejects(() => resolveUnknown(store, w.chain, 'o1', 'a', true, w.clock), /Could not check the network/)
+  assert.equal(statusOf(store, 'o1').a, 'sent')
+  await assert.rejects(() => resolveUnknown(store, w.chain, 'o1', 'b', true, w.clock), OrderError)
+})
+
+test('expireLate: a signed leg past its limit is recorded expired with its reason and never sent; a leg inside its limit and a wallet-sent leg are left alone', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(store, order('o1', [leg('a', 's1', 150), leg('b', 's2', 400), intent('c', 100)]))
+  expireLate(store, 'o1', 200, w.clock)
+  assert.deepEqual(statusOf(store, 'o1'), { a: 'expired', b: 'signed', c: 'sent' })
+  assert.match(store.all()[0].legs[0].error, /Not sent/)
+  await resume(store, w.chain, fast(w))
+  assert.ok(!w.sends.includes('s1'), 'the expired leg was sent')
+  assert.ok(w.sends.includes('s2'))
+})
+
+test('resume: a sign-and-send leg killed before its signature was saved is adopted from the wallet history and confirmed', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(store, order('o1', [{ ...intent('a'), startedAt: 0 }]))
+  w.hist = ['sFound']
+  w.landed.set('sFound', { err: null })
+  await resume(store, w.chain, fast(w))
+  const l = store.all()[0].legs[0]
+  assert.deepEqual([l.signature, l.status], ['sFound', 'confirmed'])
+})
+
+test('resume: nothing found in the history leaves the intent leg holding its company', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(store, order('o1', [{ ...intent('a'), startedAt: 0 }]))
+  await resume(store, w.chain, fast(w))
+  assert.deepEqual(statusOf(store, 'o1'), { a: 'sent' })
+  assert.throws(() => startOrder(store, order('o2', [leg('a', 's3', 150)])), /already bought or in progress/)
 })
 
 function rng(seed) {

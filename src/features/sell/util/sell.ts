@@ -360,6 +360,7 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
             createdAt: Date.now(),
             legs: legs.map((l) => ({ ...l, multiplier: quoted.multiplier })),
           }),
+          sellStore,
         )
         if (!getSells().some((o) => o.id === id)) throw new SellError('Nothing was signed, so nothing was sold.')
         if (await dropIfLate(id, prep.lastValidBlockHeight))

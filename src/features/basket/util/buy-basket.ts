@@ -1,13 +1,15 @@
 import {
+  address,
   getBase58Decoder,
-  getBase64Decoder,
   getBase64EncodedWireTransaction,
   getBase64Encoder,
+  getPublicKeyFromAddress,
   getSignatureFromTransaction,
   getTransactionDecoder,
+  verifySignature,
   type Address,
+  type SignatureBytes,
   type Transaction,
-  type TransactionMessageBytesBase64,
 } from '@solana/kit'
 import type { useMobileWallet } from '@wallet-ui/react-native-kit'
 
@@ -21,15 +23,29 @@ import { buyBlock, dropLegs, INDEX_LEG, openWeek, resolvePlan, type BasketPlan }
 import {
   adoptSignatures,
   broadcast,
+  expireLate,
   lockedAssets,
   releaseIntents,
   restartLegs,
   retryableLegs,
   startOrder,
+  OrderError,
   type Order,
   type OrderLeg,
+  type OrderStore,
 } from './order'
-import { SWAP_SLIPPAGE_BPS, SwapVerifyError, USDC, verifyBuySwap } from './verify-swap'
+import {
+  assertNearReference,
+  checkGroundTruth,
+  routeMintsOf,
+  SimulationFailed,
+  SWAP_SLIPPAGE_BPS,
+  SwapVerifyError,
+  USDC,
+  verifyBuySwap,
+  withBlockhash,
+  type SwapExpectation,
+} from './verify-swap'
 
 const JUP = 'https://lite-api.jup.ag/swap/v1'
 const WSOL = 'So11111111111111111111111111111111111111112'
@@ -39,6 +55,12 @@ const MAX_QUOTE_AGE_MS = 120_000
 // At buy time a leg must still return at least this share of the amount shown; a retry allows more drift because time has passed.
 const MIN_OUT_PERCENT = 98n
 const RETRY_MIN_OUT_PERCENT = 95n
+// Every call to the network gives up after this long: a stalled connection must never hold the app.
+const NET_TIMEOUT_MS = 10_000
+// A blockhash lives 150 blocks, at about 0.4 seconds a block: the time a person has to approve in the wallet.
+const BLOCKS_VALID = 150
+const BLOCK_SECONDS = 0.4
+const net = () => ({ abortSignal: AbortSignal.timeout(NET_TIMEOUT_MS) })
 
 export type Wallet = ReturnType<typeof useMobileWallet>
 
@@ -62,13 +84,17 @@ interface Capabilities {
   supports_sign_and_send_transactions?: boolean
 }
 
-const supportCache = new Map<string, Support>()
+const SUPPORT_TTL_MS = 5 * 60_000
+const supportCache = new Map<string, { support: Support; at: number }>()
 
-// Reads what the wallet can do, once per account. signTransactions is optional in the wallet spec: a wallet that lacks it signs and sends in one step.
+// Reads what the wallet can do, again after five minutes: the user may have switched wallet app or version. Opening the wallet to ask is slow, so the answer is kept meanwhile.
+// signTransactions is optional in the wallet spec: a wallet that lacks it signs and sends in one step, and one that lists no features at all can only do that.
 // A maximum that is missing or not a positive whole number counts as one transaction per approval.
 export async function walletSupport(wallet: Wallet, owner: string): Promise<Support> {
+  if (wallet.chain !== undefined && wallet.chain !== 'solana:mainnet')
+    throw new BasketError('Your wallet is not on Solana mainnet, so the basket cannot start.')
   const hit = supportCache.get(owner)
-  if (hit) return hit
+  if (hit && Date.now() - hit.at < SUPPORT_TTL_MS) return hit.support
   const got: { caps?: Capabilities } = {}
   try {
     await wallet.connectAnd(async (w) => {
@@ -81,16 +107,18 @@ export async function walletSupport(wallet: Wallet, owner: string): Promise<Supp
   if (!caps) throw new BasketError('Your wallet did not say what it supports, so the basket cannot start.')
   const max = caps.max_transactions_per_request
   const maxPerRequest = typeof max === 'number' && Number.isInteger(max) && max > 0 ? max : 1
-  const features = caps.features ?? []
-  const mode: Support['mode'] = !features.length
+  const features = caps.features
+  const mode: Support['mode'] = !features
     ? 'sign'
     : features.includes('solana:signTransactions')
       ? 'sign'
-      : features.includes('solana:signAndSendTransaction') || caps.supports_sign_and_send_transactions
+      : !features.length ||
+          features.includes('solana:signAndSendTransaction') ||
+          caps.supports_sign_and_send_transactions
         ? 'signAndSend'
         : 'none'
   const out = { mode, maxPerRequest }
-  supportCache.set(owner, out)
+  supportCache.set(owner, { support: out, at: Date.now() })
   return out
 }
 
@@ -98,7 +126,15 @@ const approvalsFor = (legs: number, s: Support) => Math.ceil(legs / s.maxPerRequ
 
 async function jup(path: string, init?: RequestInit): Promise<Response> {
   for (let i = 0; i < 4; i++) {
-    const res = await fetch(JUP + path, init)
+    const res = await fetch(JUP + path, { ...init, signal: AbortSignal.timeout(NET_TIMEOUT_MS) }).catch(
+      (e: unknown) => {
+        throw new BasketError(
+          e instanceof Error && e.name === 'TimeoutError'
+            ? 'Jupiter did not answer in time. Try again.'
+            : 'Could not reach Jupiter: ' + message(e),
+        )
+      },
+    )
     if (res.status !== 429) return res
     await sleep(700 * 2 ** i)
   }
@@ -109,6 +145,7 @@ interface JupQuote {
   inAmount: string
   outAmount: string
   priceImpactPct: string
+  routePlan?: { swapInfo?: { inputMint?: string; outputMint?: string } }[]
   [k: string]: unknown
 }
 
@@ -159,11 +196,18 @@ interface Prepared {
   feeLamports: number
   rentLamports: number
   newAccounts: number
+  // What the static check needs to run again on the same swap once the blockhash has been replaced.
+  expect: Omit<SwapExpectation, 'txBase64' | 'rpc'>
 }
 
 // Quote, build, verify and dry-run one buy. Anything the verifier refuses throws SwapVerifyError; anything else that stops only this leg throws LegRefused.
-// Rent is read from the simulation: the lamports of each token account this swap creates that did not exist before.
-async function prepareLeg(owner: string, spec: LegSpec, minOut?: bigint): Promise<Prepared> {
+// The static check and the simulated balances both have to agree before a leg is offered; rent and fee come from that simulation.
+async function prepareLeg(
+  owner: string,
+  spec: LegSpec,
+  reference: number | null | undefined,
+  minOut?: bigint,
+): Promise<Prepared> {
   const q = await jupQuote(USDC, spec.mint, BigInt(spec.micros))
   const impact = Number(q.priceImpactPct) * 100
   if (!Number.isFinite(impact)) throw new LegRefused('The price impact of this leg is unknown')
@@ -173,56 +217,31 @@ async function prepareLeg(owner: string, spec: LegSpec, minOut?: bigint): Promis
     )
   if (minOut !== undefined && BigInt(q.outAmount) < minOut)
     throw new LegRefused('The price moved since you looked. Get a new quote.')
+  const shares = sharesFromRaw(rawUiAmount(q.outAmount, spec.decimals), spec.multiplier)
+  if (shares === null) throw new LegRefused('The share size of ' + spec.name + ' could not be read')
+  try {
+    assertNearReference(spec.micros / 1e6 / shares, reference)
+  } catch (e) {
+    throw new LegRefused(message(e))
+  }
   const swap = await jupSwap(q, owner)
-  const verified = await verifyBuySwap({
-    txBase64: swap.swapTransaction,
-    owner,
-    outMint: spec.mint,
-    micros: spec.micros,
-    outAmount: q.outAmount,
-    rpc: mainnetRpc,
-  })
-  const creates = verified.ataCreates as Address[]
-  const [before, sim, fee] = await Promise.all([
-    creates.length
-      ? mainnetRpc.getMultipleAccounts(creates, { encoding: 'base64' }).send()
-      : Promise.resolve({ value: [] as unknown[] }),
-    mainnetRpc
-      .simulateTransaction(swap.swapTransaction as Parameters<typeof mainnetRpc.simulateTransaction>[0], {
-        encoding: 'base64',
-        sigVerify: false,
-        replaceRecentBlockhash: true,
-        commitment: 'confirmed',
-        ...(creates.length ? { accounts: { encoding: 'base64' as const, addresses: creates } } : {}),
-      })
-      .send(),
-    mainnetRpc
-      .getFeeForMessage(
-        getBase64Decoder().decode(txFrom(swap.swapTransaction).messageBytes) as TransactionMessageBytesBase64,
-        { commitment: 'confirmed' },
-      )
-      .send(),
-  ])
-  if (sim.value.err) throw new LegRefused('This swap would fail on chain right now, so it was stopped before signing')
-  if (fee.value === null) throw new LegRefused('Could not read the network fee for this swap')
-  const post = (sim.value as unknown as { accounts?: ({ lamports: bigint } | null)[] }).accounts ?? []
-  let rentLamports = 0
-  let newAccounts = 0
-  creates.forEach((_, i) => {
-    if (before.value[i] === null && post[i]) {
-      rentLamports += Number(post[i]!.lamports)
-      newAccounts++
-    }
-  })
+  const expect = { owner, outMint: spec.mint, micros: spec.micros, outAmount: q.outAmount, routeMints: routeMintsOf(q) }
+  const verified = await verifyBuySwap({ ...expect, txBase64: swap.swapTransaction, rpc: mainnetRpc })
+  const truth = await checkGroundTruth({ ...expect, txBase64: swap.swapTransaction, rpc: mainnetRpc }, verified).catch(
+    (e: unknown) => {
+      throw e instanceof SimulationFailed ? new LegRefused(e.message) : e
+    },
+  )
   return {
     spec,
     outAmount: q.outAmount,
     priceImpactPct: impact,
     txBase64: swap.swapTransaction,
     lastValidBlockHeight: swap.lastValidBlockHeight,
-    feeLamports: Number(fee.value) + verified.priorityLamports,
-    rentLamports,
-    newAccounts,
+    feeLamports: Number(truth.fee),
+    rentLamports: Number(truth.rent),
+    newAccounts: truth.newAccounts,
+    expect,
   }
 }
 
@@ -230,14 +249,14 @@ const txFrom = (b64: string): Transaction => getTransactionDecoder().decode(getB
 
 async function balances(owner: string) {
   const [sol, tokens] = await Promise.all([
-    mainnetRpc.getBalance(owner as Address, { commitment: 'confirmed' }).send(),
+    mainnetRpc.getBalance(owner as Address, { commitment: 'confirmed' }).send(net()),
     mainnetRpc
       .getTokenAccountsByOwner(
         owner as Address,
         { mint: USDC as Address },
         { encoding: 'jsonParsed', commitment: 'confirmed' },
       )
-      .send(),
+      .send(net()),
   ])
   const usdcMicros = tokens.value.reduce(
     (s, a) =>
@@ -252,6 +271,8 @@ async function balances(owner: string) {
 
 export interface QuotedLeg extends LegSpec {
   outAmount: string
+  // The independent price per share this leg was checked against, kept so the buy checks the rebuilt swap against the same one.
+  reference: number | null
   shares: number
   priceImpactPct: number
   roundTripPct: number | null
@@ -359,7 +380,7 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
         else {
           const key = id + ':' + micros
           try {
-            if (!prepared.has(key)) prepared.set(key, await prepareLeg(owner, spec))
+            if (!prepared.has(key)) prepared.set(key, await prepareLeg(owner, spec, s.reference ?? s.price))
             server.set(id, s)
             out[id] = null
           } catch (e) {
@@ -393,6 +414,7 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
     return {
       ...p.spec,
       outAmount: p.outAmount,
+      reference: s.reference ?? s.price,
       shares,
       priceImpactPct: p.priceImpactPct,
       roundTripPct: s.roundTripPct ?? null,
@@ -453,11 +475,40 @@ export interface Skipped {
   reason: string
 }
 
-// MWA errors that mean the wallet signed nothing: declined, not authorized, bad payloads, too many payloads, no wallet, session cancelled.
-const NOT_SIGNED_CODES = new Set<unknown>([-1, -2, -3, -5, 'ERROR_WALLET_NOT_FOUND', 'ERROR_ASSOCIATION_CANCELLED'])
-const signedNothing = (e: unknown) => NOT_SIGNED_CODES.has((e as { code?: unknown })?.code)
-const walletWords = (e: unknown) =>
+// How long the people have to approve: every transaction in an approval carries a blockhash read just before the wallet opened.
+export interface ApprovalWindow {
+  assetIds: string[]
+  expiresAt: number
+  secondsLeft: number
+}
+
+export interface SignOptions {
+  // Runs just before each approval opens the wallet: sets a fresh blockhash and runs the static check on the final bytes.
+  refresh?: (group: BuiltLeg[]) => Promise<BuiltLeg[]>
+  onWindow?: (window: ApprovalWindow) => void
+  // Legs that never reached the wallet and are saved with the order as failed, each with its reason.
+  also?: OrderLeg[]
+}
+
+// MWA errors that mean the wallet signed nothing: declined, not authorized, bad payloads, too many payloads, method missing, no wallet, session cancelled or never opened.
+const NOT_SIGNED_CODES = new Set<unknown>([
+  -1,
+  -2,
+  -3,
+  -5,
+  -32601,
+  'ERROR_WALLET_NOT_FOUND',
+  'ERROR_ASSOCIATION_CANCELLED',
+])
+const NOT_SIGNED_WORDS = [
+  'Session not established: Local association cancelled by user',
+  'Timed out waiting for local association to be ready',
+]
+export const signedNothing = (e: unknown) =>
+  NOT_SIGNED_CODES.has((e as { code?: unknown })?.code) || NOT_SIGNED_WORDS.some((w) => message(e).includes(w))
+export const walletWords = (e: unknown) =>
   signedNothing(e) ? 'Nothing was signed in your wallet.' : 'Your wallet stopped before confirming: ' + message(e)
+const refusedBeforeWallet = (e: unknown) => e instanceof BasketError || e instanceof SwapVerifyError
 
 function legOf(b: BuiltLeg, over: Partial<OrderLeg>): OrderLeg {
   return {
@@ -477,10 +528,15 @@ function legOf(b: BuiltLeg, over: Partial<OrderLeg>): OrderLeg {
     attempt: 0,
     prevSignatures: [],
     error: null,
+    startedAt: Date.now(),
     updatedAt: Date.now(),
     ...over,
   }
 }
+
+// A leg that never got a signature, kept on its order with the reason it stopped.
+const stoppedLeg = (b: BuiltLeg, reason: string) =>
+  legOf(b, { status: 'failed', signature: '', tx: '', lastValidBlockHeight: 0, error: reason })
 
 const sameBytes = (a: ArrayLike<number>, b: ArrayLike<number>) =>
   a.length === b.length && Array.from(a).every((x, i) => x === b[i])
@@ -488,8 +544,41 @@ const sameBytes = (a: ArrayLike<number>, b: ArrayLike<number>) =>
 const chunks = <T>(xs: T[], n: number): T[][] =>
   Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, (i + 1) * n))
 
-// The shared money step, for buys and later for sells. commit writes the legs to the order store; nothing is broadcast here.
-// sign mode: sign everything, check the wallet changed nothing, then commit the signed legs. A later request that fails keeps the earlier signed legs.
+function announce(onWindow: SignOptions['onWindow'], group: BuiltLeg[]) {
+  const secondsLeft = Math.floor(BLOCKS_VALID * BLOCK_SECONDS)
+  onWindow?.({ assetIds: group.map((b) => b.spec.assetId), secondsLeft, expiresAt: Date.now() + secondsLeft * 1000 })
+}
+
+// Each returned signature is checked against the transaction it signed, so a wallet that answers in another order cannot swap two purchases.
+// A wallet that changed its transaction before sending cannot be checked this way: then the answers are read in the order they were asked.
+async function matchSignatures(
+  owner: string | undefined,
+  group: BuiltLeg[],
+  sigs: Uint8Array[],
+): Promise<{ assetId: string; signature: string }[]> {
+  const b58 = (s: Uint8Array) => getBase58Decoder().decode(s)
+  try {
+    const key = await getPublicKeyFromAddress(address(owner as string))
+    const used = new Set<number>()
+    const found: { assetId: string; signature: string }[] = []
+    for (const b of group) {
+      const { messageBytes } = txFrom(b.txBase64)
+      for (let i = 0; i < sigs.length; i++) {
+        if (used.has(i) || !(await verifySignature(key, sigs[i] as SignatureBytes, messageBytes))) continue
+        used.add(i)
+        found.push({ assetId: b.spec.assetId, signature: b58(sigs[i]) })
+        break
+      }
+    }
+    if (found.length === sigs.length) return found
+  } catch {
+    // No signature check available here: fall back to the order the wallet answered in.
+  }
+  return group.slice(0, sigs.length).map((b, i) => ({ assetId: b.spec.assetId, signature: b58(sigs[i]) }))
+}
+
+// The shared money step, for buys and sells. commit writes the legs to the order store; nothing is broadcast here.
+// sign mode: sign everything, check the wallet changed nothing, then commit the signed legs. A later request that fails keeps the earlier signed legs and records the rest as failed with the reason.
 // signAndSend mode: commit intent legs first (the signature is unknown until the wallet has sent), then adopt each signature; a wallet that reports it signed nothing releases its legs.
 export async function signAndRecord(
   wallet: Wallet,
@@ -497,15 +586,29 @@ export async function signAndRecord(
   orderId: string,
   built: BuiltLeg[],
   commit: (legs: OrderLeg[]) => void,
+  store: OrderStore,
+  opts: SignOptions = {},
 ): Promise<Skipped[]> {
   const skipped: Skipped[] = []
+  const also = opts.also ?? []
+  const stopped = (assetId: string, reason: string) =>
+    stoppedLeg(
+      built.find((b) => b.spec.assetId === assetId)!,
+      reason,
+    )
   const groups = chunks(built, support.maxPerRequest)
   if (support.mode === 'sign') {
     const signedLegs: OrderLeg[] = []
-    for (const [gi, group] of groups.entries()) {
+    for (const [gi, group0] of groups.entries()) {
       try {
+        const group = opts.refresh ? await opts.refresh(group0) : group0
+        announce(opts.onWindow, group)
         const txs = group.map((b) => txFrom(b.txBase64))
         const signed = await wallet.signTransactions(txs)
+        if (signed.length !== txs.length)
+          throw new BasketError(
+            'Your wallet signed ' + signed.length + ' of ' + txs.length + ' transactions, so nothing was sent.',
+          )
         const legs = group.map((b, i) => {
           if (!sameBytes(signed[i].messageBytes, txs[i].messageBytes))
             throw new BasketError('Your wallet changed a transaction, so nothing was sent.')
@@ -516,38 +619,48 @@ export async function signAndRecord(
         })
         signedLegs.push(...legs)
       } catch (e) {
-        if (e instanceof BasketError && !signedLegs.length) throw e
+        if (refusedBeforeWallet(e) && !signedLegs.length) throw e
         if (!signedLegs.length) throw new BasketError(walletWords(e))
-        for (const b of groups.slice(gi).flat()) skipped.push({ assetId: b.spec.assetId, reason: walletWords(e) })
+        const why = refusedBeforeWallet(e) ? message(e) : walletWords(e)
+        for (const b of groups.slice(gi).flat()) skipped.push({ assetId: b.spec.assetId, reason: why })
         break
       }
     }
-    commit(signedLegs)
+    commit([...signedLegs, ...skipped.map((s) => stopped(s.assetId, s.reason)), ...also])
     return skipped
   }
-  commit(built.map((b) => legOf(b, { status: 'sent', signature: '' })))
-  for (const [gi, group] of groups.entries()) {
-    const ids = group.map((b) => b.spec.assetId)
+  commit([...built.map((b) => legOf(b, { status: 'sent', signature: '', walletSent: true })), ...also])
+  for (const [gi, group0] of groups.entries()) {
+    const ids = group0.map((b) => b.spec.assetId)
     try {
+      const group = opts.refresh ? await opts.refresh(group0) : group0
+      announce(opts.onWindow, group)
       const sigs = await wallet.signAndSendTransactions(
         group.map((b) => txFrom(b.txBase64)),
         0n,
       )
-      adoptSignatures(
-        orderStore,
-        orderId,
-        ids.map((assetId, i) => ({ assetId, signature: getBase58Decoder().decode(sigs[i]) })),
-      )
+      const matched = await matchSignatures(wallet.account?.address, group, sigs)
+      try {
+        adoptSignatures(store, orderId, matched)
+      } catch {
+        // The wallet sent these. The legs stay unknown and are found again from the wallet's history.
+      }
+      const known = new Set(matched.map((m) => m.assetId))
+      for (const id of ids)
+        if (!known.has(id))
+          skipped.push({ assetId: id, reason: 'Your wallet did not say if this was sent. Check your wallet.' })
     } catch (e) {
       const rest = groups
         .slice(gi + 1)
         .flat()
         .map((b) => b.spec.assetId)
-      releaseIntents(orderStore, orderId, rest, 'Not asked: an earlier approval failed')
+      releaseIntents(store, orderId, rest, 'Not asked: an earlier approval failed')
       for (const id of rest) skipped.push({ assetId: id, reason: 'An earlier approval failed' })
-      if (signedNothing(e)) releaseIntents(orderStore, orderId, ids, walletWords(e))
-      for (const id of ids) skipped.push({ assetId: id, reason: walletWords(e) })
-      if (gi === 0 && signedNothing(e)) throw new BasketError(walletWords(e))
+      const nothing = refusedBeforeWallet(e) || signedNothing(e)
+      const why = refusedBeforeWallet(e) ? message(e) : walletWords(e)
+      if (nothing) releaseIntents(store, orderId, ids, why)
+      for (const id of ids) skipped.push({ assetId: id, reason: why })
+      if (gi === 0 && nothing) throw refusedBeforeWallet(e) ? e : new BasketError(why)
       break
     }
   }
@@ -557,6 +670,8 @@ export async function signAndRecord(
 export interface BuyResult {
   order: Order
   skipped: Skipped[]
+  // True only when every leg of the order is confirmed on chain. Sending a basket is not buying it.
+  complete: boolean
 }
 
 let busy = false
@@ -566,12 +681,15 @@ async function buildLegs(
   specs: LegSpec[],
   percent: bigint,
   was: Map<string, string>,
+  refs: Map<string, number | null>,
 ): Promise<{ built: Prepared[]; skipped: Skipped[] }> {
   const built: Prepared[] = []
   const skipped: Skipped[] = []
   for (const spec of specs) {
     try {
-      built.push(await prepareLeg(owner, spec, (BigInt(was.get(spec.assetId) ?? '0') * percent) / 100n))
+      built.push(
+        await prepareLeg(owner, spec, refs.get(spec.assetId), (BigInt(was.get(spec.assetId) ?? '0') * percent) / 100n),
+      )
     } catch (e) {
       if (e instanceof SwapVerifyError) throw e
       if (e instanceof LegRefused) skipped.push({ assetId: spec.assetId, reason: e.message })
@@ -579,6 +697,45 @@ async function buildLegs(
     }
   }
   return { built, skipped }
+}
+
+// One fresh confirmed blockhash for every leg of an approval, set right before the wallet opens, and the static check run again on the final bytes.
+async function freshen(group: BuiltLeg[], expects: Map<string, Prepared['expect']>): Promise<BuiltLeg[]> {
+  const latest = await mainnetRpc
+    .getLatestBlockhash({ commitment: 'confirmed' })
+    .send(net())
+    .then((r) => r.value)
+    .catch(() => {
+      throw new BasketError('Could not read the network to set a time limit on your approval, so nothing was signed.')
+    })
+  return Promise.all(
+    group.map(async (b) => {
+      const expect = expects.get(b.spec.assetId)
+      if (!expect) throw new BasketError('A leg lost its checks, so nothing was signed.')
+      const txBase64 = withBlockhash(b.txBase64, latest.blockhash)
+      await verifyBuySwap({ ...expect, txBase64, rpc: mainnetRpc })
+      return { ...b, txBase64, lastValidBlockHeight: Number(latest.lastValidBlockHeight) }
+    }),
+  )
+}
+
+// After the wallet: a signed leg whose time ran out is recorded expired and not sent, the rest go to the network, and one loop settles them.
+// Nothing here may throw: the legs are saved, so a failure now cannot undo them.
+async function afterSigning(orderId: string, ids: string[], skipped: Skipped[]): Promise<BuyResult> {
+  try {
+    expireLate(orderStore, orderId, Number(await mainnetRpc.getBlockHeight({ commitment: 'confirmed' }).send(net())))
+  } catch {
+    // The height could not be read: the legs are sent anyway, and the network refuses an old blockhash.
+  }
+  await broadcast(orderStore, chain, orderId).catch(() => undefined)
+  void settleOrder(orderId).catch(() => undefined)
+  const order = getOrders().find((o) => o.id === orderId)!
+  const late = order.legs.filter((l) => ids.includes(l.assetId) && l.status === 'expired' && l.error)
+  return {
+    order,
+    skipped: [...skipped, ...late.map((l) => ({ assetId: l.assetId, reason: l.error! }))],
+    complete: order.legs.every((l) => l.status === 'confirmed'),
+  }
 }
 
 const lamportsFor = (legs: { feeLamports: number; rentLamports: number }[]) =>
@@ -594,7 +751,12 @@ function assertCanPay(have: { usdcMicros: number; lamports: number }, micros: nu
 }
 
 // Rebuilds every leg fresh, then asks the wallet. Any verifier refusal aborts the whole buy before anything is signed.
-export async function buyBasket(quoted: QuotedBasket, wallet: Wallet): Promise<BuyResult> {
+// A leg that cannot be bought now stays on the order as a failed leg with its reason.
+export async function buyBasket(
+  quoted: QuotedBasket,
+  wallet: Wallet,
+  opts: { onWindow?: (window: ApprovalWindow) => void } = {},
+): Promise<BuyResult> {
   if (busy) throw new BasketError('A purchase is already running.')
   busy = true
   try {
@@ -611,7 +773,8 @@ export async function buyBasket(quoted: QuotedBasket, wallet: Wallet): Promise<B
     if (support.mode === 'none')
       throw new BasketError('Your wallet cannot sign transactions for a basket, so it cannot start.')
     const was = new Map(quoted.legs.map((l) => [l.assetId, l.outAmount]))
-    const { built, skipped } = await buildLegs(quoted.owner, quoted.legs, MIN_OUT_PERCENT, was)
+    const refs = new Map(quoted.legs.map((l) => [l.assetId, l.reference]))
+    const { built, skipped } = await buildLegs(quoted.owner, quoted.legs, MIN_OUT_PERCENT, was, refs)
     if (!built.length)
       throw new BasketError('No leg could be bought right now: ' + skipped.map((s) => s.reason).join('. '))
     assertCanPay(
@@ -626,23 +789,43 @@ export async function buyBasket(quoted: QuotedBasket, wallet: Wallet): Promise<B
       createdAt: Date.now(),
       legs: [],
     }
+    const expects = new Map(built.map((b) => [b.spec.assetId, b.expect]))
+    const refused = skipped.map((s) =>
+      stoppedLeg(
+        {
+          spec: quoted.legs.find((l) => l.assetId === s.assetId)!,
+          outAmount: was.get(s.assetId)!,
+          txBase64: '',
+          lastValidBlockHeight: 0,
+        },
+        s.reason,
+      ),
+    )
     const failed = await signAndRecord(
       wallet,
       support,
       order.id,
       built,
       (legs) => void startOrder(orderStore, { ...order, legs }),
+      orderStore,
+      { refresh: (group) => freshen(group, expects), onWindow: opts.onWindow, also: refused },
     )
-    await broadcast(orderStore, chain, order.id)
-    void settleOrder(order.id)
-    return { order: getOrders().find((o) => o.id === order.id)!, skipped: [...skipped, ...failed] }
+    return await afterSigning(
+      order.id,
+      built.map((b) => b.spec.assetId),
+      [...skipped, ...failed],
+    )
   } finally {
     busy = false
   }
 }
 
-// Fresh quote, verify, sign and send for the failed and expired legs of an open basket. A pending or confirmed leg is never offered or rebought.
-export async function retryLegs(orderId: string, wallet: Wallet): Promise<BuyResult> {
+// Fresh quote, verify, sign and send for the failed and expired legs of an open basket. The chain is read first: a leg that may still land is never offered, and an unreadable chain refuses.
+export async function retryLegs(
+  orderId: string,
+  wallet: Wallet,
+  opts: { onWindow?: (window: ApprovalWindow) => void } = {},
+): Promise<BuyResult> {
   if (busy) throw new BasketError('A purchase is already running.')
   busy = true
   try {
@@ -657,7 +840,11 @@ export async function retryLegs(orderId: string, wallet: Wallet): Promise<BuyRes
     const support = await walletSupport(wallet, order.owner)
     if (support.mode === 'none')
       throw new BasketError('Your wallet cannot sign transactions for a basket, so it cannot start.')
-    const open = (await retryableLegs(orderStore, chain, orderId)).filter((l) => !spend.never.includes(l.assetId))
+    const open = (
+      await retryableLegs(orderStore, chain, orderId).catch((e: unknown) => {
+        throw e instanceof OrderError ? new BasketError(e.message) : e
+      })
+    ).filter((l) => !spend.never.includes(l.assetId))
     if (!open.length) throw new BasketError('Nothing to retry in this basket.')
     const specs: LegSpec[] = open.map((l) => ({
       assetId: l.assetId,
@@ -672,11 +859,13 @@ export async function retryLegs(orderId: string, wallet: Wallet): Promise<BuyRes
     }))
     if (specs.some((s) => validMultiplier(s.multiplier) === null))
       throw new BasketError('The share size of a token in this basket could not be read.')
+    const refs = await referencesFor(specs)
     const { built, skipped } = await buildLegs(
       order.owner,
       specs,
       RETRY_MIN_OUT_PERCENT,
       new Map(open.map((l) => [l.assetId, l.outAmount])),
+      refs,
     )
     if (!built.length)
       throw new BasketError('No leg could be bought right now: ' + skipped.map((s) => s.reason).join('. '))
@@ -685,17 +874,41 @@ export async function retryLegs(orderId: string, wallet: Wallet): Promise<BuyRes
       built.reduce((s, b) => s + b.spec.micros, 0),
       lamportsFor(built),
     )
+    const expects = new Map(built.map((b) => [b.spec.assetId, b.expect]))
     const failed = await signAndRecord(
       wallet,
       support,
       orderId,
       built,
       (legs) => void restartLegs(orderStore, orderId, legs),
+      orderStore,
+      { refresh: (group) => freshen(group, expects), onWindow: opts.onWindow },
     )
-    await broadcast(orderStore, chain, orderId)
-    void settleOrder(orderId)
-    return { order: getOrders().find((o) => o.id === orderId)!, skipped: [...skipped, ...failed] }
+    return await afterSigning(
+      orderId,
+      built.map((b) => b.spec.assetId),
+      [...skipped, ...failed],
+    )
   } finally {
     busy = false
   }
+}
+
+// The independent price per share for each leg of a retry, read again from the service: a missing price refuses that leg.
+async function referencesFor(specs: LegSpec[]): Promise<Map<string, number | null>> {
+  const companies = specs.filter((s) => s.assetId !== INDEX_LEG)
+  const index = specs.find((s) => s.assetId === INDEX_LEG)
+  const res = await shelfApi
+    .basket(
+      companies.map((s) => s.assetId),
+      companies.map((s) => s.micros),
+      index?.micros,
+    )
+    .catch(() => {
+      throw new BasketError('Could not check current prices, so nothing was bought.')
+    })
+  const out = new Map<string, number | null>()
+  for (const l of res.legs) out.set(l.id, l.reference ?? l.price)
+  if (index) out.set(INDEX_LEG, res.index ? (res.index.reference ?? res.index.price) : null)
+  return out
 }
