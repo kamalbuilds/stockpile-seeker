@@ -6,7 +6,7 @@ import { lastCloseMs, sessionAt } from './lib/session.js'
 import { getAsset } from './lib/asset.js'
 import { getInsights } from './lib/insights.js'
 import { getDiscover, getWallet } from './lib/wallet.js'
-import { quote } from './lib/jupiter.js'
+import { quote, sell } from './lib/jupiter.js'
 import { getMintConfigs, multiplierAt } from './lib/multiplier.js'
 import insightsRoute from './api/insights.js'
 import walletRoute from './api/wallet.js'
@@ -25,16 +25,18 @@ assert.equal(new Date(lastCloseMs(sat)).toISOString(), '2026-12-11T21:00:00.000Z
 assert.equal(new Date(lastCloseMs(Date.UTC(2026, 11, 28, 15))).toISOString(), '2026-12-24T21:00:00.000Z') // skips Christmas
 
 // Route validation answers 400 before any network call.
-const call = async (route, query) => {
+const call = async (route, query, country) => {
   const out = {}
   await route(
-    { query },
+    { query, headers: country ? { 'x-vercel-ip-country': country } : {} },
     { setHeader() {}, status: (s) => ({ json: (b) => Object.assign(out, { status: s, body: b }) }) },
   )
   return out
 }
 assert.equal((await call(basketRoute, { ids: 'not-a-company', micros: '1000000' })).status, 400)
 assert.equal((await call(basketRoute, { ids: 'netflix', micros: '1.5' })).status, 400)
+for (const c of ['US', 'GB', 'CA', 'AU']) assert.equal((await call(basketRoute, { ids: 'netflix', micros: '5000000' }, c)).status, 451, c)
+assert.equal((await call(basketRoute, { ids: 'netflix', micros: '1.5' }, 'IN')).status, 400, 'other countries reach validation')
 
 // Live, no CoinGecko key: multipliers read from mainnet, share prices from Jupiter quotes, references from CoinGecko's public RWA API.
 const NFLXX = 'XsEH7wWfJJu2ZT3UCFeVfALnVA6CP5ur7Ee11KmzVpL' // 10x split, multiplier 1 then 10 from 1763337300
@@ -67,6 +69,16 @@ const sharePrice = async (mint, micros) => {
   assert.ok(q.routable && q.priceImpactPct <= 1, 'Jupiter routes ' + mint + ' under 1% impact at $' + micros / 1e6)
   return micros / 1e6 / ((Number(q.outAmount) / 10 ** cfg.decimals) * multiplierAt(cfg, now))
 }
+// Selling the bought shares straight back to USDC on Jupiter costs under 2% at basket sizes.
+const roundTrip = async (mint, micros) => {
+  const back = await sell(mint, (await quote(mint, micros)).outAmount)
+  assert.ok(back.routable, 'Jupiter quotes selling ' + mint + ' back')
+  return ((micros - Number(back.outAmount)) / micros) * 100
+}
+const nflxRoundTrip = await roundTrip(NFLXX, 5_000_000)
+const spyRoundTrip = await roundTrip(SPYX, 50_000_000)
+assert.ok(nflxRoundTrip > -1 && nflxRoundTrip <= 2 && spyRoundTrip > -1 && spyRoundTrip <= 2, 'round trip loss: NFLXx ' + nflxRoundTrip + '%, SPYx ' + spyRoundTrip + '%')
+console.log('round trip loss: NFLXx $5 ' + nflxRoundTrip.toFixed(2) + '%, SPYx $50 ' + spyRoundTrip.toFixed(2) + '%')
 const nflxRef = Number((await pub('/rwas/netflix?tokenized_market_data=true')).tokenized_market_data.current_price)
 const nflxShare = await sharePrice(NFLXX, 5_000_000)
 assert.ok(near(nflxShare, nflxRef, 5), 'NFLXx $5 quote is a per-share price near the reference, not 10x: ' + nflxShare + ' vs ' + nflxRef)

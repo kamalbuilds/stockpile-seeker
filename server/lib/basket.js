@@ -1,6 +1,6 @@
 import { catalog } from './match.js'
 import { getIssuers } from './asset.js'
-import { quote } from './jupiter.js'
+import { quote, sell } from './jupiter.js'
 
 // CoinGecko RWA id of SPDR S&P 500 ETF Trust. Its Solana tokens come from CoinGecko's own token list, never a hardcoded mint.
 export const INDEX_ID = 'spdr-s-p-500-etf-trust'
@@ -9,6 +9,8 @@ export const MIN_LEG_MICROS = 1_000_000
 export const MAX_BASKET_MICROS = 100_000_000
 export const MAX_IMPACT_PCT = 1
 export const MAX_REFERENCE_GAP_PCT = 5
+export const MAX_ROUND_TRIP_PCT = 2
+export const BLOCKED_COUNTRIES = ['US', 'GB', 'CA', 'AU']
 
 const ID = /^[a-z0-9-]{1,80}$/
 const MICROS = /^[1-9][0-9]{0,9}$/
@@ -45,7 +47,7 @@ export function parseBasket({ ids, micros: amounts, index } = {}) {
 // One Jupiter quote per candidate issuer at the leg's own dollar size. Buyable only at or under 1% impact. Never substitutes silently:
 // the leg names the issuer and mint it would buy, or says why it cannot.
 async function quoteLeg(id, amount) {
-  const leg = { id, name: catalog[id]?.name ?? null, symbol: catalog[id]?.symbol.toUpperCase() ?? null, image: null, issuer: null, mint: null, decimals: null, multiplier: null, price: null, micros: amount, buyable: false, priceImpactPct: null, reason: null }
+  const leg = { id, name: catalog[id]?.name ?? null, symbol: catalog[id]?.symbol.toUpperCase() ?? null, image: null, issuer: null, mint: null, decimals: null, multiplier: null, price: null, micros: amount, buyable: false, priceImpactPct: null, roundTripPct: null, reason: null }
   const fail = (reason) => ({ ...leg, reason })
   if (id !== INDEX_ID && !catalog[id].onSolana) return fail('No Solana token for this company')
   let asset
@@ -77,6 +79,17 @@ async function quoteLeg(id, amount) {
   const pool = quoted.some((x) => x.buyable) ? quoted.filter((x) => x.buyable) : quoted.filter((x) => x.q.routable)
   if (!pool.length) return fail('No Jupiter route at this size')
   const pick = pool.reduce((a, b) => (b.shares > a.shares ? b : a))
+  // Selling the shares just bought back to USDC: the exit has to exist and cost under 2% in total, only checked for the picked issuer.
+  let roundTripPct = null
+  let exit = null
+  if (pick.buyable) {
+    const back = await sell(pick.i.mint, pick.q.outAmount)
+    if (!back.routable) exit = 'No sell quote, so the exit could not be checked'
+    else {
+      roundTripPct = ((amount - Number(back.outAmount)) / amount) * 100
+      if (roundTripPct > MAX_ROUND_TRIP_PCT) exit = `Selling back loses ${roundTripPct.toFixed(1)}%, over ${MAX_ROUND_TRIP_PCT}%`
+    }
+  }
   return {
     ...leg,
     issuer: pick.i.issuer,
@@ -84,10 +97,11 @@ async function quoteLeg(id, amount) {
     decimals: pick.i.decimals,
     multiplier: pick.i.multiplier,
     price: pick.price ?? pick.i.price,
-    buyable: pick.buyable,
+    buyable: pick.buyable && exit === null,
     priceImpactPct: pick.q.priceImpactPct,
+    roundTripPct,
     reason: pick.buyable
-      ? null
+      ? exit
       : pick.q.priceImpactPct == null
         ? 'Price impact could not be read'
         : pick.q.priceImpactPct > MAX_IMPACT_PCT

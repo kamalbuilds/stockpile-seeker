@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { INDEX_ID, getBasket, parseBasket } from '../lib/basket.js'
+import handler from '../api/basket.js'
+import { USDC } from '../lib/jupiter.js'
 import { JUP, RPC, jupiter, mint, rpc, stubFetch } from './_stub.mjs'
 
 let stub
@@ -43,7 +45,7 @@ const SPYON = 'k18WJUULWheRkSpSquYGdNNmtuE2Vbw1hpuUi92ondo'
 const token = (id, mintAddr, issuer) => ({ id, symbol: id, name: id, platforms: { solana: mintAddr }, issuer_details: { name: issuer } })
 const row = (address, price, reserve) => ({ attributes: { address, symbol: 'T', decimals: 8, price_usd: String(price), total_reserve_in_usd: String(reserve) } })
 
-function routes({ netflixImpact, spyxImpact, offOut = '1240000' }) {
+function routes({ netflixImpact, spyxImpact, offOut = '1240000', extra = {} }) {
   return [
     [RPC, rpc({
       [X]: mint(8, { multiplier: '1', newMultiplier: '10', newMultiplierEffectiveTimestamp: 1763337300 }),
@@ -66,6 +68,10 @@ function routes({ netflixImpact, spyxImpact, offOut = '1240000' }) {
       [X + ':3000000']: { out: '462941', impact: netflixImpact },
       [SPYX]: { out: '678003', impact: spyxImpact },
       [SPYON]: { out: '6747575', impact: '0' },
+      ['sell:' + X + ':771569']: { out: '4970000', impact: '0.0006' },
+      ['sell:' + X + ':' + offOut]: { out: '3960000', impact: '0.0004' },
+      ['sell:' + SPYX]: { out: '4990000', impact: '0.00006' },
+      ...extra,
     })],
   ]
 }
@@ -125,4 +131,92 @@ test('a leg with no reference price is not buyable, the stale-pool guard cannot 
   assert.equal(legs[0].mint, A)
   assert.equal(legs[0].buyable, false)
   assert.match(legs[0].reason, /No reference price/)
+})
+
+const sellCalls = (s) => s.calls.filter((c) => c.url.includes('outputMint=' + USDC)).map((c) => c.url.match(/inputMint=(\w+)/)[1])
+
+test('the sell side is quoted once, for the picked issuer only, and the leg carries the round trip loss', async () => {
+  stub = stubFetch(
+    routes({
+      netflixImpact: '0.0006',
+      spyxImpact: '0.00006',
+      extra: {
+        [X + ':9000000']: { out: '1390000', impact: '0.0006' },
+        ['sell:' + X + ':1390000']: { out: '8950000', impact: '0.0006' },
+        [SPYX + ':9000000']: { out: '1220899', impact: '0.00006' },
+        ['sell:' + SPYX + ':1220899']: { out: '8982000', impact: '0.00006' },
+      },
+    }),
+  )
+  const { legs, index } = await getBasket({ ids: ['netflix'], micros: [9000000], index: 9000000 })
+  assert.equal(legs[0].buyable, true)
+  assert.ok(Math.abs(legs[0].roundTripPct - (50000 / 9000000) * 100) < 1e-9)
+  assert.ok(Math.abs(index.roundTripPct - 0.2) < 1e-9)
+  assert.deepEqual(sellCalls(stub).sort(), [SPYX, X].sort(), 'SPYON is not the pick, so it is never sold back')
+})
+
+test('a round trip loss over 2% is not buyable, exactly 2% is', async () => {
+  stub = stubFetch(
+    routes({
+      netflixImpact: '0.0004',
+      spyxImpact: '0.00006',
+      extra: {
+        [X + ':6000000']: { out: '925000', impact: '0.0004' },
+        ['sell:' + X + ':925000']: { out: '5800000', impact: '0.0004' },
+        [X + ':8000000']: { out: '1240000', impact: '0.0004' },
+        ['sell:' + X + ':1240000']: { out: '7840000', impact: '0.0004' },
+      },
+    }),
+  )
+  const lossy = (await getBasket({ ids: ['netflix'], micros: [6000000], index: null })).legs[0]
+  assert.equal(lossy.buyable, false)
+  assert.ok(Math.abs(lossy.roundTripPct - (200000 / 6000000) * 100) < 1e-9)
+  assert.match(lossy.reason, /Selling back loses 3\.3%, over 2%/)
+  assert.equal(lossy.mint, X, 'the leg still names what it would have bought')
+  const edge = (await getBasket({ ids: ['netflix'], micros: [8000000], index: null })).legs[0]
+  assert.equal(edge.roundTripPct, 2)
+  assert.equal(edge.buyable, true)
+})
+
+test('no sell quote means not buyable, with the reason', async () => {
+  stub = stubFetch(routes({ netflixImpact: '0.0004', spyxImpact: '0.00006', extra: { [X + ':7000000']: { out: '1080000', impact: '0.0004' } } }))
+  const leg = (await getBasket({ ids: ['netflix'], micros: [7000000], index: null })).legs[0]
+  assert.equal(leg.buyable, false)
+  assert.equal(leg.roundTripPct, null)
+  assert.match(leg.reason, /No sell quote/)
+})
+
+test('an unbuyable leg is not sold back, and every leg keeps the roundTripPct field', async () => {
+  stub = stubFetch(routes({ netflixImpact: '0.02', spyxImpact: '0.00006' }))
+  const leg = (await getBasket({ ids: ['netflix', 'unilever'], micros: [3000000, 2000000], index: null })).legs
+  assert.deepEqual(sellCalls(stub), [])
+  for (const l of leg) assert.ok(Object.hasOwn(l, 'roundTripPct') && l.roundTripPct === null)
+})
+
+const reply = (country, query) => {
+  const out = {}
+  const res = { setHeader: (k, v) => (out[k] = v), status: (s) => ({ json: (b) => Object.assign(out, { status: s, body: b }) }) }
+  return handler({ query, headers: country === undefined ? {} : { 'x-vercel-ip-country': country } }, res).then(() => out)
+}
+
+test('/api/basket answers 451 for US, GB, CA and AU before any quote, and never caches it', async () => {
+  stub = stubFetch(routes({ netflixImpact: '0.0006', spyxImpact: '0.00006' }))
+  const q = { ids: 'netflix', micros: '5000000' }
+  for (const c of ['US', 'GB', 'CA', 'AU', 'us', ' gb ']) {
+    const out = await reply(c, q)
+    assert.equal(out.status, 451, c)
+    assert.match(out['Cache-Control'], /s-maxage=0/)
+  }
+  assert.equal(stub.calls.length, 0, 'blocked requests reach no upstream')
+})
+
+test('/api/basket serves other countries and a missing header, with a response no shared cache keeps', async () => {
+  stub = stubFetch(routes({ netflixImpact: '0.0006', spyxImpact: '0.00006' }))
+  for (const c of ['IN', 'DE', undefined]) {
+    const out = await reply(c, { ids: 'netflix', micros: '5000000' })
+    assert.equal(out.status, 200, String(c))
+    assert.equal(out.body.legs[0].id, 'netflix')
+    assert.match(out['Cache-Control'], /s-maxage=0/, 'a cached 200 would be served to a blocked country')
+  }
+  assert.equal((await reply('IN', { ids: 'nope', micros: '5000000' })).status, 400)
 })

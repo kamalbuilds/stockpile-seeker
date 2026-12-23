@@ -1,3 +1,5 @@
+import { USDC } from '../lib/jupiter.js'
+
 // Test helper: replaces global fetch with route handlers. An unmatched URL answers 404, so a stray call shows up as a failing assertion.
 export function stubFetch(routes) {
   const real = globalThis.fetch
@@ -31,10 +33,12 @@ export const rpc = (accounts) => (_m, init) => ({
   result: { value: JSON.parse(init.body).params[0].map((k) => accounts[k] ?? null) },
 })
 
+// Buy quotes are keyed by 'mint:amount' or 'mint'. Sell quotes (mint to USDC) are keyed 'sell:mint:amount' or 'sell:mint'.
 export const jupiter = (quotes) => (m) => {
-  const q = quotes[m[1] + ':' + m[2]] ?? quotes[m[1]]
+  const key = m[2] === USDC ? 'sell:' + m[1] : m[2]
+  const q = quotes[key + ':' + m[3]] ?? quotes[key]
   return q ? { outAmount: q.out, priceImpactPct: q.impact, routePlan: [] } : { status: 400, body: { error: 'COULD_NOT_FIND_ANY_ROUTE' } }
 }
 
 export const RPC = /api\.mainnet-beta\.solana\.com|SOLANA_RPC/
-export const JUP = /lite-api\.jup\.ag\/swap\/v1\/quote\?inputMint=\w+&outputMint=(\w+)&amount=(\d+)/
+export const JUP = /lite-api\.jup\.ag\/swap\/v1\/quote\?inputMint=(\w+)&outputMint=(\w+)&amount=(\d+)/
