@@ -10,6 +10,7 @@ import { ActivityIndicator, Image, Linking, Pressable, Text, useWindowDimensions
 import { shelfApi, type Asset, type Insights, type Issuer } from '@/features/shelf/data-access/shelf-api'
 import { addToShelf, useShelf } from '@/features/shelf/data-access/shelf-store'
 import { closeLabel, compactUsd, pct, usd } from '@/features/shelf/util/format'
+import { rawUiAmount, sharePremium, sharePrice, sharesFromRaw } from '@/features/shelf/util/shares'
 import { confirmSignature, executeBuy, quoteBuy, type PayWith, type Quote } from '@/features/shelf/util/buy'
 import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
 import { ExchangeCompare, Holders, LiveTape, SmartMoney, SolanaChart, TokenFacts } from '@/features/shelf/ui/insights'
@@ -24,7 +25,7 @@ export function ShelfFeatureAsset({ id }: { id: string }) {
   const cur = deviceCurrency()
   const target = asset.data
     ? (asset.data.issuers.find((i) => i.mint === asset.data.best) ??
-      asset.data.issuers.find((i) => i.price && i.pool) ??
+      asset.data.issuers.find((i) => sharePrice(i) && i.pool) ??
       null)
     : null
   const insights = useQuery({
@@ -137,9 +138,9 @@ function SessionStrip({ asset, best }: { asset: Asset; best: Issuer | null }) {
 }
 
 function Verdict({ asset, best }: { asset: Asset; best: Issuer | null }) {
-  const skipped = asset.issuers.filter((i) => i.mint !== asset.best && i.price)
+  const skipped = asset.issuers.filter((i) => i.mint !== asset.best && sharePrice(i))
   const priciest = skipped.reduce<Issuer | null>(
-    (m, i) => ((i.premiumPct ?? -1e9) > (m?.premiumPct ?? -1e9) ? i : m),
+    (m, i) => ((sharePremium(i) ?? -1e9) > (m ? (sharePremium(m) ?? -1e9) : -1e9) ? i : m),
     null,
   )
   return (
@@ -147,8 +148,10 @@ function Verdict({ asset, best }: { asset: Asset; best: Issuer | null }) {
       <Text className="text-xs font-semibold uppercase tracking-wider text-emerald-600">Stockpile verdict</Text>
       {best ? (
         <Text className="text-base text-neutral-900 dark:text-white">
-          Buy <Text className="font-bold">{best.symbol}</Text> from {best.issuer}: {usd(best.price)},{' '}
-          {pct(best.premiumPct)} vs the all-issuer price, {compactUsd(best.liquidityUsd)} in pools
+          Buy <Text className="font-bold">{best.symbol}</Text> from {best.issuer}:{' '}
+          {sharePrice(best) != null ? `${usd(sharePrice(best))} a share, ` : ''}
+          {sharePremium(best) != null ? `${pct(sharePremium(best))} vs the all-issuer price, ` : ''}
+          {compactUsd(best.liquidityUsd)} in pools
           {best.priceImpactPct != null ? `, ${best.priceImpactPct.toFixed(2)}% impact on $5` : ''}.
         </Text>
       ) : (
@@ -157,9 +160,9 @@ function Verdict({ asset, best }: { asset: Asset; best: Issuer | null }) {
           route. Holding off is the call.
         </Text>
       )}
-      {priciest && priciest.premiumPct != null && priciest.premiumPct > 0.5 ? (
+      {priciest && (sharePremium(priciest) ?? 0) > 0.5 ? (
         <Text className="text-sm text-neutral-500">
-          Skip {priciest.issuer}: {pct(priciest.premiumPct)} above the all-issuer price with{' '}
+          Skip {priciest.issuer}: {pct(sharePremium(priciest))} above the all-issuer price with{' '}
           {compactUsd(priciest.liquidityUsd)} of liquidity.
         </Text>
       ) : null}
@@ -168,8 +171,12 @@ function Verdict({ asset, best }: { asset: Asset; best: Issuer | null }) {
 }
 
 function IssuerRow({ issuer: i, isBest, minLiquidity }: { issuer: Issuer; isBest: boolean; minLiquidity: number }) {
-  const status = !i.price
-    ? 'No onchain price'
+  const price = sharePrice(i)
+  const premium = sharePremium(i)
+  const status = !price
+    ? i.multiplier == null
+      ? 'Share ratio unreadable'
+      : 'No onchain price'
     : i.liquidityUsd < minLiquidity
       ? 'Too thin'
       : i.routable
@@ -188,10 +195,10 @@ function IssuerRow({ issuer: i, isBest, minLiquidity }: { issuer: Issuer; isBest
         </Text>
       </View>
       <View className="items-end">
-        <Text className="font-semibold text-neutral-900 dark:text-white">{usd(i.price)}</Text>
-        <Text className={(i.premiumPct ?? 0) > 0.5 ? 'text-xs text-rose-500' : 'text-xs text-neutral-500'}>
-          {pct(i.premiumPct)}
-        </Text>
+        <Text className="font-semibold text-neutral-900 dark:text-white">{usd(price)}</Text>
+        {premium != null ? (
+          <Text className={premium > 0.5 ? 'text-xs text-rose-500' : 'text-xs text-neutral-500'}>{pct(premium)}</Text>
+        ) : null}
       </View>
     </View>
   )
@@ -212,6 +219,7 @@ function BuyPanel({ asset, issuer, fx }: { asset: Asset; issuer: Issuer; fx: { c
   const [payWith, setPayWith] = useState<PayWith>('USDC')
   const [st, setSt] = useState<BuyState>({ s: 'idle' })
   const decimals = issuer.decimals ?? 0
+  const shares = (outAmount: string) => sharesFromRaw(rawUiAmount(outAmount, decimals), issuer.multiplier)
 
   async function getQuote() {
     try {
@@ -276,7 +284,9 @@ function BuyPanel({ asset, issuer, fx }: { asset: Asset; issuer: Issuer; fx: { c
       ) : null}
       {st.s === 'quoted' || st.s === 'signing' ? (
         <Text className="text-sm text-neutral-600 dark:text-neutral-300">
-          You get {(Number(st.q.outAmount) / 10 ** decimals).toFixed(5)} {issuer.symbol} via{' '}
+          {shares(st.q.outAmount) != null
+            ? `You get ${shares(st.q.outAmount)!.toFixed(5)} ${issuer.symbol} shares via`
+            : 'Route:'}{' '}
           {st.q.routePlan.map((r) => r.swapInfo.label).join(' → ')}, {(Number(st.q.priceImpactPct) * 100).toFixed(2)}%
           price impact.
         </Text>

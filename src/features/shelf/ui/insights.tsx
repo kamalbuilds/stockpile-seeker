@@ -4,6 +4,7 @@ import { Linking, Pressable, Text, View } from 'react-native'
 import type { Insights, Issuer, Part } from '@/features/shelf/data-access/shelf-api'
 import { Candles } from '@/features/shelf/ui/candles'
 import { compactUsd, pct, timeAgo, usd } from '@/features/shelf/util/format'
+import { sharePrice } from '@/features/shelf/util/shares'
 
 const ok = <T,>(p: Part<T> | undefined): T | null => (p?.ok ? p.data : null)
 
@@ -42,9 +43,10 @@ export function SolanaChart({
 
 export function ExchangeCompare({ insights, issuer }: { insights: Insights | undefined; issuer: Issuer }) {
   const e = ok(insights?.exchanges)
-  if (!e || !issuer.price) return null
+  const price = sharePrice(issuer)
+  if (!e || !price) return null
   const b = e.best
-  const diff = ((issuer.price - b.price) / b.price) * 100
+  const diff = ((price - b.price) / b.price) * 100
   const verdict = Math.abs(diff) < 0.1 ? 'level with' : diff < 0 ? 'cheaper than' : 'dearer than'
   return (
     <Card className="gap-1 p-4">
@@ -53,7 +55,7 @@ export function ExchangeCompare({ insights, issuer }: { insights: Insights | und
         <Text className="font-bold">
           Solana is {verdict} {b.venue}
         </Text>
-        {Math.abs(diff) < 0.1 ? '' : ` by ${Math.abs(diff).toFixed(2)}%`}: {usd(issuer.price)} on {issuer.issuer} vs{' '}
+        {Math.abs(diff) < 0.1 ? '' : ` by ${Math.abs(diff).toFixed(2)}%`}: {usd(price)} on {issuer.issuer} vs{' '}
         {usd(b.price)} for {b.pair}.
       </Body>
       <Note>
