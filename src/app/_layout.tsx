@@ -2,7 +2,9 @@ import '../global.css'
 
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { Tabs } from 'expo-router/js-tabs'
+import { useEffect } from 'react'
 import { AppProviders } from '@/features/core/data-access/app-providers'
+import { resumeSells } from '@/features/sell/data-access/sell-orders'
 import { useTheme } from '@/features/shell/data-access/use-theme'
 
 export const unstable_settings = { initialRouteName: 'basket' }
@@ -17,6 +19,10 @@ export default function Layout() {
 
 function AppTabs() {
   const { backgroundColor, isDark, mutedColor, tintColor } = useTheme()
+
+  useEffect(() => {
+    void resumeSells().catch(() => undefined)
+  }, [])
 
   return (
     <Tabs
@@ -87,6 +93,7 @@ function AppTabs() {
           title: 'Settings',
         }}
       />
+      <Tabs.Screen name="sell" options={{ href: null }} />
     </Tabs>
   )
 }

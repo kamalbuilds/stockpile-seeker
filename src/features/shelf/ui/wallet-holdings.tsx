@@ -90,6 +90,14 @@ export function WalletHoldings() {
               </Text>
             </View>
             <View className="items-end">
+              <Pressable
+                accessibilityLabel={`Sell ${h.company}`}
+                accessibilityRole="button"
+                className="min-h-12 justify-center px-2"
+                onPress={() => router.push({ params: { id: h.assetId, mint: h.mint }, pathname: '/sell/[mint]' })}
+              >
+                <Text className="font-semibold text-neutral-900 underline dark:text-white">Sell</Text>
+              </Pressable>
               <Text className="font-semibold text-neutral-900 dark:text-white">
                 {usd(value, (value ?? 0) < 1 ? 4 : 2)}
               </Text>
