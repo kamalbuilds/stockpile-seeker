@@ -7,6 +7,7 @@ export interface Issuer {
   mint: string
   pool: string | null
   decimals: number | null
+  multiplier: number | null
   price: number | null
   premiumPct: number | null
   liquidityUsd: number
@@ -87,10 +88,11 @@ export interface WalletHolding {
   assetId: string
   company: string
   issuer: string | null
+  multiplier: number | null
   price: number | null
   avgBuyUsd: number | null
-  boughtQty: number
-  soldQty: number
+  boughtQty: number | null
+  soldQty: number | null
   realizedPnlUsd: number
   unrealizedPnlUsd: number | null
 }
@@ -112,6 +114,28 @@ export interface DiscoverAsset {
   change24hPct: number | null
   volumeUsd: number
   brands: string[]
+}
+
+export interface BasketLeg {
+  id: string
+  name: string | null
+  symbol: string | null
+  image: string | null
+  issuer: string | null
+  mint: string | null
+  decimals: number | null
+  multiplier: number | null
+  price: number | null
+  micros: number
+  buyable: boolean
+  priceImpactPct: number | null
+  roundTripPct?: number | null
+  reason: string | null
+}
+
+export interface BasketQuote {
+  legs: BasketLeg[]
+  index?: BasketLeg | null
 }
 
 export interface Company {
@@ -142,6 +166,8 @@ export interface Lookup {
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(SHELF_API_URL + path)
   const body = await res.json().catch(() => null)
+  if (res.status === 451)
+    throw new Error('Baskets are not available in your country. You can still view and sell holdings.')
   if (!res.ok) throw new Error(body?.error || `Stockpile API ${res.status}`)
   return body as T
 }
@@ -157,5 +183,7 @@ export const shelfApi = {
     ),
   wallet: (address: string, held: string[]) => get<WalletPnl>(`/api/wallet?address=${address}&held=${held.join(',')}`),
   discover: () => get<{ assets: DiscoverAsset[] }>('/api/discover'),
+  basket: (ids: string[], micros: number[], index?: number) =>
+    get<BasketQuote>(`/api/basket?ids=${ids.join(',')}&micros=${micros.join(',')}${index ? `&index=${index}` : ''}`),
   prices: (ids: string[]) => get<{ prices: Record<string, number | null> }>(`/api/prices?ids=${ids.join(',')}`),
 }

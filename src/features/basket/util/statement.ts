@@ -1,0 +1,405 @@
+export interface StatementCompany {
+  id: string
+  name: string
+  brands: string[]
+  onSolana?: boolean
+}
+
+export interface StatementRow<C extends StatementCompany> {
+  merchant: string
+  amountCents: number
+  date: string | null
+  company: C | null
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+const MONTH_WORDS =
+  /^(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t|tember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?$/i
+const SYMBOLS = '$€£₹¥₩₽₺₫₪'
+export const CURRENCIES = [
+  'USD',
+  'EUR',
+  'GBP',
+  'INR',
+  'AED',
+  'SGD',
+  'JPY',
+  'NZD',
+  'BRL',
+  'MXN',
+  'ZAR',
+  'CHF',
+  'SEK',
+  'NOK',
+  'DKK',
+  'PLN',
+  'TRY',
+  'PHP',
+  'IDR',
+  'THB',
+  'KRW',
+  'VND',
+  'NGN',
+  'KES',
+  'ARS',
+  'CNY',
+  'HKD',
+  'CAD',
+  'AUD',
+  'RUB',
+  'ILS',
+  'CZK',
+  'HUF',
+  'MYR',
+  'PKR',
+  'BDT',
+  'EGP',
+  'SAR',
+] as const
+const CODES = CURRENCIES.join('|')
+const CURRENCY_CODE = new RegExp('^(?:' + CODES + ')$', 'i')
+// Lines that are money moving in, or statement furniture, never spending.
+const NOT_SPEND =
+  /\b(payments?|thank you|refunds?|reversals?|deposits?|payroll|salary|interest|balance|totals?|opening|closing|autopay|cash ?back|credit|statement|minimum|due|summary|page)\b/i
+const CORPORATE = /\b(inc|incorporated|corp|corporation|co|company|ltd|limited|plc|holdings?|group|llc|sa|ag|nv|the)\b/g
+
+const norm = (s: string) =>
+  s
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+
+interface Money {
+  cents: number
+  negative: boolean
+  credit: boolean
+}
+
+// One whitespace-free token to cents. Needs two decimals or a currency mark, so store numbers and card digits never read as money.
+function parseMoney(token: string, marked: boolean): Money | null {
+  let t = token
+  let negative = false
+  if (/^\(.*\)$/.test(t)) {
+    negative = true
+    t = t.slice(1, -1)
+  }
+  if (/^[-+]/.test(t)) {
+    negative = negative || t[0] === '-'
+    t = t.slice(1)
+  }
+  if (t.endsWith('-')) {
+    negative = true
+    t = t.slice(0, -1)
+  }
+  let credit = false
+  const cr = /^(.*\d)(CR|DR)$/i.exec(t)
+  if (cr) {
+    credit = cr[2].toUpperCase() === 'CR'
+    t = cr[1]
+  }
+  let hadMark = marked
+  const lead = /^([$€£₹¥₩₽₺₫₪]|R\$|[A-Za-z]{3})(?=\d)/.exec(t)
+  if (lead && (SYMBOLS.includes(lead[1]) || lead[1] === 'R$' || CURRENCY_CODE.test(lead[1]))) {
+    hadMark = true
+    t = t.slice(lead[1].length)
+  }
+  const trail = /(?<=\d)([$€£₹¥₩₽₺₫₪]|[A-Za-z]{3})$/.exec(t)
+  if (trail && (SYMBOLS.includes(trail[1]) || CURRENCY_CODE.test(trail[1]))) {
+    hadMark = true
+    t = t.slice(0, -trail[1].length)
+  }
+  if (!/^(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d{2})?$/.test(t)) return null
+  const dec = /^(.*\d)[.,](\d{2})$/.exec(t)
+  const whole = (dec ? dec[1] : t).replace(/[.,]/g, '')
+  if (whole.length > 10 || (!dec && !hadMark)) return null
+  const cents = Number(whole) * 100 + (dec ? Number(dec[2]) : 0)
+  return cents > 0 ? { cents, negative, credit } : null
+}
+
+interface RawDate {
+  a: number
+  b: number
+  year: number | null
+  ordered: boolean
+}
+
+const monthIndex = (s: string) => MONTHS.indexOf(s.slice(0, 3).toLowerCase())
+const year4 = (s: string) => (s.length === 2 ? 2000 + Number(s) : Number(s))
+const DAY = /^(\d{1,2})(?:st|nd|rd|th)?,?$/
+const YEAR = /^\d{4},?$/
+
+// Leading date tokens: ISO, d/m(/y), d.m.(y), "Dec 3", "3 Dec 2026". Returns how many tokens it used.
+function takeDate(tokens: string[]): { date: RawDate; used: number } | null {
+  const t = tokens[0]
+  if (!t) return null
+  let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(t)
+  if (m) return { date: { a: Number(m[3]), b: Number(m[2]), year: Number(m[1]), ordered: true }, used: 1 }
+  m = /^(\d{1,2})([/-])(\d{1,2})(?:\2(\d{4}|\d{2}))?$/.exec(t)
+  if (m) return { date: { a: Number(m[1]), b: Number(m[3]), year: m[4] ? year4(m[4]) : null, ordered: false }, used: 1 }
+  m = /^(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?$/.exec(t)
+  if (m) return { date: { a: Number(m[1]), b: Number(m[2]), year: m[3] ? year4(m[3]) : null, ordered: false }, used: 1 }
+  const year = tokens[2] && YEAR.test(tokens[2]) ? Number(tokens[2].replace(',', '')) : null
+  const d1 = tokens[1] ? DAY.exec(tokens[1]) : null
+  if (MONTH_WORDS.test(t) && d1)
+    return { date: { a: Number(d1[1]), b: monthIndex(t) + 1, year, ordered: true }, used: year ? 3 : 2 }
+  const d0 = DAY.exec(t)
+  if (d0 && tokens[1] && MONTH_WORDS.test(tokens[1].replace(',', ''))) {
+    return { date: { a: Number(d0[1]), b: monthIndex(tokens[1]) + 1, year, ordered: true }, used: year ? 3 : 2 }
+  }
+  return null
+}
+
+interface Parsed {
+  merchant: string
+  money: Money
+  date: RawDate | null
+}
+
+// A delimited export row (CSV, semicolon, tab, pipe) whose first cell is a date.
+function splitCells(line: string): string[] | null {
+  const lead = /^\s*"?([^,;\t|"]{4,12})"?\s*([,;\t|])/.exec(line)
+  if (!lead || !takeDate([lead[1].trim()])) return null
+  const cells: string[] = []
+  let cur = ''
+  let quoted = false
+  for (const ch of line) {
+    if (ch === '"') quoted = !quoted
+    else if (ch === lead[2] && !quoted) {
+      cells.push(cur)
+      cur = ''
+    } else cur += ch
+  }
+  cells.push(cur)
+  return cells
+}
+
+function parseLine(raw: string): Parsed | null {
+  const line = raw.replace(/\xa0/g, ' ').replace(/[−–]/g, '-').trim()
+  if (!line) return null
+  const cells = splitCells(line)
+  const tokens = (
+    cells
+      ? cells
+          .map((c) => c.trim())
+          .filter(Boolean)
+          .join(' ')
+      : line
+  ).split(/\s+/)
+  let at = 0
+  let date: RawDate | null = null
+  for (let n = 0; n < 2; n++) {
+    const d = takeDate(tokens.slice(at))
+    if (!d) break
+    date ??= d.date
+    at += d.used
+  }
+  const merchant: string[] = []
+  let marked = false
+  for (let i = at; i < tokens.length; i++) {
+    const tok = tokens[i]
+    if (SYMBOLS.includes(tok) || CURRENCY_CODE.test(tok)) {
+      marked = true
+      continue
+    }
+    const money = parseMoney(tok, marked)
+    if (money) {
+      if (tokens[i + 1]?.toUpperCase() === 'CR') money.credit = true
+      const text = merchant.join(' ').trim()
+      return text ? { merchant: text, money, date } : null
+    }
+    marked = false
+    const clean = tok.replace(/^\*+/, '')
+    if (clean && !clean.startsWith('#') && !/^\d{3,}$/.test(clean)) merchant.push(clean)
+  }
+  return null
+}
+
+function resolveDate(d: RawDate, dayFirst: boolean, now: number): string | null {
+  const [day, month] = d.ordered || dayFirst ? [d.a, d.b] : [d.b, d.a]
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  let year = d.year
+  if (year === null) {
+    year = new Date(now).getFullYear()
+    if (new Date(year, month - 1, day).getTime() > now + 7 * 86_400_000) year -= 1
+  }
+  const check = new Date(year, month - 1, day)
+  if (check.getMonth() !== month - 1 || check.getDate() !== day) return null
+  return year + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0')
+}
+
+function matchCompany<C extends StatementCompany>(merchant: string, companies: readonly C[]): C | null {
+  const text = ' ' + norm(merchant) + ' '
+  const compact = text.replace(/ /g, '')
+  let best: C | null = null
+  let bestLen = 0
+  for (const c of companies) {
+    const phrases = new Set<string>()
+    for (const p of [c.name, ...c.brands]) {
+      const n = norm(p)
+      const bare = n.replace(CORPORATE, ' ').replace(/ +/g, ' ').trim()
+      for (const x of [n, bare]) if (x.length >= 3) phrases.add(x)
+    }
+    for (const p of phrases) {
+      const flat = p.replace(/ /g, '')
+      const hit = text.includes(' ' + p + ' ') || (flat.length >= 6 && compact.includes(flat))
+      if (hit && (p.length > bestLen || (p.length === bestLen && best?.onSolana === false && c.onSolana !== false))) {
+        best = c
+        bestLen = p.length
+      }
+    }
+  }
+  return best
+}
+
+// Pasted card or bank text to spending rows. Runs on device. Credits and payments are dropped; bank statements
+// (mostly negative amounts) count the negative rows, card statements (mostly positive) count the positive rows.
+export function parseStatement<C extends StatementCompany>(
+  text: string,
+  companies: readonly C[],
+  now = Date.now(),
+): StatementRow<C>[] {
+  const rows = text
+    .split(/\r?\n/)
+    .map(parseLine)
+    .filter(
+      (r): r is Parsed => r !== null && !r.money.credit && !NOT_SPEND.test(r.merchant) && /\p{L}{2}/u.test(r.merchant),
+    )
+  const negatives = rows.filter((r) => r.money.negative).length
+  const spendingIsNegative = negatives > rows.length - negatives
+  const spending = rows.filter((r) => r.money.negative === spendingIsNegative)
+  const numeric = spending.flatMap((r) => (r.date && !r.date.ordered ? [r.date] : []))
+  const dayFirst = numeric.some((d) => d.a > 12) || !numeric.some((d) => d.b > 12)
+  return spending.map((r) => ({
+    merchant: r.merchant,
+    amountCents: r.money.cents,
+    date: r.date ? resolveDate(r.date, dayFirst, now) : null,
+    company: matchCompany(r.merchant, companies),
+  }))
+}
+
+const SYMBOL_CURRENCIES: Record<string, readonly string[]> = {
+  '€': ['EUR'],
+  '£': ['GBP'],
+  '₹': ['INR'],
+  '₩': ['KRW'],
+  '₽': ['RUB'],
+  '₺': ['TRY'],
+  '₫': ['VND'],
+  '₪': ['ILS'],
+  '¥': ['JPY', 'CNY'],
+  R$: ['BRL'],
+  $: ['USD', 'CAD', 'AUD', 'NZD', 'SGD', 'HKD', 'MXN'],
+}
+
+export interface CurrencyCheck {
+  kind: 'ok' | 'ask' | 'refused'
+  // Currencies the statement shows, when it shows any.
+  found: string[]
+  message: string
+}
+
+// What currency does the pasted text show? An explicit code next to a number wins, then marks such as the euro sign. A sign
+// like "$" fits several currencies, so it asks. No mark at all asks. A statement in another currency, or one that mixes
+// two, is refused: amounts in different currencies are never added.
+export function checkStatementCurrency(text: string, currency: string): CurrencyCheck {
+  const codes = new Set<string>()
+  const near = new RegExp(
+    '(?<![A-Za-z])(' + CODES + ')\\s?[-(]?\\d|\\d\\s?(' + CODES + ')(?![A-Za-z])|currency\\W{0,4}(' + CODES + ')\\b',
+    'gi',
+  )
+  for (const m of text.matchAll(near)) {
+    const hit = m[1] ?? m[2] ?? m[3]
+    // Lower case codes inside words are merchants, so only an upper case code or a currency header counts.
+    if (hit === hit.toUpperCase() || m[3]) codes.add(hit.toUpperCase())
+  }
+  if (codes.size > 1) {
+    return {
+      kind: 'refused',
+      found: [...codes],
+      message: 'This statement mixes ' + [...codes].join(' and ') + '. Paste one currency at a time.',
+    }
+  }
+  if (codes.size === 1) {
+    const [code] = codes
+    return code === currency
+      ? { kind: 'ok', found: [code], message: '' }
+      : {
+          kind: 'refused',
+          found: [code],
+          message:
+            'This statement is in ' +
+            code +
+            ', your spending currency is ' +
+            currency +
+            '. Amounts in different currencies are never added together.',
+        }
+  }
+  const marks = new Map<string, readonly string[]>()
+  for (const m of text.matchAll(/(R\$|[$€£₹¥₩₽₺₫₪])\s?\d|\d\s?([€£₹¥₩₽₺₫₪])/g)) {
+    const mark = m[1] ?? m[2]
+    marks.set(mark, SYMBOL_CURRENCIES[mark])
+  }
+  if (!marks.size)
+    return {
+      kind: 'ask',
+      found: [],
+      message: 'This statement does not say which currency it is in. Is it in ' + currency + '?',
+    }
+  let fits = [...marks.values()][0]
+  for (const s of marks.values()) fits = fits.filter((c) => s.includes(c))
+  if (!fits.length) {
+    return {
+      kind: 'refused',
+      found: [...new Set([...marks.values()].flat())],
+      message:
+        'This statement mixes currencies (' + [...marks.keys()].join(' and ') + '). Paste one currency at a time.',
+    }
+  }
+  if (!fits.includes(currency)) {
+    return {
+      kind: 'refused',
+      found: [...fits],
+      message:
+        'This statement is in ' +
+        fits.join(' or ') +
+        ', your spending currency is ' +
+        currency +
+        '. Amounts in different currencies are never added together.',
+    }
+  }
+  return fits.length === 1
+    ? { kind: 'ok', found: [...fits], message: '' }
+    : {
+        kind: 'ask',
+        found: [...fits],
+        message:
+          'The ' +
+          [...marks.keys()].join(' and ') +
+          ' sign could be ' +
+          fits.join(', ') +
+          '. Is this statement in ' +
+          currency +
+          '?',
+      }
+}
+
+export type StatementRead<C extends StatementCompany> =
+  | { kind: 'ok'; rows: StatementRow<C>[] }
+  | { kind: 'ask'; found: string[]; message: string }
+  | { kind: 'refused'; found: string[]; message: string }
+
+// The entry point for pasted text: checks the currency first, so rows in another currency never come back. confirmed means the
+// user answered the question for an ambiguous statement; it never overrides a refusal.
+export function readStatement<C extends StatementCompany>(
+  text: string,
+  companies: readonly C[],
+  currency: string,
+  { confirmed = false, now = Date.now() }: { confirmed?: boolean; now?: number } = {},
+): StatementRead<C> {
+  const check = checkStatementCurrency(text, currency)
+  if (check.kind === 'refused' || (check.kind === 'ask' && !confirmed))
+    return { kind: check.kind, found: check.found, message: check.message }
+  return { kind: 'ok', rows: parseStatement(text, companies, now) }
+}
