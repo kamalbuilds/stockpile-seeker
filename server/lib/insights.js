@@ -1,4 +1,5 @@
 import { cg } from './cg.js'
+import { getMintConfigs, multiplierAt, perShare } from './multiplier.js'
 
 export const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
 const GT = '/onchain/networks/solana'
@@ -41,14 +42,21 @@ async function concentration(mint) {
   return { top10Pct, top1Pct: hs[0]?.pct ?? null, top: hs.slice(0, 5), read }
 }
 
-async function tape(pool) {
+const NO_MULTIPLIER = 'share multiplier unavailable, raw token prices are not shown'
+
+async function tape(pool, mint, cfg) {
+  if (!cfg) throw new Error(NO_MULTIPLIER)
   const j = await cg(`${GT}/pools/${pool}/trades`, 20_000)
   const ts = j.data
     .map((t) => ({
       at: Date.parse(t.attributes.block_timestamp),
       kind: t.attributes.kind,
       usd: num(t.attributes.volume_in_usd),
-      price: num(t.attributes.price_to_in_usd),
+      // The stock side of the swap: price_to for a buy, price_from for a sell. Raw per token, so divided by the multiplier in force at the trade.
+      price: perShare(
+        num(t.attributes[t.attributes.to_token_address === mint ? 'price_to_in_usd' : 'price_from_in_usd']),
+        multiplierAt(cfg, Date.parse(t.attributes.block_timestamp) / 1000),
+      ),
     }))
     .sort((a, b) => b.at - a.at)
   if (!ts.length) throw new Error('no trades returned')
@@ -66,9 +74,15 @@ async function tape(pool) {
   }
 }
 
-async function candles(pool) {
+async function candles(pool, cfg) {
+  if (!cfg) throw new Error(NO_MULTIPLIER)
   const j = await cg(`${GT}/pools/${pool}/ohlcv/hour?limit=48`, 120_000)
-  return j.data.attributes.ohlcv_list.map(([t, o, h, l, c, v]) => [t * 1000, o, h, l, c, v]).sort((a, b) => a[0] - b[0])
+  return j.data.attributes.ohlcv_list
+    .map(([t, o, h, l, c, v]) => {
+      const m = multiplierAt(cfg, t)
+      return [t * 1000, o / m, h / m, l / m, c / m, v]
+    })
+    .sort((a, b) => a[0] - b[0])
 }
 
 // Cheapest exchange with a real order book: at least $2K of depth inside 2% on both sides and $5K of 24h volume.
@@ -144,13 +158,15 @@ const part = (fn) =>
   )
 
 export async function getInsights({ id, mint, pool, cur }) {
-  pool = pool || (await poolOf(mint).catch(() => null))
+  const [resolved, cfgs] = await Promise.all([pool || poolOf(mint).catch(() => null), getMintConfigs([mint])])
+  pool = resolved
+  const cfg = cfgs.get(mint) ?? null
   const need = (k, fn) => (k ? part(fn) : Promise.resolve({ ok: false, error: 'no pool for this token' }))
   const [h, c, t, k, x, s, f, fxr] = await Promise.all([
     part(() => holders(mint)),
     part(() => concentration(mint)),
-    need(pool, () => tape(pool)),
-    need(pool, () => candles(pool)),
+    need(pool, () => tape(pool, mint, cfg)),
+    need(pool, () => candles(pool, cfg)),
     part(() => exchanges(id)),
     part(() => smartMoney(mint)),
     part(() => tokenFacts(mint)),

@@ -1,0 +1,40 @@
+// Test helper: replaces global fetch with route handlers. An unmatched URL answers 404, so a stray call shows up as a failing assertion.
+export function stubFetch(routes) {
+  const real = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (url, init) => {
+    url = String(url)
+    calls.push({ url, init })
+    for (const [re, fn] of routes) {
+      const m = re.exec(url)
+      if (!m) continue
+      const out = await fn(m, init, url)
+      const failed = out && typeof out.status === 'number' && 'body' in out
+      return new Response(JSON.stringify(failed ? out.body : out), { status: failed ? out.status : 200 })
+    }
+    return new Response('{}', { status: 404 })
+  }
+  return { calls, restore: () => (globalThis.fetch = real) }
+}
+
+// jsonParsed shape of getMultipleAccounts for a Token-2022 mint, with or without scaledUiAmountConfig.
+export const mint = (decimals, scaled) => ({
+  data: {
+    parsed: {
+      type: 'mint',
+      info: { decimals, extensions: scaled ? [{ extension: 'transferHook' }, { extension: 'scaledUiAmountConfig', state: scaled }] : [] },
+    },
+  },
+})
+
+export const rpc = (accounts) => (_m, init) => ({
+  result: { value: JSON.parse(init.body).params[0].map((k) => accounts[k] ?? null) },
+})
+
+export const jupiter = (quotes) => (m) => {
+  const q = quotes[m[1] + ':' + m[2]] ?? quotes[m[1]]
+  return q ? { outAmount: q.out, priceImpactPct: q.impact, routePlan: [] } : { status: 400, body: { error: 'COULD_NOT_FIND_ANY_ROUTE' } }
+}
+
+export const RPC = /api\.mainnet-beta\.solana\.com|SOLANA_RPC/
+export const JUP = /lite-api\.jup\.ag\/swap\/v1\/quote\?inputMint=\w+&outputMint=(\w+)&amount=(\d+)/

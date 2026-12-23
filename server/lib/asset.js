@@ -1,38 +1,25 @@
 import { cg } from './cg.js'
+import { quote } from './jupiter.js'
+import { getMintConfigs, multiplierAt, perShare } from './multiplier.js'
 import { catalog } from './match.js'
 import { lastCloseMs, sessionAt } from './session.js'
 
 const MIN_LIQUIDITY_USD = 25_000
-const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
-const probes = new Map()
+const PROBE_MICROS = 5_000_000
 
-// A $5 USDC quote proves Jupiter can route into this mint right now and gives the real price impact.
-async function jupiterProbe(mint) {
-  const hit = probes.get(mint)
-  if (hit && hit.until > Date.now()) return hit.value
-  let value = { routable: false, priceImpactPct: null }
-  try {
-    const r = await fetch(
-      `https://lite-api.jup.ag/swap/v1/quote?inputMint=${USDC}&outputMint=${mint}&amount=5000000&slippageBps=100`,
-      { signal: AbortSignal.timeout(5000) },
-    )
-    const q = r.ok ? await r.json() : null
-    if (q?.outAmount && q.outAmount !== '0') value = { routable: true, priceImpactPct: Number(q.priceImpactPct) * 100 }
-  } catch {}
-  probes.set(mint, { value, until: Date.now() + 60_000 })
-  return value
-}
-
-export async function getAsset(id) {
+// Issuer rows for one RWA. Prices are per share: CoinGecko's onchain price is per raw token, the mint's multiplier turns raw into shares.
+export async function getIssuers(id) {
   const d = await cg(`/rwas/${encodeURIComponent(id)}?tokens=true&tokenized_market_data=true`, 60_000)
   const sol = (d.tokens || []).filter((t) => t.platforms?.solana)
   const md = d.tokenized_market_data || {}
   const reference = Number(md.current_price) || null
 
-  const onchain = sol.length
-    ? (await cg(`/onchain/networks/solana/tokens/multi/${sol.map((t) => t.platforms.solana).join(',')}`, 30_000))
-        .data || []
-    : []
+  const [onchain, cfgs] = await Promise.all([
+    sol.length
+      ? cg(`/onchain/networks/solana/tokens/multi/${sol.map((t) => t.platforms.solana).join(',')}`, 30_000).then((j) => j.data || [])
+      : [],
+    getMintConfigs(sol.map((t) => t.platforms.solana)),
+  ])
   const byMint = Object.fromEntries(
     onchain.map((x) => [
       x.attributes.address,
@@ -40,19 +27,24 @@ export async function getAsset(id) {
     ]),
   )
 
+  const now = Date.now() / 1000
   const issuers = sol
     .map((t) => {
       const a = byMint[t.platforms.solana] || {}
-      const price = a.price_usd ? Number(a.price_usd) : null
+      const cfg = cfgs.get(t.platforms.solana) ?? null
+      const multiplier = multiplierAt(cfg, now)
       return {
         issuer: t.issuer_details?.name || 'Unknown issuer',
         symbol: a.symbol || t.symbol.toUpperCase(),
         name: t.name,
         mint: t.platforms.solana,
         pool: a.pool ?? null,
-        decimals: a.decimals ?? null,
-        price,
-        premiumPct: price && reference ? ((price - reference) / reference) * 100 : null,
+        decimals: cfg ? cfg.decimals : (a.decimals ?? null),
+        multiplier,
+        price: perShare(a.price_usd ? Number(a.price_usd) : null, multiplier),
+        premiumPct: null,
+        routable: false,
+        priceImpactPct: null,
         liquidityUsd: a.total_reserve_in_usd ? Number(a.total_reserve_in_usd) : 0,
         volume24hUsd: a.volume_usd?.h24 ? Number(a.volume_usd.h24) : 0,
       }
@@ -62,8 +54,19 @@ export async function getAsset(id) {
   await Promise.all(
     issuers
       .filter((i) => i.price && i.liquidityUsd >= MIN_LIQUIDITY_USD)
-      .map(async (i) => Object.assign(i, await jupiterProbe(i.mint))),
+      .map(async (i) => {
+        const q = await quote(i.mint, PROBE_MICROS)
+        i.routable = q.routable
+        i.priceImpactPct = q.priceImpactPct
+        // A price with no live route is a stale pool, so it carries no premium.
+        if (q.routable && reference) i.premiumPct = ((i.price - reference) / reference) * 100
+      }),
   )
+  return { d, md, reference, issuers }
+}
+
+export async function getAsset(id) {
+  const { d, md, reference, issuers } = await getIssuers(id)
   const liquid = issuers.filter((i) => i.routable)
   const best = liquid.length ? liquid.reduce((a, b) => (b.price < a.price ? b : a)) : null
 

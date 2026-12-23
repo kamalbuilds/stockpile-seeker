@@ -1,5 +1,6 @@
 import { cg } from './cg.js'
 import { catalog } from './match.js'
+import { getMultipliers, perShare } from './multiplier.js'
 
 const num = (x) => (x == null || x === '' ? 0 : Number(x))
 let index
@@ -29,22 +30,28 @@ export async function getWallet(address, held = []) {
   const stats = new Map((pnl.data?.attributes?.token_stats || []).filter((t) => idx.has(t.address)).map((t) => [t.address, t]))
   const mints = [...new Set([...stats.keys(), ...held.filter((m) => idx.has(m))])]
   const live = {}
-  for (let i = 0; i < mints.length; i += 30) {
-    const j = await cg(`/onchain/networks/solana/tokens/multi/${mints.slice(i, i + 30).join(',')}`, 30_000)
-    for (const d of j.data || []) live[d.attributes.address] = d.attributes
+  const readLive = async () => {
+    for (let i = 0; i < mints.length; i += 30) {
+      const j = await cg(`/onchain/networks/solana/tokens/multi/${mints.slice(i, i + 30).join(',')}`, 30_000)
+      for (const d of j.data || []) live[d.attributes.address] = d.attributes
+    }
   }
+  const [, mults] = await Promise.all([readLive(), getMultipliers(mints)])
+  // CoinGecko prices and quantities are per raw token. The mint's multiplier turns them into shares; with no multiplier they are null, never raw.
   const holdings = mints.map((mint) => {
     const t = stats.get(mint)
     const a = live[mint] || {}
+    const multiplier = mults.get(mint) ?? null
     return {
       mint,
       symbol: t?.symbol || a.symbol,
       decimals: t?.decimals ?? a.decimals,
       ...idx.get(mint),
-      price: num(a.price_usd) || null,
-      avgBuyUsd: t ? num(t.average_buy_price_usd) : null,
-      boughtQty: t ? num(t.total_buy_token_amount) : 0,
-      soldQty: t ? num(t.total_sell_token_amount) : 0,
+      multiplier,
+      price: perShare(num(a.price_usd) || null, multiplier),
+      avgBuyUsd: t ? perShare(num(t.average_buy_price_usd), multiplier) : null,
+      boughtQty: t ? (multiplier ? num(t.total_buy_token_amount) * multiplier : null) : 0,
+      soldQty: t ? (multiplier ? num(t.total_sell_token_amount) * multiplier : null) : 0,
       realizedPnlUsd: t ? num(t.realized_pnl_usd) : 0,
       unrealizedPnlUsd: t && t.unrealized_pnl_usd != null ? num(t.unrealized_pnl_usd) : null,
     }
