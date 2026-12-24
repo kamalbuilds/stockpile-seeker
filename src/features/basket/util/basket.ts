@@ -37,6 +37,8 @@ export interface PlanLeg {
 }
 
 export interface BasketPlan {
+  // The period this plan was made for. A quote refuses a plan from another period.
+  week?: string
   legs: PlanLeg[]
   indexMicros: number
   unmatchedCents: number
@@ -205,6 +207,7 @@ export function planBasket({
     indexRoutable,
   )
   return {
+    week,
     legs: c.buckets.map((b, i) => ({ assetId: b.key, micros: c.micros[i], spendCents: cents(b.w) })),
     indexMicros: c.indexMicros,
     unmatchedCents: cents(unmatched),
@@ -229,6 +232,7 @@ export function dropLegs(plan: BasketPlan, assetIds: readonly string[], dropInde
   )
   const spend = new Map(plan.legs.map((l) => [l.assetId, l.spendCents]))
   return {
+    ...(plan.week ? { week: plan.week } : {}),
     legs: c.buckets.map((b, i) => ({ assetId: b.key, micros: c.micros[i], spendCents: spend.get(b.key) ?? 0 })),
     indexMicros: c.indexMicros,
     unmatchedCents: plan.unmatchedCents + lost.reduce((s, l) => s + l.spendCents, 0),
@@ -243,7 +247,8 @@ export function planAgain(
     budgetMicros,
     never = [],
     indexRoutable = true,
-  }: { budgetMicros: number; never?: readonly string[]; indexRoutable?: boolean },
+    week,
+  }: { budgetMicros: number; never?: readonly string[]; indexRoutable?: boolean; week?: string },
 ): BasketPlan {
   checkBudget(budgetMicros)
   const skip = new Set(never)
@@ -261,6 +266,7 @@ export function planAgain(
     indexRoutable,
   )
   return {
+    ...(week ? { week } : {}),
     legs: c.buckets.map((b, i) => ({ assetId: b.key, micros: c.micros[i], spendCents: 0 })),
     indexMicros: c.indexMicros,
     unmatchedCents: 0,

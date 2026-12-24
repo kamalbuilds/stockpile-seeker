@@ -84,7 +84,7 @@ export function OpenBasket({ week, now, currency, onBought }: { week: string; no
   const plan = useMemo(
     () =>
       again && last.length
-        ? planAgain(last, { budgetMicros: spend.budgetMicros, never: spend.never })
+        ? planAgain(last, { budgetMicros: spend.budgetMicros, never: spend.never, week })
         : planBasket({ budgetMicros: spend.budgetMicros, currency, entries: spend.entries, excluded: spend.never, habits: spend.habits, week }),
     [again, last, spend.budgetMicros, spend.never, spend.entries, spend.habits, currency, week],
   )

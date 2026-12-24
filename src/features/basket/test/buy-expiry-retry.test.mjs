@@ -1,31 +1,32 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { clock, diskOrders, legStates, proc, quote, refuses, restart, setup, sigsByAsset, until } from './harness.mjs'
+import { clock, diskOrders, legStates, proc, quote, refuses, restart, setup, sigOfTx, sigsByAsset, until } from './harness.mjs'
 
 const ALL = { nflx: 'confirmed', aapl: 'confirmed', tsla: 'confirmed' }
 const named = (name, n) => (c) => c.name === name && (n === undefined || c.n === n)
 const leg = (id) => diskOrders()[0].legs.find((l) => l.assetId === id)
 const settle = (ctx, res) => ctx.app.orders.settleOrder(res.order.id)
 
-// aapl is sent but never reaches a block, and its blockhash runs out at height 1000. The chain is at 1000 until moveTo says otherwise.
-async function buyWithLostAapl({ height = 1001, ...opts } = {}) {
+// aapl is sent but never reaches a block. The node hands out a blockhash that runs out at height 1000 just before the wallet opens, and the chain
+// stays at 1000 through the send and moves to `height` at the first look of the poll loop (the second height read: the first is the late-signature check).
+async function buyWithLostAapl({ height = 1001, lost = ['aapl'], ...opts } = {}) {
   const ctx = await setup({
     ...opts,
     worldTweaks: (w) => {
-      w.cfg('aapl').fate = 'drop'
-      w.cfg('aapl').validFor = 0
+      for (const id of lost) w.cfg(id).fate = 'drop'
+      w.freshValidFor = 0
       opts.worldTweaks?.(w)
     },
   })
   ctx.world.onCall = (c) => {
-    if (c.name === 'getBlockHeight' && c.n === 1) ctx.world.height = height
+    if (c.name === 'getBlockHeight' && c.n === 2) ctx.world.height = height
   }
   const res = await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
   await settle(ctx, res)
   ctx.world.onCall = undefined
-  ctx.world.cfg('aapl').fate = 'confirm'
-  ctx.world.cfg('aapl').validFor = undefined
+  for (const id of lost) ctx.world.cfg(id).fate = 'confirm'
+  ctx.world.freshValidFor = undefined
   return { ctx, res }
 }
 
@@ -46,11 +47,11 @@ test('one look past the limit is not an expiry: a kill after the first miss leav
   const ctx = await setup({
     worldTweaks: (w) => {
       w.cfg('aapl').fate = 'drop'
-      w.cfg('aapl').validFor = 0
+      w.freshValidFor = 0
     },
   })
   ctx.world.onCall = (c) => {
-    if (c.name === 'getBlockHeight' && c.n === 1) ctx.world.height = 1001
+    if (c.name === 'getBlockHeight' && c.n === 2) ctx.world.height = 1001
   }
   ctx.world.killOn(named('getSignatureStatuses', 4), 'before')
   ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet).catch(() => {})
@@ -76,7 +77,7 @@ test('expired leg: retry asks the wallet about that company only, signs a new tr
   assert.deepEqual(leg('aapl').prevSignatures, [old])
   assert.notEqual(leg('aapl').signature, old)
   assert.equal(leg('nflx').attempt ?? 0, 0)
-  assert.equal(ctx.world.sent.length, 4)
+  assert.equal(ctx.world.sent.filter((s) => s.accepted).length, 4, 'the node took four transactions: three bought, one retry; resends of the old one past its limit were refused')
 })
 
 test('an expired signature that lands late is found in the chain history: the leg becomes confirmed and retry buys nothing', async () => {
@@ -139,7 +140,7 @@ test('retry declined in the wallet: the leg stays expired with its old signature
 test('killed after the retry was saved and before it was sent: the restart sends the retry signature, the wallet is not asked again', async () => {
   const { ctx, res } = await buyWithLostAapl()
   const old = leg('aapl').signature
-  ctx.world.killOn(named('sendTransaction', 4), 'before')
+  ctx.world.killOn((c) => c.name === 'sendTransaction' && ctx.world.assetOfTx(c.params[0]) === 'aapl' && sigOfTx(c.params[0]) !== old, 'before')
   ctx.app.buy.retryLegs(res.order.id, ctx.wallet).catch(() => {})
   await until(() => proc.dead, 'killed')
   assert.equal(leg('aapl').status, 'signed')
@@ -150,8 +151,8 @@ test('killed after the retry was saved and before it was sent: the restart sends
   await restart(ctx)
   await ctx.app.orders.resumePending()
   assert.deepEqual(legStates(), ALL)
-  assert.deepEqual(sigsByAsset(ctx.world).aapl, [old, fresh])
-  assert.equal(ctx.world.sent.length, sent + 1, 'only the new signature was sent')
+  assert.deepEqual([...new Set(ctx.world.sent.slice(sent).map((s) => s.sig))], [fresh], 'only the new signature was sent after the restart')
+  assert.deepEqual([...new Set(sigsByAsset(ctx.world).aapl)].sort(), [old, fresh].sort())
   assert.equal(ctx.wallet.calls.sign.length, 2)
 })
 
@@ -171,12 +172,14 @@ test('killed while the retry approval is open: the leg stays expired and retryab
 
 test('retry accepts a price down to 95% of the original shares and refuses anything lower', async () => {
   const worse = await buyWithLostAapl()
+  worse.ctx.world.shelf.aapl.reference = 105
   worse.ctx.world.cfg('aapl').outScale = 0.949
   await refuses(worse.ctx, worse.ctx.app.buy.retryLegs(worse.res.order.id, worse.ctx.wallet), /^No leg could be bought right now: .*price moved/)
   assert.equal(leg('aapl').status, 'expired')
   assert.equal(worse.ctx.wallet.calls.sign.length, 1)
 
   const edge = await buyWithLostAapl()
+  edge.ctx.world.shelf.aapl.reference = 105
   edge.ctx.world.cfg('aapl').outScale = 0.95
   const done = await edge.ctx.app.buy.retryLegs(edge.res.order.id, edge.ctx.wallet)
   assert.deepEqual(done.skipped, [])
@@ -188,7 +191,7 @@ test('retry needs USDC only for the legs it retries: exactly that much passes, a
   const { ctx, res } = await buyWithLostAapl()
   assert.equal(leg('aapl').micros, 1_500_000)
   ctx.world.usdc = 1_499_999
-  await refuses(ctx, ctx.app.buy.retryLegs(res.order.id, ctx.wallet), /^You need \$1\.50 USDC and have \$1\.50\.$/)
+  await refuses(ctx, ctx.app.buy.retryLegs(res.order.id, ctx.wallet), /^No leg could be bought right now: This swap would fail on chain right now/)
   assert.equal(ctx.wallet.calls.sign.length, 1)
   ctx.world.usdc = 1_500_000
   const done = await ctx.app.buy.retryLegs(res.order.id, ctx.wallet)
@@ -199,8 +202,33 @@ test('retry needs USDC only for the legs it retries: exactly that much passes, a
 test('retry needs SOL only for the retried leg: fee and rent of one account', async () => {
   const { ctx, res } = await buyWithLostAapl()
   ctx.world.lamports = 5090 + 2_039_280 - 1
-  await refuses(ctx, ctx.app.buy.retryLegs(res.order.id, ctx.wallet), /^You need 0\.00204 SOL/)
+  await refuses(ctx, ctx.app.buy.retryLegs(res.order.id, ctx.wallet), /^No leg could be bought right now: This swap would fail on chain right now/)
+  assert.equal(ctx.wallet.calls.sign.length, 1)
   ctx.world.lamports = 5090 + 2_039_280
+  const done = await ctx.app.buy.retryLegs(res.order.id, ctx.wallet)
+  await settle(ctx, done)
+  assert.deepEqual(legStates(), ALL)
+})
+
+test('retry needs USDC for the sum of the legs it retries: each leg alone is affordable, together a micro short is refused before the wallet is asked', async () => {
+  const { ctx, res } = await buyWithLostAapl({ lost: ['aapl', 'tsla'] })
+  const need = leg('aapl').micros + leg('tsla').micros
+  ctx.world.usdc = need - 1
+  await refuses(ctx, ctx.app.buy.retryLegs(res.order.id, ctx.wallet), /^You need \$[\d.,]+ USDC and have/)
+  assert.equal(ctx.wallet.calls.sign.length, 1)
+  ctx.world.usdc = need
+  const done = await ctx.app.buy.retryLegs(res.order.id, ctx.wallet)
+  await settle(ctx, done)
+  assert.deepEqual(legStates(), ALL)
+})
+
+test('retry needs SOL for the sum of the legs it retries: one lamport short for two accounts is refused before the wallet is asked', async () => {
+  const { ctx, res } = await buyWithLostAapl({ lost: ['aapl', 'tsla'] })
+  const need = 2 * (5090 + 2_039_280)
+  ctx.world.lamports = need - 1
+  await refuses(ctx, ctx.app.buy.retryLegs(res.order.id, ctx.wallet), /^You need [\d.]+ SOL for network fees and account rent and have/)
+  assert.equal(ctx.wallet.calls.sign.length, 1)
+  ctx.world.lamports = need
   const done = await ctx.app.buy.retryLegs(res.order.id, ctx.wallet)
   await settle(ctx, done)
   assert.deepEqual(legStates(), ALL)

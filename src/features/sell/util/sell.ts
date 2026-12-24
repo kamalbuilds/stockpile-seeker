@@ -11,6 +11,8 @@ import { signAndRecord, walletSupport, type BuiltLeg, type LegSpec, type Wallet 
 import { broadcast, startOrder, type Order } from '@/features/basket/util/order'
 import {
   ataAddress,
+  assertQuoteMatches,
+  routeMintsOf,
   checkGroundTruth,
   SWAP_SLIPPAGE_BPS,
   USDC,
@@ -77,7 +79,14 @@ async function jupQuote(inputMint: string, amount: bigint): Promise<JupQuote> {
       `/quote?inputMint=${inputMint}&outputMint=${USDC}&amount=${amount}&slippageBps=${SWAP_SLIPPAGE_BPS}&restrictIntermediateTokens=${restrict}`,
     )
     const verdict = judgeQuote(status, body)
-    if (verdict === 'ok') return body as JupQuote
+    if (verdict === 'ok') {
+      try {
+        assertQuoteMatches(body, { inputMint, outputMint: USDC, amount })
+      } catch {
+        throw new SellError('Jupiter returned a quote that does not match this sale.')
+      }
+      return body as JupQuote
+    }
     if (verdict === 'no-route') continue
     throw new SellError(
       verdict === 'unavailable'
@@ -143,6 +152,7 @@ async function prepare(owner: string, mint: string, rawIn: bigint): Promise<Prep
     outMint: USDC,
     micros: rawIn,
     outAmount: q.outAmount,
+    routeMints: routeMintsOf(q as Parameters<typeof routeMintsOf>[0]),
     rpc: mainnetRpc,
   }
   const verified = await proveSale(want, minOut, true)
@@ -164,7 +174,7 @@ async function prepare(owner: string, mint: string, rawIn: bigint): Promise<Prep
     priceImpactPct: Number.isFinite(impact) ? impact : null,
     txBase64: swap.swapTransaction,
     lastValidBlockHeight: 0,
-    feeLamports: Number(fee.value) + verified.priorityLamports,
+    feeLamports: Number(fee.value),
     rentLamports: kept.length * Number(rent),
     newAccounts: kept.length,
   }
@@ -328,6 +338,8 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
         const prep = await prepare(quoted.owner, quoted.mint, quoted.rawIn)
         if (prep.outAmount * 100n < quoted.outAmount * MIN_OUT_PERCENT)
           throw new SellError('The price moved since you looked. Review the sale again.')
+        if ((prep.feeLamports + prep.rentLamports) * 5 > (quoted.feeLamports + quoted.rentLamports) * 6)
+          throw new SellError('Network fees and account rent are now higher than the sale you approved. Review the sale again.')
         assertCanPay(await solBalance(quoted.owner), prep.feeLamports + prep.rentLamports)
         return prep
       },

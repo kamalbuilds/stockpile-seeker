@@ -19,6 +19,10 @@ export const SWAP_SLIPPAGE_BPS = 100
 // Jupiter is asked for at most 20_000 lamports of priority fee. Anything over this is not what was asked for.
 export const MAX_PRIORITY_LAMPORTS = 20_000
 export const MAX_REFERENCE_GAP_PCT = 5
+// A transaction pays this much per signature. The swap has exactly one signer.
+export const BASE_FEE_LAMPORTS = 5000n
+// No swap is worth more than this in network fees: 0.002 SOL.
+export const MAX_FEE_LAMPORTS = 2_000_000n
 
 const COMPUTE_BUDGET = 'ComputeBudget111111111111111111111111111111'
 const ATA_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'
@@ -360,6 +364,44 @@ const bad = (why: string): never => {
   throw new SwapVerifyError('The swap Jupiter built was refused: ' + why)
 }
 
+// The quote must be for what the person asked: the same two mints and exactly the amount. Everything after this takes the request, not the quote, as the truth.
+export function assertQuoteMatches(
+  q: { inputMint?: unknown; outputMint?: unknown; inAmount?: unknown },
+  want: { inputMint: string; outputMint: string; amount: bigint },
+) {
+  const same =
+    q.inputMint === want.inputMint &&
+    q.outputMint === want.outputMint &&
+    typeof q.inAmount === 'string' &&
+    /^[0-9]+$/.test(q.inAmount) &&
+    BigInt(q.inAmount) === want.amount
+  if (!same) throw new SwapVerifyError('The quote is not for what you asked for, so nothing was sent.')
+}
+
+const LOOKUP_TABLE_PROGRAM = 'AddressLookupTab1e1111111111111111111111111'
+const U64_MAX = '18446744073709551615'
+
+// Every lookup table a transaction reads must belong to the lookup table program and not be on its way out.
+async function assertTables(tables: Address[], rpc: SwapExpectation['rpc']) {
+  if (!tables.length) return
+  const res = await rpc
+    .getMultipleAccounts(tables, { encoding: 'jsonParsed', commitment: 'confirmed' })
+    .send({ abortSignal: AbortSignal.timeout(10_000) })
+    .catch(() => bad('a lookup table it uses could not be read'))
+  type Table = { owner: string; data: { parsed?: { info?: { deactivationSlot?: unknown } } } } | null
+  const found = res.value as unknown as Table[]
+  if (found.length !== tables.length) bad('a lookup table it uses could not be read')
+  for (const t of found)
+    if (!t || t.owner !== LOOKUP_TABLE_PROGRAM || String(t.data?.parsed?.info?.deactivationSlot) !== U64_MAX)
+      bad('a lookup table it uses is not an active address lookup table')
+}
+
+// Message version 0 starts with 0x80. Legacy messages and every newer version are refused before anything else is read.
+function assertVersion0(wire: ArrayLike<number>) {
+  const signatures = wire[0]
+  if (!(signatures >= 1 && signatures < 128) || wire[1 + 64 * signatures] !== 0x80) bad('it is not a version 0 transaction')
+}
+
 // Reads the route arguments from the front, exactly as the program does, and refuses anything it cannot account for byte by byte.
 export function parseRoute(d: ArrayLike<number>) {
   let at = 8
@@ -429,10 +471,16 @@ export function parseRoute(d: ArrayLike<number>) {
 export async function verifyBuySwap(x: SwapExpectation): Promise<VerifiedSwap> {
   const inMint = x.inMint ?? USDC
   const inAmount = BigInt(x.micros)
+  assertVersion0(getBase64Encoder().encode(x.txBase64))
   const tx = getTransactionDecoder().decode(getBase64Encoder().encode(x.txBase64))
+  if (tx.messageBytes[0] !== 0x80) bad('it is not a version 0 transaction')
   const signers = Object.keys(tx.signatures)
   if (signers.length !== 1 || signers[0] !== x.owner) bad('it needs a signature from someone other than you')
   const compiled = getCompiledTransactionMessageDecoder().decode(tx.messageBytes)
+  await assertTables(
+    ('addressTableLookups' in compiled ? (compiled.addressTableLookups ?? []) : []).map((t) => t.lookupTableAddress),
+    x.rpc,
+  )
   const msg = await decompileTransactionMessageFetchingLookupTables(compiled, x.rpc, {
     abortSignal: AbortSignal.timeout(10_000),
     commitment: 'confirmed',
@@ -487,13 +535,15 @@ export async function verifyBuySwap(x: SwapExpectation): Promise<VerifiedSwap> {
       // Jupiter wraps through a temporary wSOL account it created itself and closes it back to the owner.
       if (data.length !== 1 || data[0] !== 9 || accounts.length < 3)
         bad('it has a token instruction it should not have')
-      if (!ataCreates.includes(account) || destination !== x.owner || authority !== x.owner)
+      const own = ataCreates.includes(account) || (inMint === WSOL && account === wsolAta)
+      if (!own || destination !== x.owner || authority !== x.owner)
         bad('it closes an account it did not create or pays out to someone else')
     } else if (ix.programAddress === JUPITER) {
       route++
       if (data.length < 27 || ROUTE.some((b, i) => data[i] !== b)) bad('it is not a plain Jupiter route')
       if (accounts.length < 9) bad('the route has too few accounts')
       const at = accounts.map((a) => a.address as string)
+      if (at[0] !== TOKEN && at[0] !== TOKEN_2022) bad('the route names a program that is not a token program')
       if (at[1] !== x.owner) bad('the route does not spend from your wallet')
       if (!inbound.includes(at[2]) || !outbound.includes(at[3]) || at[5] !== x.outMint)
         bad('the route does not pay from your account into your own account for this token')
@@ -502,7 +552,9 @@ export async function verifyBuySwap(x: SwapExpectation): Promise<VerifiedSwap> {
       if (at[6] !== JUPITER) bad('the route pays a platform fee account')
       if (at[8] !== JUPITER) bad('the route is not run by the Jupiter program')
       const r = parseRoute(data)
-      if (r.inAmount !== inAmount) bad('it spends a different amount than the basket leg')
+      const lowest = inMint === USDC || inMint === WSOL ? (inAmount * 95n) / 100n : inAmount
+      if (r.inAmount > inAmount || r.inAmount < lowest)
+        bad('it spends a different amount than the basket leg: between 95% and 100% of it is allowed')
       if (r.outAmount !== BigInt(x.outAmount)) bad('it returns a different amount than the quote')
       if (r.slippageBps !== SWAP_SLIPPAGE_BPS) bad('its slippage is not what was asked for')
       if (r.feeBps !== 0) bad('it takes a platform fee')
@@ -554,6 +606,7 @@ export interface GroundTruth {
   fee: bigint | null
   priorityLamports: number
   ataCreates: string[]
+  rentBySize: Map<number, bigint>
 }
 
 // What the simulation says would happen to the owner's balances. Any value that is missing refuses.
@@ -583,6 +636,7 @@ export function assertGroundTruth(g: GroundTruth): { received: bigint; rent: big
     const mint = (pt ?? qt)!.mint
     if (pt) {
       if (!qt && mint !== WSOL) bad('it closes one of your token accounts')
+      if (qt && mint === WSOL && qt.amount < pt.amount) bad('it spends wrapped SOL you already held')
       if (qt) {
         const [a, b] = [p!.data, q!.data]
         if (p!.owner !== q!.owner || !sameBytes(a, b, 0, 64) || !sameBytes(a, b, 72, 109) || !sameBytes(a, b, 121, 165))
@@ -594,7 +648,9 @@ export function assertGroundTruth(g: GroundTruth): { received: bigint; rent: big
       if (!allZero(q!.data, 72, 76) || !allZero(q!.data, 129, 133) || q!.data[108] !== 1)
         bad('it gives someone else control of a new token account of yours')
       if (mint !== WSOL) {
-        rentKept += 6960n * (BigInt(q!.data.length) + 128n)
+        const rent = g.rentBySize?.get(q!.data.length)
+        if (rent === undefined) bad('the rent for a new account could not be read')
+        rentKept += rent!
         newAccounts++
       }
     }
@@ -603,7 +659,13 @@ export function assertGroundTruth(g: GroundTruth): { received: bigint; rent: big
   }
   if (solDrop === null) bad('your wallet balance could not be read')
   const solIn = g.inMint === WSOL
-  if (!solIn && (delta.get(g.inMint) ?? 0n) !== -g.inAmount) bad('it does not spend exactly the amount shown')
+  // A leg may spend 95% to 100% of the amount shown and never more; the minimum out stays what was shown.
+  const buying = g.inMint === USDC || solIn
+  const lowest = buying ? (g.inAmount * 95n) / 100n : g.inAmount
+  if (!solIn) {
+    const spentIn = -(delta.get(g.inMint) ?? 0n)
+    if (spentIn > g.inAmount || spentIn < lowest) bad('it does not spend exactly the amount shown (95% to 100% of it is allowed, never more)')
+  }
   const received = delta.get(g.outMint) ?? 0n
   if (received <= 0n || received < g.minOut) bad('it pays out less than the minimum shown')
   for (const [mint, d] of delta) {
@@ -611,9 +673,9 @@ export function assertGroundTruth(g: GroundTruth): { received: bigint; rent: big
       bad('it would take another token out of your wallet: ' + mint)
   }
   const spent = (solDrop as bigint) + wsolDrop
-  const allowed = g.fee! + BigInt(g.priorityLamports) + rentKept + (solIn ? g.inAmount : 0n)
+  const allowed = g.fee! + rentKept + (solIn ? g.inAmount : 0n)
   if (spent > allowed) bad('it would take more SOL than the fees and account rent shown')
-  if (solIn && spent < g.inAmount) bad('it does not spend the SOL amount shown')
+  if (solIn && spent < lowest) bad('it does not spend the SOL amount shown')
   return { received, rent: rentKept, newAccounts }
 }
 
@@ -656,6 +718,26 @@ export async function checkGroundTruth(
     .getFeeForMessage(message as Parameters<typeof x.rpc.getFeeForMessage>[0], { commitment: 'confirmed' })
     .send({ abortSignal: abortSignal() })
   const after = sim.value.accounts ?? []
+  // The node's fee covers the signature and the priority fee together. It must be exactly what the instructions ask for, and small.
+  if (fee.value !== null) {
+    const reported = BigInt(fee.value)
+    if (reported > MAX_FEE_LAMPORTS) bad('the network fee is ' + reported + ' lamports, over the ' + MAX_FEE_LAMPORTS + ' limit')
+    if (reported !== BASE_FEE_LAMPORTS + BigInt(v.priorityLamports))
+      bad('the network fee is not the fee its instructions ask for')
+  }
+  const rentBySize = new Map<number, bigint>()
+  for (let i = 0; i < keys.length; i++) {
+    const a = i < after.length ? after[i] : null
+    if (!a || !v.ataCreates.includes(keys[i])) continue
+    const size = fromJson(a as never)!.data.length
+    if (rentBySize.has(size)) continue
+    const rent = await x.rpc
+      .getMinimumBalanceForRentExemption(BigInt(size))
+      .send({ abortSignal: abortSignal() })
+      .catch(() => null)
+    if (rent === null || !(BigInt(rent) > 0n)) bad('the rent for a new account could not be read')
+    rentBySize.set(size, BigInt(rent!))
+  }
   const seen = assertGroundTruth({
     owner: x.owner,
     inMint: x.inMint ?? USDC,
@@ -668,8 +750,9 @@ export async function checkGroundTruth(
     fee: fee.value === null ? null : BigInt(fee.value),
     priorityLamports: v.priorityLamports,
     ataCreates: v.ataCreates,
+    rentBySize,
   })
-  return { ...seen, fee: BigInt(fee.value!) + BigInt(v.priorityLamports) }
+  return { ...seen, fee: BigInt(fee.value!) }
 }
 
 // Swaps the blockhash in the message and leaves the rest alone. Run the static check again on what this returns.

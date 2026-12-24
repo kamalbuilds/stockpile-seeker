@@ -146,17 +146,32 @@ const TWO_PER_REQUEST = {
   behaviour: (_t, { request }) => (request === 2 ? 'hang' : 'sign'),
 }
 
-test('killed while the second approval is open: nothing is saved or sent, so the whole basket can be bought again with no double buy', async () => {
+async function killedAtSecondApproval() {
   const ctx = await setup({ wallet: TWO_PER_REQUEST })
   await startBuy(ctx)
   await until(() => ctx.wallet.calls.sign.length === 2, 'second approval open')
   await restart(ctx)
   await ctx.app.orders.resumePending()
-  assert.deepEqual(diskOrders(), [])
-  assert.equal(ctx.world.sent.length, 0)
   ctx.wallet.behaviour = () => 'sign'
-  const res = await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
-  await ctx.app.orders.settleOrder(res.order.id)
+  return ctx
+}
+
+test('killed while the second approval is open: the first approval is already saved, sent and bought, and the restart never sends it again', async () => {
+  const ctx = await killedAtSecondApproval()
+  assert.deepEqual(legStates(), { nflx: 'confirmed', aapl: 'confirmed' })
+  assert.equal(ctx.world.sent.length, 2, 'the two companies of the first approval were sent once')
+  assert.equal(ctx.wallet.calls.sign.length, 2, 'the wallet is not opened again by the restart')
+})
+
+test('BUG: killed while the second approval is open: the company that was never asked can still be bought this period, and nothing is bought twice', async () => {
+  const ctx = await killedAtSecondApproval()
+  const order = diskOrders()[0]
+  const buyable = await ctx.app.buy.retryLegs(order.id, ctx.wallet).then(
+    (r) => r,
+    () => quote(ctx).then((q) => ctx.app.buy.buyBasket(q, ctx.wallet), () => null),
+  )
+  assert.ok(buyable, 'neither a retry nor a new quote can reach the third company: the week is locked with it unbought')
+  await ctx.app.orders.settleOrder(order.id)
   assert.deepEqual(legStates(), ALL)
   assert.equal(ctx.world.sent.length, 3, 'each company was sent once')
 })
@@ -170,8 +185,14 @@ test('sign-and-send wallet, killed while the wallet is open: the intent legs hol
   await restart(ctx)
   const mark = ctx.world.calls.length
   await ctx.app.orders.resumePending()
-  assert.equal(ctx.world.calls.length, mark, 'a leg with no signature cannot be looked up, so the app asks nothing')
-  assert.equal(ctx.world.sent.length, 0)
+  const asked = ctx.world.calls.slice(mark)
+  assert.equal(asked.length, 6, 'each of the three unknown legs is looked up in the wallet history: its token account under both token programs')
+  assert.ok(asked.every((c) => c.name === 'getSignaturesForAddress'), 'the history lookup only reads: ' + asked.map((c) => c.name))
+  assert.equal(ctx.world.sent.length, 0, 'the app sends nothing')
+  assert.equal(ctx.wallet.calls.signAndSend.length, 1, 'the wallet is not opened again')
+  assert.equal(ctx.wallet.calls.sign.length, 0)
+  assert.deepEqual(legStates(), { nflx: 'sent', aapl: 'sent', tsla: 'sent' }, 'nothing found in the history and less than ten minutes passed: the legs stay unknown')
+  assert.deepEqual(Object.values(sigsOnDisk()), ['', '', ''])
   await refuses(ctx, quote(ctx), /already bought or in progress/)
   await refuses(ctx, ctx.app.buy.retryLegs(diskOrders()[0].id, ctx.wallet), /Nothing to retry in this basket/)
 })

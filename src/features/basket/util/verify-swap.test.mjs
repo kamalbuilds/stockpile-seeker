@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { test } from 'node:test'
 
 import {
@@ -160,6 +161,8 @@ test('a temporary wSOL account created and closed back to the owner passes; clos
 test('must fail: a different USDC amount, quoted amount, slippage, or a platform fee', async () => {
   await refused([limitIx(), createIx(), routeIx({ inAmount: MICROS + 1 })], /different amount/)
   await refused([limitIx(), createIx(), routeIx({ inAmount: 20_000_000 })], /different amount/)
+  await refused([limitIx(), createIx(), routeIx({ inAmount: (MICROS * 95) / 100 - 1 })], /different amount/)
+  await verify([limitIx(), createIx(), routeIx({ inAmount: (MICROS * 95) / 100 })])
   await refused([limitIx(), createIx(), routeIx({ out: '1' })], /different amount than the quote/)
   await refused([limitIx(), createIx(), routeIx({ slip: 5000 })], /slippage/)
   await refused([limitIx(), createIx(), routeIx({ fee: 80 })], /platform fee/)
@@ -340,15 +343,15 @@ test('F2 must fail: the route sends the stock to a destination account other tha
   assert.deepEqual(same.ataCreates, [outAta])
 })
 
-const tableRpc = (addresses) => ({
+const tableRpc = (addresses, { owner: programOwner = 'AddressLookupTab1e1111111111111111111111111', deactivationSlot = '18446744073709551615' } = {}) => ({
   getMultipleAccounts: () => ({
     send: async () => ({
       value: [
         addresses && {
-          data: { parsed: { info: { addresses }, type: 'lookupTable' }, program: 'address-lookup-table', space: 120n },
+          data: { parsed: { info: { addresses, deactivationSlot }, type: 'lookupTable' }, program: 'address-lookup-table', space: 120n },
           executable: false,
           lamports: 1n,
-          owner: 'AddressLookupTab1e1111111111111111111111111',
+          owner: programOwner,
           space: 120n,
         },
       ],
@@ -381,6 +384,14 @@ test('F7 must fail: a lookup table that resolves the route accounts to someone e
   await assert.rejects(
     () => viaTable(tableRpc(null)),
     (e) => e instanceof SwapVerifyError && /lookup table/.test(e.message),
+  )
+  await assert.rejects(
+    () => viaTable(tableRpc([usdcAta, outAta], { owner: other })),
+    (e) => e instanceof SwapVerifyError && /not an active address lookup table/.test(e.message),
+  )
+  await assert.rejects(
+    () => viaTable(tableRpc([usdcAta, outAta], { deactivationSlot: '123' })),
+    (e) => e instanceof SwapVerifyError && /not an active address lookup table/.test(e.message),
   )
   const down = { getMultipleAccounts: () => ({ send: async () => Promise.reject(new Error('HTTP 429')) }) }
   await assert.rejects(
@@ -465,7 +476,6 @@ test('paying in SOL: exactly the input goes to your own wrapped SOL account, onc
   await refused([limitIx(), wrap(), createIx(), routeIx()], /program it should not call/)
 })
 
-const addrOf = (a) => (typeof a === 'string' ? a : a.address)
 const tokenData = (mint, who, amount, o = {}) => {
   const d = new Uint8Array(o.len ?? 165)
   d.set(bytes(mint), 0)
@@ -505,9 +515,10 @@ const world = (o = {}) => {
     keys,
     pre: o.preAll ?? pre,
     post: o.postAll ?? post,
-    fee: 'fee' in o ? o.fee : FEE,
+    fee: 'fee' in o ? o.fee : FEE + 90n,
     priorityLamports: 90,
     ataCreates: o.creates ?? [outAta],
+    rentBySize: 'rent' in o ? o.rent : new Map([[165, RENT]]),
   }
 }
 const gt = (o) => V.assertGroundTruth(world(o))
@@ -527,6 +538,8 @@ test('F5 must fail: more USDC leaves than shown, or less stock arrives than the 
   gtRefused({ spend: MICROS + 1 }, /exactly the amount shown/)
   gtRefused({ spend: 100_000_000 }, /exactly the amount shown/)
   gtRefused({ spend: 0 }, /exactly the amount shown/)
+  gtRefused({ spend: (MICROS * 95) / 100 - 1 }, /exactly the amount shown/)
+  assert.equal(gt({ spend: (MICROS * 95) / 100 }).received, 123_456_789n, '95% exactly is accepted')
   gtRefused({ got: MIN_OUT - 1n }, /less than the minimum/)
   gtRefused({ noOut: true }, /less than the minimum/)
 })
@@ -608,7 +621,14 @@ const fakeChain = (w, o = {}) => {
         return { context: { slot: 78n }, value: { err: o.err ?? null, accounts: o.accounts ?? w.post.map(wire) } }
       },
     }),
-    getFeeForMessage: () => ({ send: async () => ({ value: 'fee' in o ? o.fee : 5000n }) }),
+    getFeeForMessage: () => ({ send: async () => ({ value: 'fee' in o ? o.fee : 5090n }) }),
+    getMinimumBalanceForRentExemption: (size) => ({
+      send: async () => {
+        calls.push(['getMinimumBalanceForRentExemption', size])
+        if ('rent' in o) return o.rent === null ? Promise.reject(new Error('HTTP 500')) : o.rent
+        return RENT
+      },
+    }),
   }
   return { rpc, calls }
 }
@@ -617,16 +637,31 @@ test('checkGroundTruth reads before and after through the chain, with timeouts, 
   const x = { txBase64: await tx(good()), owner, outMint: OUT, micros: MICROS, outAmount: OUT_AMOUNT }
   const v = await verifyBuySwap({ ...x, rpc })
   const w = world({ keys: [], pre: [], post: [] })
-  const fake = fakeChain({
-    ...w,
-    keys: v.writable,
-    pre: v.writable.map((k) => w.pre[w.keys.indexOf(k)] ?? null),
-    post: v.writable.map((k) => w.post[w.keys.indexOf(k)] ?? null),
-  })
+  const chainFor = (o) =>
+    fakeChain(
+      {
+        ...w,
+        keys: v.writable,
+        pre: v.writable.map((k) => w.pre[w.keys.indexOf(k)] ?? null),
+        post: v.writable.map((k) => w.post[w.keys.indexOf(k)] ?? null),
+      },
+      o,
+    )
+  const fake = chainFor()
   const r = await V.checkGroundTruth({ ...x, rpc: fake.rpc }, v)
   assert.equal(r.received, 123_456_789n)
   assert.equal(r.fee, 5000n + BigInt(v.priorityLamports))
-  assert.equal(typeof r.rent, 'bigint')
+  assert.equal(r.rent, RENT, 'the rent is the node figure for the real account size')
+  assert.equal(r.newAccounts, 1)
+  assert.deepEqual(fake.calls.filter((c) => c[0] === 'getMinimumBalanceForRentExemption').map((c) => c[1]), [165n])
+  await assert.rejects(
+    () => V.checkGroundTruth({ ...x, rpc: chainFor({ rent: null }).rpc }, v),
+    /rent for a new account could not be read/,
+  )
+  await assert.rejects(
+    () => V.checkGroundTruth({ ...x, rpc: chainFor({ fee: 5091n }).rpc }, v),
+    /not the fee its instructions ask for/,
+  )
   assert.equal(fake.calls[1][1].minContextSlot, 77n)
   assert.deepEqual(fake.calls[1][1].accounts.addresses, v.writable)
   const short = fakeChain(w, { accounts: [] })

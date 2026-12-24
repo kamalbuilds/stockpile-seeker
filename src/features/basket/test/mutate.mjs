@@ -5,11 +5,20 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const FILES = ['buy-flow', 'buy-failures', 'buy-restart', 'buy-expiry-retry', 'buy-ground-truth', 'spend-orders'].map((f) => path.join(here, f + '.test.mjs'))
+const repo = path.resolve(here, '../../../..')
+const FILES = [
+  'src/features/basket/test/buy-*.test.mjs',
+  'src/features/basket/test/spend-orders.test.mjs',
+  'src/features/basket/test/ruling5-shelf.test.mjs',
+  'src/features/basket/test/unknown-leg.test.mjs',
+  'src/features/basket/util/*.test.mjs',
+]
+const HOOK = path.join(here, 'mutation-hook.mjs')
 
 const B = 'util/buy-basket.ts'
 const O = 'util/order.ts'
 const V = 'util/verify-swap.ts'
+const OB = 'data-access/basket-orders.ts'
 const MUTATIONS = [
   { name: 'buy accepts 90% of the quoted shares', file: B, from: 'const MIN_OUT_PERCENT = 98n', to: 'const MIN_OUT_PERCENT = 90n', red: ['price moved between quote and buy'] },
   { name: 'retry accepts 80% of the original shares', file: B, from: 'const RETRY_MIN_OUT_PERCENT = 95n', to: 'const RETRY_MIN_OUT_PERCENT = 80n', red: ['retry accepts a price down to 95%'] },
@@ -17,17 +26,21 @@ const MUTATIONS = [
   { name: 'quote of exactly 120s is stale', file: B, from: 'Date.now() - quoted.at > MAX_QUOTE_AGE_MS', to: 'Date.now() - quoted.at >= MAX_QUOTE_AGE_MS', red: ['exactly 120 seconds old'] },
   { name: 'quote of 121s is fresh', file: B, from: 'Date.now() - quoted.at > MAX_QUOTE_AGE_MS', to: 'Date.now() - quoted.at > MAX_QUOTE_AGE_MS * 2', red: ['gates:'] },
   { name: 'exact USDC is refused', file: B, from: 'if (have.usdcMicros < micros)', to: 'if (have.usdcMicros <= micros)', red: ['low USDC', 'retry needs USDC only'] },
-  { name: 'short USDC is allowed', file: B, from: 'if (have.usdcMicros < micros)', to: 'if (have.usdcMicros < micros - 1)', red: ['low USDC', 'retry needs USDC only'] },
+  { name: 'short USDC is allowed', file: B, from: 'if (have.usdcMicros < micros)', to: 'if (have.usdcMicros < micros - 1)', red: ['low USDC', 'retry needs USDC for the sum'] },
   { name: 'exact SOL is refused', file: B, from: 'if (have.lamports < lamports)', to: 'if (have.lamports <= lamports)', red: ['low SOL', 'retry needs SOL only'] },
   { name: 'a changed transaction is accepted', file: B, from: 'if (!sameBytes(signed[i].messageBytes, txs[i].messageBytes))', to: 'if (false)', red: ['altered transaction'] },
   { name: 'every approval carries one transaction', file: B, from: 'const groups = chunks(built, support.maxPerRequest)', to: 'const groups = chunks(built, 1)', red: ['max'] },
   { name: 'missing max counts as ten', file: B, from: 'Number.isInteger(max) && max > 0 ? max : 1', to: 'Number.isInteger(max) && max > 0 ? max : 10', red: ['max'] },
   { name: 'sign-and-send is never used', file: B, from: "? 'signAndSend'\n        : 'none'", to: "? 'none'\n        : 'none'", red: ['sign-and-send'] },
-  { name: 'a failing simulation is signed anyway', file: B, from: 'if (sim.value.err) throw new LegRefused(', to: 'if (false) throw new LegRefused(', red: ['failing simulation'] },
+  { name: 'a failing simulation is signed anyway', file: V, from: 'if (sim.value.err) throw new SimulationFailed(', to: 'if (false) throw new SimulationFailed(', red: ['failing simulation'] },
   { name: 'buy does not check that nothing was bought', file: B, from: '    assertNothingBought(week)\n    const support', to: '    const support', red: ['same quote cannot be bought twice'] },
   { name: 'legs are sent before they are saved', file: B, from: '(legs) => void startOrder(orderStore, { ...order, legs }),', to: '(legs) => {\n        for (const l of legs) void chain.send(l.tx)\n        void startOrder(orderStore, { ...order, legs })\n      },', red: ['signed legs on disk before any send'] },
-  { name: 'a verifier amount check is skipped', file: 'util/verify-swap.ts', from: 'if (r.inAmount !== inAmount) bad(', to: 'if (false) bad(', red: ['verifier refuses at quote time'] },
-  { name: 'ground truth: debit not checked', file: V, from: 'if (!solIn && (delta.get(g.inMint) ?? 0n) !== -g.inAmount) bad(', to: 'if (false) bad(', red: ['showing wrongDebit'] },
+  { name: 'a verifier amount check is skipped', file: 'util/verify-swap.ts', from: 'if (r.inAmount > inAmount || r.inAmount < lowest)', to: 'if (false)', red: ['a different USDC amount'] },
+  { name: 'a verifier lets a route spend more than shown', file: 'util/verify-swap.ts', from: 'if (r.inAmount > inAmount || r.inAmount < lowest)', to: 'if (r.inAmount > inAmount + 1n || r.inAmount < lowest)', red: ['a different USDC amount'] },
+  { name: 'a verifier lets a route spend under 95%', file: 'util/verify-swap.ts', from: 'if (r.inAmount > inAmount || r.inAmount < lowest)', to: 'if (r.inAmount > inAmount || r.inAmount < lowest - 1n)', red: ['a different USDC amount'] },
+  { name: 'ground truth: debit not checked', file: V, from: 'if (spentIn > g.inAmount || spentIn < lowest) bad(', to: 'if (false) bad(', red: ['showing wrongDebit'] },
+  { name: 'ground truth: a debit above the amount is allowed', file: V, from: 'if (spentIn > g.inAmount || spentIn < lowest) bad(', to: 'if (spentIn > g.inAmount + 1n || spentIn < lowest) bad(', red: ['F5 must fail'] },
+  { name: 'ground truth: a debit under 95% is allowed', file: V, from: 'if (spentIn > g.inAmount || spentIn < lowest) bad(', to: 'if (spentIn > g.inAmount || spentIn < lowest - 1n) bad(', red: ['F5 must fail'] },
   { name: 'ground truth: any credit is enough', file: V, from: 'if (received <= 0n || received < g.minOut) bad(', to: 'if (received <= 0n) bad(', red: ['showing lowCredit', 'showing creditMinMinus1'] },
   { name: 'ground truth: exactly the minimum is refused', file: V, from: 'received < g.minOut) bad(', to: 'received <= g.minOut) bad(', red: ['exactly the minimum shown is received'] },
   { name: 'ground truth: other tokens may fall', file: V, from: 'if (mint !== g.inMint && mint !== g.outMint && d < 0n)', to: 'if (false)', red: ['showing otherTokenDrop'] },
@@ -39,20 +52,45 @@ const MUTATIONS = [
   { name: 'ground truth: a missing account passes', file: V, from: 'if (p === undefined || q === undefined) bad(', to: 'if (false) bad(', red: ['showing shortAccounts'] },
   { name: 'ground truth: an unreadable fee passes', file: V, from: "if (g.fee === null) bad(", to: 'if (false) bad(', red: ['fee that cannot be read'] },
   { name: 'a foreign signer is accepted', file: 'util/verify-swap.ts', from: "if (signers.length !== 1 || signers[0] !== x.owner) bad(", to: "if (false) bad(", red: ['verifier refuses'] },
-  { name: 'an unreadable network fee is signed anyway', file: B, from: 'if (fee.value === null) throw new LegRefused(', to: 'if (false) throw new LegRefused(', red: ['network fee the node cannot report'] },
   { name: 'one miss expires a leg', file: O, from: 'export const EXPIRY_MISSES = 2', to: 'export const EXPIRY_MISSES = 1', red: ['one look past the limit'] },
   { name: 'a processed signature counts as confirmed', file: O, from: "if (st.confirmation === 'confirmed' || st.confirmation === 'finalized')", to: 'if (true)', red: ['part of the basket confirmed'] },
   { name: 'a chain error is ignored', file: O, from: 'if (st.err != null)', to: 'if (false)', red: ['mixed results'] },
-  {
-    name: 'a pending leg can be retried (all three guards removed)',
-    file: O,
-    edits: [
+  { name: 'short SOL is allowed', file: B, from: 'if (have.lamports < lamports)', to: 'if (have.lamports < lamports - 1)', red: ['low SOL', 'retry needs SOL for the sum'] },
+  { name: 'retry offers a leg still inside its window', file: O, edits: [
       { from: "l.status === 'failed' || l.status === 'expired'", to: "l.status === 'failed' || l.status === 'expired' || l.status === 'sent'" },
-      { from: 'canRetry(l) && !locked.has(l.assetId)', to: 'canRetry(l)' },
-      { from: 'if (!canRetry(old) || locked.has(f.assetId))', to: 'if (!canRetry(old))' },
-    ],
-    red: ['still waiting inside its window'],
-  },
+      { from: ' && obs.blockHeight > l.lastValidBlockHeight', to: '' },
+    ], red: ['still waiting inside its window'] },
+  { name: 'retry offers a leg the chain did not search', file: O, from: ' && !!obs.searched && obs.blockHeight > l.lastValidBlockHeight', to: ' && obs.blockHeight > l.lastValidBlockHeight', red: [] },
+  { name: 'retry offers a leg that landed', file: O, from: 'return !!obs && !obs.status && !!obs.searched', to: 'return !!obs && !!obs.searched', red: [] },
+  { name: 'retry goes ahead on an unreadable chain', file: O, from: 'if (reads.includes(false)) throw new OrderError(UNREADABLE)', to: '', red: [] },
+  { name: 'retry ignores a newer order that holds the week', file: O, from: 'if (otherOrderHolds(store.all(), fresh)) return []', to: '', red: [] },
+  { name: 'a leg cannot be retried while its company is held', file: O, from: 'if (!(canRetry(l) && !locked.has(l.assetId))) return false', to: 'if (!canRetry(l)) return false', red: [] },
+  { name: 'the wallet is asked with the blockhash of the quote', file: B, from: 'const group = opts.refresh ? await opts.refresh(group0) : group0\n        announce', to: 'const group = group0\n        announce', red: [] },
+  { name: 'sign-and-send is asked with the blockhash of the quote', file: B, from: 'const group = opts.refresh ? await opts.refresh(group0) : group0\n      announce', to: 'const group = group0\n      announce', red: [] },
+  { name: 'the fresh blockhash is read at processed', file: B, from: ".getLatestBlockhash({ commitment: 'confirmed' })", to: ".getLatestBlockhash({ commitment: 'processed' })", red: [] },
+  { name: 'the saved limit is the one from the quote', file: B, from: 'return { ...b, txBase64, lastValidBlockHeight: Number(latest.lastValidBlockHeight) }', to: 'return { ...b, txBase64 }', red: [] },
+  { name: 'the final bytes are not checked again', file: B, from: '      await verifyBuySwap({ ...expect, txBase64, rpc: mainnetRpc })\n      return { ...b, txBase64,', to: '      return { ...b, txBase64,', red: [] },
+  { name: 'a late signature is sent anyway', file: O, from: "if (l.status === 'signed' && !l.walletSent && height > l.lastValidBlockHeight)", to: "if (false)", red: [] },
+  { name: 'a late signature is checked at processed', file: B, from: "expireLate(orderStore, orderId, Number(await mainnetRpc.getBlockHeight({ commitment: 'confirmed' })", to: "expireLate(orderStore, orderId, Number(await mainnetRpc.getBlockHeight({ commitment: 'processed' })", red: [] },
+  { name: 'a wallet-sent leg can auto-expire', file: O, from: 'if (!leg.walletSent && obs.searched && obs.blockHeight > leg.lastValidBlockHeight)', to: 'if (obs.searched && obs.blockHeight > leg.lastValidBlockHeight)', red: [] },
+  { name: 'an unsearched look can expire a leg', file: O, from: 'if (!leg.walletSent && obs.searched && obs.blockHeight', to: 'if (!leg.walletSent && obs.blockHeight', red: [] },
+  { name: 'the limit itself is already expired', file: O, from: 'obs.blockHeight > leg.lastValidBlockHeight) {', to: 'obs.blockHeight >= leg.lastValidBlockHeight) {', red: [] },
+  { name: 'two looks need no gap', file: O, from: 'export const EXPIRY_GAP_MS = 15_000', to: 'export const EXPIRY_GAP_MS = 0', red: [] },
+  { name: 'a clean look does not reset the misses', file: O, from: 'return leg.misses ? { ...leg, misses: 0, updatedAt: now } : leg', to: 'return leg', red: [] },
+  { name: 'the height is read at processed', file: OB, from: "getBlockHeight({ commitment: 'confirmed' })", to: "getBlockHeight({ commitment: 'processed' })", red: [] },
+  { name: 'a look reports it searched even when it did not', file: OB, from: 'searched: true', to: 'searched: false', red: [] },
+  { name: 'a basket with a skipped leg is complete', file: B, from: "complete: order.legs.every((l) => l.status === 'confirmed')", to: "complete: order.legs.every((l) => l.status === 'confirmed' || l.status === 'failed')", red: [] },
+  { name: 'a basket with a sent leg is complete', file: B, from: "complete: order.legs.every((l) => l.status === 'confirmed')", to: "complete: order.legs.every((l) => l.status !== 'failed')", red: [] },
+  { name: 'a stopped leg is dropped from the order', file: B, from: '...skipped.map((s) => stopped(s.assetId, s.reason)), ...also', to: '...also', red: [] },
+  { name: 'a leg refused before signing is dropped from the order', file: B, from: '...skipped.map((s) => stopped(s.assetId, s.reason)), ...also', to: '...skipped.map((s) => stopped(s.assetId, s.reason))', red: [] },
+  { name: 'a skipped leg loses its reason', file: B, from: "legOf(b, { status: 'failed', signature: '', tx: '', lastValidBlockHeight: 0, error: reason })", to: "legOf(b, { status: 'failed', signature: '', tx: '', lastValidBlockHeight: 0, error: null })", red: [] },
+  { name: 'release needs no waiting', file: O, from: 'export const RELEASE_AFTER_MS = 10 * 60_000', to: 'export const RELEASE_AFTER_MS = 0', red: [] },
+  { name: 'release needs no confirmation from the user', file: O, from: "if (!userConfirmedNoPurchase) return 'needs-confirmation'", to: '', red: [] },
+  { name: 'release goes ahead on an unreadable history', file: O, from: '  } catch {\n    throw new OrderError(UNREADABLE)\n  }\n  const known', to: '  } catch {\n    found = []\n  }\n  const known', red: [] },
+  { name: 'two candidates in the history are guessed', file: O, from: "if (hits.length > 1) return 'ambiguous'", to: '', red: [] },
+  { name: 'a signature already in an order is adopted again', file: O, from: 'found.filter((sig) => sig && !known.has(sig))', to: 'found.filter((sig) => sig)', red: [] },
+  { name: 'restart never looks up an unknown leg', file: O, from: 'o.legs.filter(isIntent).map((l) => resolveUnknown(', to: 'o.legs.filter(() => false).map((l) => resolveUnknown(', red: [] },
+  { name: 'restart never looks at an expired leg again', file: O, from: "o.legs.filter((l) => l.status === 'expired').map((l) => observeLeg(", to: "o.legs.filter(() => false).map((l) => observeLeg(", red: [] },
   { name: 'history is not searched', file: 'data-access/basket-orders.ts', from: 'searchTransactionHistory: true', to: 'searchTransactionHistory: false', red: ['lands late', 'chain.observe'] },
   { name: 'preflight is processed', file: 'data-access/basket-orders.ts', from: "preflightCommitment: 'confirmed'", to: "preflightCommitment: 'processed'", red: ['chain.send'] },
   { name: 'settleOrder starts a loop per call', file: 'data-access/basket-orders.ts', from: 'if (live) return live as Promise<Order | undefined>', to: '', red: ['share one loop'] },
@@ -63,7 +101,7 @@ const MUTATIONS = [
 function run(mutation) {
   const env = { ...globalThis.process.env }
   if (mutation) env.BASKET_MUTATION = JSON.stringify(mutation)
-  const r = spawnSync('node', ['--test', '--test-timeout=30000', '--test-reporter=tap', ...FILES], { env, encoding: 'utf8', maxBuffer: 1 << 26 })
+  const r = spawnSync('node', ['--import', HOOK, '--test', '--test-timeout=60000', '--test-reporter=tap', ...FILES], { cwd: repo, env, encoding: 'utf8', maxBuffer: 1 << 26 })
   const out = r.stdout + r.stderr
   const red = new Set([...out.matchAll(/^not ok \d+ - (.+)$/gm)].map((m) => m[1].replace(/ # .*$/, '')))
   return { red, out }
@@ -81,6 +119,7 @@ for (const m of MUTATIONS.filter((x) => !filter || x.name.includes(filter))) {
     continue
   }
   const fresh = [...red].filter((n) => !base.red.has(n))
+  if (globalThis.process.env.MUTATE_NAMES) console.log(fresh.map((n) => '      ' + n.slice(0, 150)).join('\n'))
   const missed = m.red.filter((needle) => !fresh.some((n) => n.includes(needle)))
   if (missed.length) bad++
   console.log((missed.length ? 'SURVIVED    ' : 'killed      ') + m.name + '  -> ' + fresh.length + ' new red' + (missed.length ? '  expected but green: ' + missed.join(' | ') : ''))

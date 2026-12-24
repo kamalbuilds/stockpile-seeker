@@ -12,6 +12,7 @@ import { addToShelf, useShelf } from '@/features/shelf/data-access/shelf-store'
 import { closeLabel, compactUsd, pct, usd } from '@/features/shelf/util/format'
 import { rawUiAmount, sharePremium, sharePrice, sharesFromRaw } from '@/features/shelf/util/shares'
 import {
+  amountPaid,
   confirmSignature,
   executeBuy,
   quoteBuy,
@@ -290,6 +291,9 @@ function BuyPanel({ asset, issuer, fx }: { asset: Asset; issuer: Issuer; fx: { c
         <Text className="text-sm text-muted">
           ${amount} is about {localMoney(amount, fx)} at the USDC rate today.
         </Text>
+      ) : null}
+      {st.s === 'quoted' || st.s === 'signing' ? (
+        <Text className="text-sm font-bold text-foreground">You pay {amountPaid(st.q)}.</Text>
       ) : null}
       {st.s === 'quoted' || st.s === 'signing' ? (
         <Text className="text-sm text-muted">

@@ -91,19 +91,28 @@ test('fake chain: a network fee that cannot be read refuses', async () => {
 
 // ---------- the flow: a bent simulation stops that leg before the wallet is asked ----------
 
+// 4,000,000 left for the companies, split 2 : 1.5 as before; aapl's 1,500,000 is worth 30% of the budget, so the S&P leg takes its cap of 1,000,000.
+const SPLIT_WITHOUT_AAPL = { nflx: 2_285_714, tsla: 1_714_286, sp500: 1_000_000 }
+
 for (const [mode, why] of BENT.filter(([m]) => m !== 'creditMinMinus1' && m !== 'solDrainOne')) {
   test('quote time: a simulation showing ' + mode + ' drops the leg with the verifier reason, and the wallet is never asked to sign it', async () => {
     const ctx = await setup({ worldTweaks: (w) => (w.cfg('aapl').sim = mode) })
     const q = await quote(ctx)
     assert.deepEqual(q.dropped.map((d) => d.assetId), ['aapl'])
     assert.match(q.dropped[0].reason, why)
-    assert.ok(!q.legs.some((l) => l.assetId === 'aapl'))
-    assert.equal(q.legs.reduce((s, l) => s + l.micros, 0), 5_000_000, 'the budget is re-split exactly over the legs that remain')
+    assert.deepEqual(
+      Object.fromEntries(q.legs.map((l) => [l.assetId, l.micros])),
+      SPLIT_WITHOUT_AAPL,
+      'the dropped share moves to the S&P leg, a fifth of the budget at most, and the rest is re-split over the companies that remain',
+    )
+    assert.equal(q.legs.reduce((s, l) => s + l.micros, 0), 5_000_000, 'the legs add up to the budget exactly')
+    assert.equal(ctx.wallet.calls.sign.length, 0, 'the user sees this split before the wallet is asked')
     const res = await ctx.app.buy.buyBasket(q, ctx.wallet)
     await settle(ctx, res)
-    assert.deepEqual(ctx.wallet.calls.sign, [['nflx', 'tsla']])
-    assert.deepEqual(ctx.world.sentAssets().sort(), ['nflx', 'tsla'])
-    assert.deepEqual(legStates(), { nflx: 'confirmed', tsla: 'confirmed' })
+    assert.deepEqual(ctx.wallet.calls.sign, [['nflx', 'tsla', 'sp500']])
+    assert.deepEqual(ctx.world.sentAssets().sort(), ['nflx', 'sp500', 'tsla'])
+    assert.deepEqual(legStates(), { nflx: 'confirmed', tsla: 'confirmed', sp500: 'confirmed' })
+    assert.ok(!ctx.world.sentAssets().includes('aapl') && !diskOrders()[0].legs.some((l) => l.assetId === 'aapl'), 'the bent leg was never signed or saved')
   })
 
   test('buy time: a simulation that turns into ' + mode + ' after the quote never reaches the wallet', async () => {
@@ -144,7 +153,22 @@ test('boundaries: exactly the minimum shown is accepted, one base unit less and 
   }
 })
 
-test('every leg bent: nothing can be bought and the wallet is never opened', async () => {
+test('every leg bent, the S&P leg too: nothing can be bought and the wallet is never opened', async () => {
+  const ctx = await setup({
+    worldTweaks: (w) => {
+      w.cfg('nflx').sim = 'wrongDebit'
+      w.cfg('aapl').sim = 'missingCredit'
+      w.cfg('tsla').sim = 'newDelegate'
+      w.cfg('sp500').sim = 'otherTokenDrop'
+    },
+  })
+  await assert.rejects(quote(ctx), /Nothing in this basket can be bought right now/)
+  assert.equal(ctx.wallet.calls.sign.length, 0)
+  assert.deepEqual(diskOrders(), [])
+  assert.equal(ctx.world.sent.length, 0)
+})
+
+test('every company bent: the quote is the S&P alone for the whole budget, shown with what was dropped, and nothing is bought until the user approves', async () => {
   const ctx = await setup({
     worldTweaks: (w) => {
       w.cfg('nflx').sim = 'wrongDebit'
@@ -152,10 +176,18 @@ test('every leg bent: nothing can be bought and the wallet is never opened', asy
       w.cfg('tsla').sim = 'newDelegate'
     },
   })
-  await assert.rejects(quote(ctx), /Nothing in this basket can be bought right now/)
-  assert.equal(ctx.wallet.calls.sign.length, 0)
-  assert.deepEqual(diskOrders(), [])
-  assert.equal(ctx.world.sent.length, 0)
+  const q = await quote(ctx)
+  assert.deepEqual(q.legs.map((l) => [l.assetId, l.micros]), [['sp500', 5_000_000]])
+  assert.equal(q.budgetMicros, 5_000_000)
+  assert.deepEqual(q.dropped.map((d) => d.assetId).sort(), ['aapl', 'nflx', 'tsla'])
+  assert.equal(ctx.wallet.calls.sign.length, 0, 'a quote opens no wallet')
+  assert.equal(ctx.world.sent.length, 0, 'a quote sends nothing')
+  assert.deepEqual(diskOrders(), [], 'a quote saves no order')
+  const res = await ctx.app.buy.buyBasket(q, ctx.wallet)
+  await settle(ctx, res)
+  assert.deepEqual(ctx.wallet.calls.sign, [['sp500']])
+  assert.deepEqual(ctx.world.sentAssets(), ['sp500'])
+  assert.deepEqual(legStates(), { sp500: 'confirmed' })
 })
 
 test('a network fee the node cannot report refuses every leg before signing', async () => {
@@ -187,18 +219,18 @@ test('retry: a simulation that bends the replacement transaction stops it before
   const ctx = await setup({
     worldTweaks: (w) => {
       w.cfg('aapl').fate = 'drop'
-      w.cfg('aapl').validFor = 0
+      w.freshValidFor = 0
     },
   })
   ctx.world.onCall = (c) => {
-    if (c.name === 'getBlockHeight' && c.n === 1) ctx.world.height = 1001
+    if (c.name === 'getBlockHeight' && c.n === 2) ctx.world.height = 1001
   }
   const res = await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
   await settle(ctx, res)
   ctx.world.onCall = undefined
   assert.equal(legStates().aapl, 'expired')
   ctx.world.cfg('aapl').fate = 'confirm'
-  ctx.world.cfg('aapl').validFor = undefined
+  ctx.world.freshValidFor = undefined
   ctx.world.cfg('aapl').sim = 'wrongDebit'
   const sentBefore = ctx.world.sent.length
   await assert.rejects(ctx.app.buy.retryLegs(res.order.id, ctx.wallet), /does not spend exactly the amount shown|No leg could be bought right now/)

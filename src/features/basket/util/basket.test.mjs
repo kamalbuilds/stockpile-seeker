@@ -149,7 +149,7 @@ test('ties break by asset id so the plan is stable', () => {
 })
 
 test('no spend means no legs; the period is Friday 00:00 to the next Friday 00:00 and weekends count toward the next basket', () => {
-  assert.deepEqual(plan({}), { legs: [], indexMicros: 0, unmatchedCents: 0 })
+  assert.deepEqual(plan({}), { legs: [], indexMicros: 0, unmatchedCents: 0, week: WEEK })
   const at = (d, h = 0, m = 0, s = 0) => new Date(2026, 11, d, h, m, s).getTime()
   const outside = [at(17, 23, 59, 59), at(25, 0), at(30, 12)]
   assert.deepEqual(plan({ entries: outside.map((t) => entry('a', 500, t)) }).legs, [])
@@ -182,16 +182,18 @@ test('a budget under $5 never gets an index leg next to companies: the unmatched
 })
 
 test('no company matched: the whole budget goes to the index leg; not routable means no leg at all', () => {
-  assert.deepEqual(plan({ entries: [entry(null, 400)] }), { legs: [], indexMicros: 5 * M, unmatchedCents: 400 })
+  assert.deepEqual(plan({ entries: [entry(null, 400)] }), { legs: [], indexMicros: 5 * M, unmatchedCents: 400, week: WEEK })
   assert.deepEqual(plan({ entries: [entry(null, 400)], budgetMicros: 1 * M }), {
     legs: [],
     indexMicros: 1 * M,
     unmatchedCents: 400,
+    week: WEEK,
   })
   assert.deepEqual(plan({ entries: [entry(null, 400)], indexRoutable: false }), {
     legs: [],
     indexMicros: 0,
     unmatchedCents: 400,
+    week: WEEK,
   })
   const without = plan({ entries: [entry('a', 600), entry(null, 400)], indexRoutable: false })
   assert.equal(without.indexMicros, 0)

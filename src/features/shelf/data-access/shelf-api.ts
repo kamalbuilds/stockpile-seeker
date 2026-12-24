@@ -128,6 +128,9 @@ export interface BasketLeg {
   price: number | null
   // The independent price per share the swap is checked against. Missing means the price cannot be checked and the buy is refused.
   reference?: number | null
+  referenceSource?: string | null
+  // When the reference price was last updated, an ISO time.
+  referenceAt?: string | null
   micros: number
   buyable: boolean
   priceImpactPct: number | null
@@ -138,6 +141,8 @@ export interface BasketLeg {
 export interface BasketQuote {
   legs: BasketLeg[]
   index?: BasketLeg | null
+  // The service's own clock when it answered (its Date header), in milliseconds. The phone clock is never used to judge how old a price is.
+  servedAt?: number
 }
 
 export interface Company {
@@ -165,13 +170,19 @@ export interface Lookup {
   company: Company | null
 }
 
+// No call to our own service waits longer than this.
+const API_TIMEOUT_MS = 10_000
+
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(SHELF_API_URL + path)
+  const res = await fetch(SHELF_API_URL + path, { signal: AbortSignal.timeout(API_TIMEOUT_MS) }).catch(() => {
+    throw new Error('The Stockpile service did not answer in time. Try again.')
+  })
   const body = await res.json().catch(() => null)
   if (res.status === 451)
     throw new Error('Baskets are not available in your country. You can still view and sell holdings.')
   if (!res.ok) throw Object.assign(new Error(body?.error || 'The Stockpile service did not answer'), { status: res.status })
-  return body as T
+  const servedAt = Date.parse(res.headers.get('date') ?? '')
+  return (body && Number.isFinite(servedAt) ? { ...body, servedAt } : body) as T
 }
 
 export const shelfApi = {

@@ -6,6 +6,13 @@ import { ataOf, clock, diskOrders, legStates, quote, refuses, setup, sigsByAsset
 const TOKEN22 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
 const ALL = { nflx: 'confirmed', aapl: 'confirmed', tsla: 'confirmed' }
 const settle = (ctx, res) => ctx.app.orders.settleOrder(res.order.id)
+const tslaFailed = (reason) => {
+  const l = diskOrders()[0].legs.find((x) => x.assetId === 'tsla')
+  assert.equal(l.status, 'failed')
+  assert.equal(l.signature, '', 'a leg nobody signed has no signature')
+  assert.equal(l.tx, '', 'a leg nobody signed carries no transaction that could ever be sent')
+  assert.match(l.error, reason)
+}
 const untouched = (ctx) => {
   assert.deepEqual(diskOrders(), [], 'nothing was saved')
   assert.equal(ctx.world.sent.length, 0, 'nothing was sent')
@@ -89,9 +96,11 @@ test('wallet declines the second approval: the first approved legs are saved, se
   await settle(ctx, res)
   assert.deepEqual(res.skipped.map((s) => s.assetId), ['tsla'])
   assert.match(res.skipped[0].reason, /Nothing was signed in your wallet/)
-  assert.deepEqual(diskOrders()[0].legs.map((l) => l.assetId), ['nflx', 'aapl'])
-  assert.deepEqual(ctx.world.sentAssets().sort(), ['aapl', 'nflx'])
-  assert.deepEqual(legStates().nflx, 'confirmed')
+  assert.deepEqual(diskOrders()[0].legs.map((l) => l.assetId), ['nflx', 'aapl', 'tsla'], 'the declined leg stays on the order')
+  tslaFailed(/Nothing was signed in your wallet/)
+  assert.deepEqual(ctx.world.sentAssets().sort(), ['aapl', 'nflx'], 'the declined leg was never sent')
+  assert.deepEqual(legStates(), { nflx: 'confirmed', aapl: 'confirmed', tsla: 'failed' })
+  assert.equal(res.complete, false, 'a basket with a declined leg is never reported bought')
 })
 
 test('BUG: a leg whose approval was declined is recorded as a failed leg of the order, so it can be retried this period', async () => {
@@ -113,6 +122,17 @@ test('BUG: a leg refused at buy time is recorded as a failed leg of the order, s
   await settle(ctx, res)
   assert.deepEqual(res.skipped.map((s) => s.assetId), ['nflx'])
   assert.equal(legStates().nflx, 'failed', 'nflx was refused before signing: after a restart the app has no record that it was never bought')
+  const skipped = diskOrders()[0].legs.find((l) => l.assetId === 'nflx')
+  assert.deepEqual([skipped.signature, skipped.tx], ['', ''], 'a skipped leg holds no transaction')
+  assert.match(skipped.error, /fail on chain/)
+  assert.equal(res.complete, false, 'a basket with a skipped leg is never reported bought')
+  assert.deepEqual(ctx.wallet.calls.sign, [['aapl', 'tsla']], 'the wallet was never asked about the skipped leg')
+  assert.ok(!ctx.world.sentAssets().includes('nflx'))
+  ctx.world.cfg('nflx').simErr = undefined
+  const retried = await ctx.app.buy.retryLegs(res.order.id, ctx.wallet)
+  await settle(ctx, retried)
+  assert.deepEqual(legStates(), { nflx: 'confirmed', aapl: 'confirmed', tsla: 'confirmed' })
+  assert.equal(ctx.world.sentAssets().filter((a) => a === 'nflx').length, 1)
 })
 
 test('wallet returns fewer transactions than it was given: nothing is saved or sent', async () => {
@@ -137,8 +157,11 @@ test('wallet returns fewer transactions on the second approval: the first approv
   const res = await ctx.app.buy.buyBasket(q, ctx.wallet)
   await settle(ctx, res)
   assert.deepEqual(res.skipped.map((s) => s.assetId), ['tsla'])
-  assert.deepEqual(diskOrders()[0].legs.map((l) => l.assetId), ['nflx', 'aapl'])
-  assert.deepEqual(ctx.world.sentAssets().sort(), ['aapl', 'nflx'])
+  assert.match(res.skipped[0].reason, /signed 0 of 1 transactions, so nothing was sent/)
+  assert.deepEqual(diskOrders()[0].legs.map((l) => l.assetId), ['nflx', 'aapl', 'tsla'])
+  tslaFailed(/signed 0 of 1 transactions/)
+  assert.deepEqual(ctx.world.sentAssets().sort(), ['aapl', 'nflx'], 'no short transaction was sent')
+  assert.equal(res.complete, false, 'a basket with a leg the wallet did not sign is never reported bought')
 })
 
 test('altered transaction: a wallet that changes one leg gets nothing sent at all', async () => {
@@ -165,7 +188,9 @@ test('altered transaction on the second approval: the altered one is never sent,
   assert.deepEqual(res.skipped.map((s) => s.assetId), ['tsla'])
   assert.match(res.skipped[0].reason, /changed a transaction/)
   assert.deepEqual(ctx.world.sentAssets().sort(), ['aapl', 'nflx'], 'the altered transaction never left the app')
-  assert.deepEqual(diskOrders()[0].legs.map((l) => l.assetId), ['nflx', 'aapl'])
+  assert.deepEqual(diskOrders()[0].legs.map((l) => l.assetId), ['nflx', 'aapl', 'tsla'])
+  tslaFailed(/changed a transaction/)
+  assert.equal(res.complete, false, 'a basket with an altered leg is never reported bought')
 })
 
 test('low USDC: refused with a plain message before the wallet is asked, and exactly enough passes', async () => {
@@ -253,7 +278,7 @@ test('failing simulation of every leg at buy time: nothing is signed', async () 
   untouched(ctx)
 })
 
-test('a transaction the verifier refuses at quote time drops the leg, and at buy time stops the whole buy before the wallet is asked', async () => {
+test('a transaction the verifier refuses at quote time drops the leg, and at buy time skips that leg only with its reason, the others go ahead', async () => {
   const ctx = await setup()
   ctx.world.cfg('aapl').tamper = 'amount'
   const q = await quote(ctx)
@@ -262,9 +287,11 @@ test('a transaction the verifier refuses at quote time drops the leg, and at buy
   const ok = await quote(ctx)
   assert.deepEqual(ok.legs.map((l) => l.assetId), ['nflx', 'aapl', 'tsla'])
   ctx.world.cfg('tsla').tamper = 'payer'
-  await assert.rejects(ctx.app.buy.buyBasket(ok, ctx.wallet), (e) => e.constructor.name === 'SwapVerifyError' && /needs a signature from someone other than you/.test(e.message))
-  assert.equal(ctx.wallet.calls.sign.length, 0)
-  untouched(ctx)
+  const res = await ctx.app.buy.buyBasket(ok, ctx.wallet)
+  assert.deepEqual(res.skipped.map((s) => s.assetId), ['tsla'])
+  assert.match(res.skipped[0].reason, /needs a signature from someone other than you/)
+  assert.deepEqual(ctx.wallet.calls.sign.flat(), ['nflx', 'aapl'])
+  assert.equal(res.complete, false)
 })
 
 test('price moved between quote and buy: a leg under 98% of the quoted shares is skipped, 98% exactly is bought', async () => {

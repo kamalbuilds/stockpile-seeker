@@ -478,16 +478,18 @@ test('A16: an old order is not retryable once a newer order holds this week', as
   assert.throws(() => restartLegs(store, 'o1', [leg('a', 'n1', 900)]), /Another order/)
 })
 
-test('A12: signatures go only to intent legs and a mismatch throws', async () => {
+test('A12: signatures become the signature of an intent leg only, any other signature is kept in the leg history, a leg that does not exist throws', async () => {
   const w = world()
   const store = memStore()
   startOrder(store, order('o1', [intent('a'), leg('b', 's2', 150)]))
-  assert.throws(() => adoptSignatures(store, 'o1', [{ assetId: 'b', signature: 'x' }], w.clock), OrderError)
+  adoptSignatures(store, 'o1', [{ assetId: 'b', signature: 'x' }], w.clock)
+  assert.deepEqual([store.all()[0].legs[1].signature, store.all()[0].legs[1].prevSignatures], ['s2', ['x']])
   assert.throws(() => adoptSignatures(store, 'o1', [{ assetId: 'zz', signature: 'x' }], w.clock), OrderError)
   adoptSignatures(store, 'o1', [{ assetId: 'a', signature: 'sA' }], w.clock)
   const a = store.all()[0].legs[0]
   assert.deepEqual([a.signature, a.tx, a.walletSent], ['sA', '', true])
-  assert.throws(() => adoptSignatures(store, 'o1', [{ assetId: 'a', signature: 'sB' }], w.clock), OrderError)
+  adoptSignatures(store, 'o1', [{ assetId: 'a', signature: 'sB' }], w.clock)
+  assert.deepEqual([store.all()[0].legs[0].signature, store.all()[0].legs[0].prevSignatures], ['sA', ['sB']])
   assert.equal(store.all()[0].legs[1].signature, 's2')
 })
 

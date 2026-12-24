@@ -30,14 +30,11 @@ import {
   verifySignature,
 } from '@solana/kit'
 
+import './mutation-hook.mjs'
 import { disk } from './mmkv-double.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 export const SRC = path.resolve(here, '../../..')
-// BASKET_MUTATION ({file, from, to} or {file, edits: [{from, to}]}) rewrites source lines in memory as the module loads, so a test can be proven able to fail
-// while the files on disk stay as they are. A mutation that matches nothing, or twice, stops the run.
-const mutation = process.env.BASKET_MUTATION ? JSON.parse(process.env.BASKET_MUTATION) : null
-let mutationApplied = false
 const srcHref = pathToFileURL(SRC + path.sep).href
 const mmkvUrl = new URL('./mmkv-double.mjs', import.meta.url).href
 const harnessUrl = import.meta.url
@@ -48,18 +45,6 @@ const fileFor = (abs) =>
 const genOf = (u) => (u ? /[?&]gen=(\d+)/.exec(u)?.[1] : undefined)
 
 registerHooks({
-  load(url, ctx, next) {
-    const out = next(url, ctx)
-    if (!mutation || !new URL(url).pathname.endsWith('/' + mutation.file)) return out
-    let source = Buffer.from(out.source).toString('utf8')
-    for (const { from, to } of mutation.edits ?? [mutation]) {
-      if (source.split(from).length !== 2) throw new Error('MUTATION-NO-MATCH ' + mutation.file + ': ' + from)
-      source = source.replace(from, () => to)
-    }
-    if (!mutationApplied) console.log('MUTATION-APPLIED ' + mutation.name)
-    mutationApplied = true
-    return { ...out, source }
-  },
   resolve(spec, ctx, next) {
     if (spec === 'react-native-mmkv') return { url: mmkvUrl, shortCircuit: true }
     const parent = ctx.parentURL
@@ -249,10 +234,6 @@ function swapOfMessage(w, m) {
   const mint = m.staticAccounts.find((a) => w.swapByMint.has(a))
   return mint ? { ...w.swapByMint.get(mint), lastValidBlockHeight: limit } : undefined
 }
-function blockhashOf(b64) {
-  const tx = decodeTx(b64)
-  return getCompiledTransactionMessageDecoder().decode(tx.messageBytes).lifetimeToken
-}
 
 async function buildSwap(w, body) {
   const q = body.quoteResponse
@@ -323,6 +304,7 @@ async function buildSwap(w, body) {
     lastValidBlockHeight,
     creates: cfg.creates ? [outAta] : [],
     inAmount: BigInt(q.inAmount),
+    inMint: q.inputMint,
     outAmount: BigInt(q.outAmount),
   }
   w.swaps.set(bh, built)
@@ -376,17 +358,28 @@ function before(w, key) {
 }
 
 // What the simulation says the same accounts hold afterwards. w.cfg(id).sim bends one thing at a time.
+const lamportsNeeded = (w, swap) =>
+  FEE_LAMPORTS + PRIORITY_LAMPORTS + (swap.creates.some((k) => !w.existing.has(k)) ? BigInt(RENT) : 0n)
+
+// The node refuses a simulation the owner cannot pay for: not enough USDC for the swap, or not enough SOL for the fee and the new account.
+const unaffordable = (w, swap) =>
+  BigInt(w.usdc) < swap.inAmount
+    ? { InstructionError: [2, { Custom: 1 }] }
+    : BigInt(w.lamports) < lamportsNeeded(w, swap)
+      ? { InsufficientFundsForRent: { account_index: 0 } }
+      : null
+
 function after(w, swap, key) {
   const mode = w.cfg(swap.id).sim
   const a = w.accts.get(key)
   const was = before(w, key)
   if (key === w.owner) {
-    const paid = FEE_LAMPORTS + PRIORITY_LAMPORTS + (swap.creates.some((k) => !w.existing.has(k)) ? BigInt(RENT) : 0n) + (mode === 'solDrain' ? 100_000_000n : mode === 'solDrainOne' ? 1n : 0n)
+    const paid = lamportsNeeded(w, swap) + (mode === 'solDrain' ? 100_000_000n : mode === 'solDrainOne' ? 1n : 0n)
     return account(BigInt(w.lamports) - paid, SYSTEM)
   }
   if (a?.kind === 'usdc') {
     if (mode === 'closed') return null
-    const spent = swap.inAmount + (mode === 'wrongDebit' ? 1n : 0n)
+    const spent = mode === 'spend95' ? (swap.inAmount * 95n) / 100n : mode === 'spend94' ? (swap.inAmount * 94n) / 100n : swap.inAmount + (mode === 'wrongDebit' ? 1n : 0n)
     return account(RENT, TOKEN, tokenData({ mint: USDC, owner: w.owner, amount: BigInt(w.usdc) - spent, delegate: mode === 'newDelegate' ? addr(120) : undefined }))
   }
   if (a?.kind === 'out') {
@@ -410,6 +403,7 @@ function after(w, swap, key) {
 
 async function rpc(w, method, params) {
   const ctx = { context: { slot: w.height } }
+  if (w.rpcDown?.has(method)) throw new RpcFault(-32005, 'Node is behind')
   switch (method) {
     case 'getBalance':
       return { ...ctx, value: w.lamports }
@@ -444,16 +438,24 @@ async function rpc(w, method, params) {
         mode === 'unreadable' ? null : params[1].accounts?.addresses?.map((a) => after(w, swap, a)).slice(0, mode === 'shortAccounts' ? -1 : undefined)
       return {
         ...ctx,
-        value: { err: swap && w.cfg(swap.id).simErr, logs: [], accounts: accounts ?? null, unitsConsumed: 1, returnData: null },
+        value: { err: swap && (w.cfg(swap.id).simErr ?? unaffordable(w, swap)), logs: [], accounts: accounts ?? null, unitsConsumed: 1, returnData: null },
       }
     }
     case 'getFeeForMessage': {
-      return { ...ctx, value: w.feeUnreadable ? null : Number(FEE_LAMPORTS) }
+      return { ...ctx, value: w.feeUnreadable ? null : Number(FEE_LAMPORTS + PRIORITY_LAMPORTS + BigInt(w.extraFee ?? 0)) }
     }
+    case 'getMinimumBalanceForRentExemption':
+      return (w.rentPerByte ?? 6960) * (Number(params[0]) + 128)
     case 'sendTransaction':
       return submit(w, params[0])
     case 'getBlockHeight':
       return w.height
+    case 'getSlot':
+      return w.height
+    case 'getEpochInfo':
+      return { absoluteSlot: w.height, blockHeight: w.height, epoch: 1, slotIndex: 0, slotsInEpoch: 432000, transactionCount: null }
+    case 'getBlockTime':
+      return w.chainNow === null ? null : Math.floor((w.chainNow ?? clock.now) / 1000)
     case 'getLatestBlockhash': {
       const n = ++w.freshCount
       const blockhash = getBase58Decoder().decode(Uint8Array.from({ length: 32 }, (_, i) => (i < 4 ? [n & 255, (n >> 8) & 255, 11, 13][i] : i * 5 + 2)))
@@ -463,7 +465,7 @@ async function rpc(w, method, params) {
     }
     case 'getSignaturesForAddress': {
       const a = w.accts.get(params[0])
-      if (a?.kind !== 'out') return []
+      if (a?.kind !== 'out' || w.historyHidden) return []
       return [...w.landed]
         .filter(([, l]) => w.mintOf(l.id) === a.mint && !l.err)
         .map(([signature, l]) => ({ signature, slot: l.slot, err: null, memo: null, blockTime: null, confirmationStatus: l.status }))
@@ -472,6 +474,7 @@ async function rpc(w, method, params) {
       const l = w.landed.get(params[0])
       if (!l) return null
       const mint = w.mintOf(l.id)
+      const spend = (amount) => ({ accountIndex: 4, mint: USDC, owner: w.owner, programId: TOKEN, uiTokenAmount: { amount, decimals: 6, uiAmount: null, uiAmountString: amount } })
       const row = (amount) => ({ accountIndex: 3, mint, owner: w.owner, programId: TOKEN22, uiTokenAmount: { amount, decimals: 8, uiAmount: null, uiAmountString: amount } })
       return {
         slot: l.slot,
@@ -485,8 +488,8 @@ async function rpc(w, method, params) {
           postBalances: [],
           innerInstructions: [],
           logMessages: [],
-          preTokenBalances: [row('0')],
-          postTokenBalances: [row(String(w.swapByMint.get(mint).outAmount))],
+          preTokenBalances: [row('0'), spend(String(w.usdc))],
+          postTokenBalances: [row(String(w.swapByMint.get(mint).outAmount)), spend(String(BigInt(w.usdc) - w.swapByMint.get(mint).inAmount))],
           rewards: [],
         },
       }
@@ -520,11 +523,11 @@ async function route(w, url, init) {
     if (u.pathname.endsWith('/quote')) {
       const q = Object.fromEntries(u.searchParams)
       w.capture.quote.push(q)
-      if (q.inputMint === WSOL) return json({ inAmount: q.amount, outAmount: String(w.solUsdMicros), priceImpactPct: '0' })
+      if (q.inputMint === WSOL) return json({ inputMint: q.inputMint, outputMint: q.outputMint, inAmount: q.amount, outAmount: String(w.solUsdMicros), priceImpactPct: '0' })
       const cfg = w.mints[q.outputMint]
       if (!cfg || cfg.noRoute) return json({ error: 'Could not find any route' }, 400)
       const out = BigInt(Math.floor(Number(q.amount) * cfg.rate * (cfg.outScale ?? 1)))
-      return json({ ...q, inAmount: q.amount, outAmount: String(out), priceImpactPct: cfg.impact })
+      return json({ ...q, ...(cfg.quoteLies ?? {}), inAmount: cfg.quoteLies?.inAmount ?? q.amount, outAmount: String(out), priceImpactPct: cfg.impact })
     }
     if (u.pathname.endsWith('/swap')) {
       const body = JSON.parse(init.body)
@@ -538,9 +541,11 @@ async function route(w, url, init) {
     const index = u.searchParams.get('index')
     const leg = (id, m) => {
       const s = w.shelf[id]
-      return s && { ...s, image: null, price: 100, micros: m }
+      return s && { reference: 100, referenceSource: 'coingecko', referenceAt: new Date(clock.now - 3_600_000).toISOString(), ...s, image: null, price: 100, micros: m }
     }
-    return json({ legs: ids.map((id, i) => leg(id, micros[i])).filter(Boolean), index: index ? leg('sp500', Number(index)) : null })
+    const answer = json({ legs: ids.map((id, i) => leg(id, micros[i])).filter(Boolean), index: index ? leg('sp500', Number(index)) : null })
+    if (!w.noServerDate) answer.headers.set('date', new Date(w.serverNow ?? clock.now).toUTCString())
+    return answer
   }
   throw new Error('fake network has no route for ' + url)
 }

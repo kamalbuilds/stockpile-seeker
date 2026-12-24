@@ -168,13 +168,16 @@ test('chain.observe reads the block height first, then the status with history s
   const known = diskOrders()[0].legs[0].signature
   const mark = ctx.world.calls.length
   const seen = await ctx.app.orders.chain.observe(known)
-  assert.deepEqual(seen, { blockHeight: 1000, status: { err: null, confirmation: 'confirmed' } })
+  assert.deepEqual(seen, { blockHeight: 1000, status: { err: null, confirmation: 'confirmed' }, searched: true })
   const calls = ctx.world.calls.slice(mark)
-  assert.deepEqual(calls.map((c) => c.name), ['getBlockHeight', 'getSignatureStatuses'])
-  assert.equal(calls[1].params[1].searchTransactionHistory, true)
-  assert.deepEqual(calls[1].params[0], [known])
+  assert.deepEqual(calls.map((c) => c.name), ['getBlockHeight', 'getSlot', 'getSignatureStatuses'])
+  assert.equal(calls[0].params[0].commitment, 'confirmed', 'the height is read at confirmed commitment')
+  assert.equal(calls[1].params[0].commitment, 'confirmed', 'the slot is read at confirmed commitment, before the status')
+  assert.equal(calls[2].params[1].searchTransactionHistory, true)
+  assert.deepEqual(calls[2].params[0], [known])
   const unknown = await ctx.app.orders.chain.observe('1'.repeat(88))
   assert.equal(unknown.status, null)
+  assert.equal(unknown.searched, true, 'a null status counts as nothing found only because the history search ran and succeeded')
 })
 
 test('settleOrder and resumePending share one loop each: a second call gets the same promise, and a call after it ends starts a new one', async () => {

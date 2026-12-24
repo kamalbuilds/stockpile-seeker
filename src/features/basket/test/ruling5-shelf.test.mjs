@@ -6,8 +6,6 @@ import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import {
   getCompiledTransactionMessageDecoder,
-  getTransactionDecoder,
-  getBase64Encoder,
   getBase64EncodedWireTransaction,
   signTransaction,
 } from '@solana/kit'

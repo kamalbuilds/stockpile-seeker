@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { ataOf, diskOrders, legStates, quote, refuses, RENT, setup, sigOfTx, sigsByAsset, until } from './harness.mjs'
+import { ataOf, diskOrders, legStates, quote, refuses, RENT, setup, sigOfTx, until, USDC } from './harness.mjs'
 
+const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const TOKEN22 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
-const ids = (xs) => xs.map((l) => l.assetId)
 const settled = async (ctx, res) => (await ctx.app.orders.settleOrder(res.order.id)) ?? diskOrders()[0]
 
 test('all legs succeed: one approval, signed legs on disk before any send, every leg confirmed with its own signature', async () => {
@@ -63,7 +63,18 @@ test('every transaction was simulated before the wallet was asked', async () => 
   const buySims = ctx.world.capture.simulate.slice(3)
   assert.deepEqual(buySims.map((s) => s.id), ['nflx', 'aapl', 'tsla'])
   assert.ok(buySims.every((s) => s.config.sigVerify === false && s.config.replaceRecentBlockhash === true))
-  assert.ok(buySims.every((s) => s.config.accounts.addresses.length === 1), 'the account the swap creates is read back for rent')
+  const owner = ctx.wallet.account.address
+  for (const s of buySims) {
+    const want = [owner, await ataOf(owner, TOKEN, USDC), await ataOf(owner, TOKEN22, ctx.world.mintOf(s.id))]
+    assert.deepEqual([...s.config.accounts.addresses].sort(), want.sort(), s.id + ': the wallet SOL, its USDC account and the output account are read back')
+  }
+  const names = ctx.world.calls.map((c) => c.name)
+  let prev = -1
+  names.forEach((n, i) => {
+    if (n !== 'simulateTransaction') return
+    assert.ok(names.slice(prev + 1, i).includes('getMultipleAccounts'), 'the accounts were read before the simulation at call ' + i)
+    prev = i
+  })
 })
 
 for (const [max, requests] of [[1, [1, 1, 1]], [2, [2, 1]], [3, [3]], [10, [3]]]) {
