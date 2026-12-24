@@ -180,6 +180,15 @@ test('chain.observe reads the block height first, then the status with history s
   assert.equal(unknown.searched, true, 'a null status counts as nothing found only because the history search ran and succeeded')
 })
 
+test('chain.observe: a node whose answer is behind the slot it just reported has not searched, so no status from it is evidence', async () => {
+  const ctx = await setup()
+  const sig = '1'.repeat(88)
+  ctx.world.statusLag = 1
+  assert.deepEqual(await ctx.app.orders.chain.observe(sig), { blockHeight: 1000, status: null, searched: false })
+  ctx.world.statusLag = 0
+  assert.equal((await ctx.app.orders.chain.observe(sig)).searched, true)
+})
+
 test('settleOrder and resumePending share one loop each: a second call gets the same promise, and a call after it ends starts a new one', async () => {
   const ctx = await setup()
   ctx.world.killOn((c) => c.name === 'getSignatureStatuses' && c.n === 1, 'before')

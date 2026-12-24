@@ -245,6 +245,7 @@ async function buildSwap(w, body) {
   const outAta = await ataOf(owner, TOKEN22, q.outputMint)
   const tamper = cfg.tamper
   const drainAta = await ataOf(owner, TOKEN, addr(190))
+  const wsolAta = await ataOf(owner, TOKEN, WSOL)
   const route = {
     programAddress: JUP,
     data: cat(
@@ -267,6 +268,7 @@ async function buildSwap(w, body) {
       { address: addr(150), role: RO },
       { address: JUP, role: RO },
       ...(cfg.sim === 'otherTokenDrop' || cfg.sim === 'shortAccounts' ? [{ address: drainAta, role: W }] : []),
+      ...(cfg.wsol ? [{ address: wsolAta, role: W }] : []),
     ],
   }
   const create = {
@@ -300,6 +302,7 @@ async function buildSwap(w, body) {
   w.accts.set(usdcAta, { kind: 'usdc' })
   w.accts.set(outAta, { kind: 'out', mint: q.outputMint })
   w.accts.set(drainAta, { kind: 'other', mint: addr(190), amount: 5_000_000n })
+  if (cfg.wsol) w.accts.set(wsolAta, { kind: 'other', mint: WSOL, amount: 3_000_000_000n })
   const built = {
     id: cfg.id,
     mint: q.outputMint,
@@ -462,7 +465,7 @@ function after(w, swap, key) {
   const was = before(w, key)
   if (key === w.owner) {
     const paid = lamportsNeeded(w, swap) + (mode === 'solDrain' ? 100_000_000n : mode === 'solDrainOne' ? 1n : 0n)
-    return account(BigInt(w.lamports) - paid, SYSTEM)
+    return account(BigInt(w.lamports) - paid + (mode === 'wsolClosed' ? BigInt(RENT) : 0n), SYSTEM)
   }
   if (swap.sale && a?.kind === 'usdc') {
     const credit = mode === 'saleLowCredit' ? swap.outAmount / 2n : swap.outAmount
@@ -488,6 +491,10 @@ function after(w, swap, key) {
         delegate: mode === 'outDelegate' ? addr(123) : undefined,
       }),
     )
+  }
+  if (a?.kind === 'other' && a.mint === WSOL) {
+    if (mode === 'wsolClosed') return null
+    if (mode === 'wsolSpent') return account(RENT, TOKEN, tokenData({ mint: WSOL, owner: w.owner, amount: a.amount - 1000n }))
   }
   if (a?.kind === 'other' && mode === 'otherTokenDrop') return account(RENT, TOKEN, tokenData({ mint: a.mint, owner: w.owner, amount: a.amount - 1000n }))
   return was
@@ -599,7 +606,7 @@ async function rpc(w, method, params) {
     }
     case 'getSignatureStatuses':
       return {
-        ...ctx,
+        context: { slot: w.height - (w.statusLag ?? 0) },
         value: params[0].map((sig) => {
           const l = w.landed.get(sig)
           if (!l || (l.old && !params[1]?.searchTransactionHistory)) return null

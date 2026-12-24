@@ -14,7 +14,7 @@ import {
   signTransaction,
 } from '@solana/kit'
 
-import { clock, diskOrders, legStates, planOf, quote, restart, setup, SRC, submit, until } from './harness.mjs'
+import { ataOf, clock, diskOrders, legStates, planOf, quote, restart, setup, SRC, submit, until } from './harness.mjs'
 import { disk } from './mmkv-double.mjs'
 
 const MAINNET = 'solana:mainnet'
@@ -330,6 +330,63 @@ test('6.13: an account that lists only mainnet is accepted when the wallet repor
   const wallet = { ...ctx.wallet, chain: undefined, account: { ...ctx.wallet.account, chains: ['solana:mainnet'] } }
   const res = await ctx.app.buy.buyBasket(await quote(ctx), wallet)
   assert.ok(res.order.legs.length > 0)
+})
+
+// ---------- Lead decisions 2 and 3: single-buy cost and window inside the engine, fee rise as a code ----------
+
+const fresh = async (ctx) => {
+  const owner = ctx.wallet.account.address
+  const buy = await load(ctx, 'features/shelf/util/buy.ts')
+  const basket = await load(ctx, 'features/basket/util/buy-basket.ts')
+  const stock = ctx.world.mintOf('aapl')
+  const asked = []
+  const wallet = { chain: MAINNET, signAndSendTransaction: async () => (asked.push(1), [new Uint8Array(64).fill(7)]) }
+  return { owner, buy, basket, stock, asked, wallet }
+}
+
+test('7.3 single buy: the quote carries the network fee and the account rent the network reports', async () => {
+  const ctx = await setup()
+  const { owner, buy, stock } = await fresh(ctx)
+  const q = await buy.quoteBuy(2, 'USDC', stock, owner)
+  assert.ok(q.cost.feeLamports > 0 && q.cost.rentLamports > 0 && q.cost.newAccounts >= 1, JSON.stringify(q.cost))
+  ctx.world.existing.add(await ataOf(owner, 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb', stock))
+  const again = await buy.quoteBuy(2, 'USDC', stock, owner)
+  assert.deepEqual([again.cost.rentLamports, again.cost.newAccounts], [0, 0], 'an account that exists costs no rent')
+})
+
+test('7.3 single buy: a rise of a fifth is bought, one lamport more is refused with the fee-rise code before the wallet is asked', async () => {
+  const ctx = await setup()
+  const { owner, buy, basket, stock, asked, wallet } = await fresh(ctx)
+  const q = await buy.quoteBuy(2, 'USDC', stock, owner)
+  const real = q.cost.feeLamports + q.cost.rentLamports
+  const approved = Math.ceil((real * 5) / 6)
+  const over = { ...q, cost: { ...q.cost, feeLamports: approved - 1, rentLamports: 0 } }
+  await assert.rejects(buy.executeBuy(wallet, owner, over, undefined), (e) => basket.isFeeRise(e) && e.code === 'fees-rose' && e instanceof basket.BasketError)
+  assert.equal(asked.length, 0)
+  const edge = { ...q, cost: { ...q.cost, feeLamports: approved, rentLamports: 0 } }
+  await buy.executeBuy(wallet, owner, edge, undefined)
+  assert.equal(asked.length, 1)
+})
+
+test('7.3 single buy: onWindow tells how long the approval stays open before the wallet opens', async () => {
+  const ctx = await setup()
+  const { owner, buy, stock } = await fresh(ctx)
+  const q = await buy.quoteBuy(2, 'USDC', stock, owner)
+  const seen = []
+  await buy.executeBuy(ctx.wallet, owner, q, undefined, (until) => seen.push({ until, asked: ctx.wallet.calls.sign.length + ctx.wallet.calls.signAndSend.length }))
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].asked, 0, 'told before the wallet opened')
+  assert.ok(seen[0].until > Date.now() && seen[0].until - Date.now() <= 150 * 400 + 1000, 'about the life of a blockhash: ' + (seen[0].until - Date.now()))
+})
+
+test('7.3 basket: fees that rose past a fifth throw the fee-rise code, not only text', async () => {
+  const ctx = await setup()
+  const { owner, basket } = await fresh(ctx)
+  for (const id of ['nflx', 'aapl', 'tsla']) ctx.world.existing.add(await ataOf(owner, 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb', ctx.world.mintOf(id)))
+  const q = await quote(ctx)
+  ctx.world.existing.clear()
+  await assert.rejects(ctx.app.buy.buyBasket(q, ctx.wallet), (e) => basket.isFeeRise(e) && e.code === 'fees-rose' && e instanceof basket.FeeRise)
+  assert.equal(ctx.wallet.calls.sign.length, 0)
 })
 
 test('N17: an unfinished single-stock buy survives fifty later ones', async () => {

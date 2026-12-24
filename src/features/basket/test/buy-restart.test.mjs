@@ -18,19 +18,22 @@ const sigsOnDisk = () => Object.fromEntries(diskOrders()[0].legs.map((l) => [l.a
 const callsOf = (ctx, name) => ctx.world.calls.filter((c) => c.name === name)
 const firstSigs = (ctx) => Object.fromEntries(Object.entries(sigsByAsset(ctx.world)).map(([k, v]) => [k, v.length === 1 ? v[0] : v]))
 
-test('killed while the wallet asks for approval: nothing is saved or sent, and the basket can be bought again', async () => {
+test('killed while the wallet asks for approval: every leg is on the order as not sent, nothing is sent, and Retry buys the basket', async () => {
   const ctx = await setup({ wallet: { behaviour: () => 'hang' } })
   await startBuy(ctx)
   await until(() => ctx.wallet.calls.sign.length === 1, 'wallet asked')
   await restart(ctx)
-  assert.deepEqual(diskOrders(), [])
+  assert.deepEqual(legStates(), { nflx: 'failed', aapl: 'failed', tsla: 'failed' })
+  assert.ok(diskOrders()[0].legs.every((l) => l.error === 'Not sent to your wallet yet' && !l.signature))
   assert.equal(ctx.world.sent.length, 0)
   await ctx.app.orders.resumePending()
   assert.equal(callsOf(ctx, 'sendTransaction').length, 0)
+  await refuses(ctx, quote(ctx), /already bought or in progress/)
   ctx.wallet.behaviour = () => 'sign'
-  const res = await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
+  const res = await ctx.app.buy.retryLegs(diskOrders()[0].id, ctx.wallet)
   await ctx.app.orders.settleOrder(res.order.id)
   assert.deepEqual(legStates(), ALL)
+  assert.equal(diskOrders().length, 1, 'one order for the period')
 })
 
 test('killed before the first send: the legs are on disk as signed, and the restart sends the very same signatures without asking the wallet again', async () => {
@@ -158,21 +161,19 @@ async function killedAtSecondApproval() {
 
 test('killed while the second approval is open: the first approval is already saved, sent and bought, and the restart never sends it again', async () => {
   const ctx = await killedAtSecondApproval()
-  assert.deepEqual(legStates(), { nflx: 'confirmed', aapl: 'confirmed' })
+  assert.deepEqual(legStates(), { nflx: 'confirmed', aapl: 'confirmed', tsla: 'failed' })
+  assert.equal(diskOrders()[0].legs.find((l) => l.assetId === 'tsla').error, 'Not sent to your wallet yet')
   assert.equal(ctx.world.sent.length, 2, 'the two companies of the first approval were sent once')
   assert.equal(ctx.wallet.calls.sign.length, 2, 'the wallet is not opened again by the restart')
 })
 
-test('BUG: killed while the second approval is open: the company that was never asked can still be bought this period, and nothing is bought twice', async () => {
+test('BUG: killed while the second approval is open: Retry on the same order buys the company that was never asked, and nothing is bought twice', async () => {
   const ctx = await killedAtSecondApproval()
   const order = diskOrders()[0]
-  const buyable = await ctx.app.buy.retryLegs(order.id, ctx.wallet).then(
-    (r) => r,
-    () => quote(ctx).then((q) => ctx.app.buy.buyBasket(q, ctx.wallet), () => null),
-  )
-  assert.ok(buyable, 'neither a retry nor a new quote can reach the third company: the week is locked with it unbought')
+  await ctx.app.buy.retryLegs(order.id, ctx.wallet)
   await ctx.app.orders.settleOrder(order.id)
   assert.deepEqual(legStates(), ALL)
+  assert.equal(diskOrders().length, 1, 'one order for the period')
   assert.equal(ctx.world.sent.length, 3, 'each company was sent once')
 })
 

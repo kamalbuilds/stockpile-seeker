@@ -7,7 +7,7 @@ import {
 } from '@solana/kit'
 
 import { chain } from '@/features/basket/data-access/basket-orders'
-import { legOf, signAndRecord, walletSupport, type BuiltLeg, type LegSpec, type Wallet } from '@/features/basket/util/buy-basket'
+import { FEES_ROSE, feesRoseOver, legOf, signAndRecord, walletSupport, type BuiltLeg, type LegSpec, type Wallet } from '@/features/basket/util/buy-basket'
 import { broadcast, releaseIntents, retryableLegs, startOrder, type Order } from '@/features/basket/util/order'
 import {
   ataAddress,
@@ -44,6 +44,10 @@ const TARGET_BAND = 5n
 
 // Jupiter has no route for this token right now.
 export class NoRoute extends SellError {}
+// Same code as the basket and single-buy fee rise, so one test of the code covers the three.
+export class SaleFeeRise extends SellError {
+  readonly code = FEES_ROSE
+}
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const usd = (micros: bigint | number) => '$' + (Number(micros) / 1e6).toFixed(2)
@@ -346,8 +350,8 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
         const prep = await prepare(quoted.owner, quoted.mint, quoted.rawIn)
         if (prep.outAmount * 100n < quoted.outAmount * MIN_OUT_PERCENT)
           throw new SellError('The price moved since you looked. Review the sale again.')
-        if ((prep.feeLamports + prep.rentLamports) * 5 > (quoted.feeLamports + quoted.rentLamports) * 6)
-          throw new SellError('Network fees and account rent are now higher than the sale you approved. Review the sale again.')
+        if (feesRoseOver(quoted.feeLamports + quoted.rentLamports, prep.feeLamports + prep.rentLamports))
+          throw new SaleFeeRise('Network fees and account rent are now higher than the sale you approved. Review the sale again.')
         assertCanPay(await solBalance(quoted.owner), prep.feeLamports + prep.rentLamports)
         return prep
       },

@@ -1,5 +1,6 @@
 // Ruling 7: swap checks round 2. Each test drives the real buy modules against the fake chain and a hostile Jupiter, and needs the wallet never to be asked.
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'

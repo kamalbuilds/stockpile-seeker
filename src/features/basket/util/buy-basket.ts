@@ -23,11 +23,12 @@ import { windowSeconds } from '@/features/sell/util/sell-math'
 import { getSpend } from '../data-access/spend-store'
 import { buyBlock, dropLegs, INDEX_LEG, openWeek, resolvePlan, type BasketPlan } from './basket'
 import {
-  addLegs,
   adoptSignatures,
   assertReadable,
   broadcast,
+  dropOrder,
   expireLate,
+  fillLegs,
   recoverWeek,
   releaseIntents,
   restartLegs,
@@ -63,7 +64,7 @@ const RETRY_MIN_OUT_PERCENT = 95n
 // Every call to the network gives up after this long: a stalled connection must never hold the app.
 const NET_TIMEOUT_MS = 10_000
 // A blockhash lives 150 blocks: the time a person has to approve in the wallet, counted at the quickest block rate measured.
-const BLOCKS_VALID = 150
+export const BLOCKS_VALID = 150
 const net = () => ({ abortSignal: AbortSignal.timeout(NET_TIMEOUT_MS) })
 
 export type Wallet = ReturnType<typeof useMobileWallet>
@@ -72,6 +73,14 @@ export type Wallet = ReturnType<typeof useMobileWallet>
 export class BasketError extends Error {}
 // One leg cannot be bought right now. The others may still go ahead.
 export class LegRefused extends BasketError {}
+
+// Fee plus rent rose more than a fifth past what the person approved: the screen answers with a new review. Basket, single buy and sale all throw this code.
+export const FEES_ROSE = 'fees-rose'
+export class FeeRise extends BasketError {
+  readonly code = FEES_ROSE
+}
+export const isFeeRise = (e: unknown) => (e as { code?: unknown } | null)?.code === FEES_ROSE
+export const feesRoseOver = (approved: number, now: number) => now * 5 > approved * 6
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -359,28 +368,17 @@ async function recheck(owner: string, week: string) {
   })
 }
 
+const NOT_SENT = 'Not sent to your wallet yet'
 const HELD = 'This basket is already bought or in progress. Retry failed legs from its order.'
 
-// A company that an order of this period holds in any state is never quoted or bought again: failed legs are retried, not requoted.
-function heldIn(week: string): Set<string> {
+// One order per period: a basket already started is finished from its order (failed legs are retried), never quoted or bought again.
+function assertNoOrder(week: string, owner: string) {
   try {
     assertReadable(orderStore)
   } catch (e) {
     throw new BasketError(message(e))
   }
-  return new Set(getOrders().filter((o) => o.week === week).flatMap((o) => o.legs.map((l) => l.assetId)))
-}
-
-// What no order holds stays open: a company whose approval never opened before the app died can still be bought this period.
-function openPart(plan: BasketPlan, week: string): BasketPlan {
-  const held = heldIn(week)
-  const open = {
-    ...plan,
-    legs: plan.legs.filter((l) => !held.has(l.assetId)),
-    indexMicros: held.has(INDEX_LEG) ? 0 : plan.indexMicros,
-  }
-  if (!open.legs.length && !open.indexMicros) throw new BasketError(HELD)
-  return open
+  if (getOrders().some((o) => o.week === week && o.owner === owner)) throw new BasketError(HELD)
 }
 
 function specOf(id: string, micros: number, s: BasketLeg): LegSpec | string {
@@ -407,7 +405,7 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
   if (plan.week !== week) throw new BasketError('This basket was planned for an earlier period. Plan it again.')
   const spend = gate(week)
   await recheck(owner, week)
-  const open = openPart(plan, week)
+  assertNoOrder(week, owner)
   const support = await walletSupport(wallet, owner)
   if (support.mode === 'none')
     throw new BasketError('Your wallet cannot sign transactions for a basket, so it cannot start.')
@@ -418,9 +416,9 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
   const references = new Map<string, number>()
   const dropped: QuotedBasket['dropped'] = []
 
-  const never = open.legs.map((l) => l.assetId).filter((id) => spend.never.includes(id))
+  const never = plan.legs.map((l) => l.assetId).filter((id) => spend.never.includes(id))
   for (const id of never) dropped.push({ assetId: id, name: id, reason: 'You chose never to buy this company' })
-  const start = never.length ? dropLegs(open, never) : open
+  const start = never.length ? dropLegs(plan, never) : plan
 
   const assess = async (p: BasketPlan) => {
     const res = await shelfApi.basket(
@@ -558,8 +556,6 @@ export interface SignOptions {
   // Runs just before each approval opens the wallet: sets a fresh blockhash and runs the static check on the final bytes.
   refresh?: (group: BuiltLeg[]) => Promise<BuiltLeg[]>
   onWindow?: (window: ApprovalWindow) => void
-  // Legs that never reached the wallet and are saved with the order as failed, each with its reason.
-  also?: OrderLeg[]
   // Sign mode only: runs after each approval is saved, to send what was signed.
   afterGroup?: () => Promise<void>
 }
@@ -664,7 +660,6 @@ export async function signAndRecord(
   opts: SignOptions = {},
 ): Promise<Skipped[]> {
   const skipped: Skipped[] = []
-  const also = opts.also ?? []
   const stopped = (assetId: string, reason: string) =>
     stoppedLeg(
       built.find((b) => b.spec.assetId === assetId)!,
@@ -674,7 +669,7 @@ export async function signAndRecord(
   if (support.mode === 'sign') {
     let first = true
     const save = (legs: OrderLeg[]) => {
-      commit(first ? [...legs, ...also] : legs)
+      commit(legs)
       first = false
     }
     for (const [gi, group0] of groups.entries()) {
@@ -712,7 +707,7 @@ export async function signAndRecord(
     }
     return skipped
   }
-  commit([...built.map((b) => legOf(b, { status: 'sent', signature: '', walletSent: true })), ...also])
+  commit(built.map((b) => legOf(b, { status: 'sent', signature: '', walletSent: true })))
   for (const [gi, group0] of groups.entries()) {
     const ids = group0.map((b) => b.spec.assetId)
     try {
@@ -856,8 +851,7 @@ export async function buyBasket(
     if (quoted.legs.some((l) => spend.never.includes(l.assetId)))
       throw new BasketError('This basket has a company you chose never to buy. Get a new one.')
     await recheck(quoted.owner, week)
-    const held = heldIn(week)
-    if (quoted.legs.some((l) => held.has(l.assetId))) throw new BasketError(HELD)
+    assertNoOrder(week, quoted.owner)
     const support = await walletSupport(wallet, quoted.owner)
     if (support.mode === 'none')
       throw new BasketError('Your wallet cannot sign transactions for a basket, so it cannot start.')
@@ -870,24 +864,13 @@ export async function buyBasket(
     const approved = quoted.legs
       .filter((l) => built.some((b) => b.spec.assetId === l.assetId))
       .reduce((s, l) => s + l.feeLamports + l.rentLamports, 0)
-    if (lamportsFor(built) * 5 > approved * 6)
-      throw new BasketError('Network fees and account rent are now higher than the basket you approved. Get a new quote.')
+    if (feesRoseOver(approved, lamportsFor(built)))
+      throw new FeeRise('Network fees and account rent are now higher than the basket you approved. Get a new quote.')
     assertCanPay(
       await balances(quoted.owner),
       built.reduce((s, b) => s + b.spec.micros, 0),
       lamportsFor(built),
     )
-    // A company that no order held yet joins this period's order, so a basket is one order whatever the app lived through.
-    const earlier = getOrders()
-      .filter((o) => o.week === week && o.owner === quoted.owner)
-      .sort((a, b) => b.createdAt - a.createdAt)[0]
-    const order: Order = earlier ?? {
-      id: `${week}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-      week,
-      owner: quoted.owner,
-      createdAt: Date.now(),
-      legs: [],
-    }
     const expects = new Map(built.map((b) => [b.spec.assetId, b.expect]))
     const refused = skipped.map((s) =>
       stoppedLeg(
@@ -900,25 +883,31 @@ export async function buyBasket(
         s.reason,
       ),
     )
-    let started = !!earlier
-    const failed = await signAndRecord(
-      wallet,
-      support,
-      order.id,
-      built,
-      (legs) => {
-        if (started) addLegs(orderStore, order.id, legs)
-        else startOrder(orderStore, { ...order, legs })
-        started = true
-      },
-      orderStore,
-      {
-        refresh: (group) => freshen(group, expects),
-        onWindow: opts.onWindow,
-        also: refused,
-        afterGroup: () => sendSigned(order.id),
-      },
-    )
+    // Every planned leg is on the order before the first approval opens. A leg the wallet has not been asked about is stored as failed, so an app kill leaves it on the receipt and Retry buys it.
+    const order: Order = {
+      id: `${week}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      week,
+      owner: quoted.owner,
+      createdAt: Date.now(),
+      legs: [...built.map((b) => stoppedLeg(b, NOT_SENT)), ...refused],
+    }
+    startOrder(orderStore, order)
+    let failed: Skipped[]
+    try {
+      failed = await signAndRecord(
+        wallet,
+        support,
+        order.id,
+        built,
+        (legs) => void fillLegs(orderStore, order.id, legs),
+        orderStore,
+        { refresh: (group) => freshen(group, expects), onWindow: opts.onWindow, afterGroup: () => sendSigned(order.id) },
+      )
+    } catch (e) {
+      // Sign-only wallet that gave nothing: nothing was signed, so the unsent order goes. A wallet that sends keeps its released legs.
+      if (support.mode === 'sign') dropOrder(orderStore, order.id)
+      throw e
+    }
     return await afterSigning(
       order.id,
       built.map((b) => b.spec.assetId),

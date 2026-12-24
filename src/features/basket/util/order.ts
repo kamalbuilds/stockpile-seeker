@@ -51,6 +51,8 @@ export interface OrderStore {
   save(order: Order): void
   // True when the saved record could not be read. Nothing new is bought while it is: an empty list would open the week again.
   damaged?(): boolean
+  // Only for an order that holds nothing but legs that were never sent to the wallet.
+  remove?(orderId: string): void
 }
 
 export const DAMAGED = 'Your saved purchases could not be read, so nothing new can be bought. Check your wallet for what was bought.'
@@ -202,6 +204,35 @@ export function addLegs(store: OrderStore, orderId: string, legs: OrderLeg[]): O
   const next = { ...order, legs: [...order.legs, ...legs] }
   store.save(next)
   return next
+}
+
+// A leg saved before its approval opened ("not sent to your wallet yet") gives way to its signed leg, or to the reason it stopped.
+export function fillLegs(store: OrderStore, orderId: string, legs: OrderLeg[]): Order {
+  const all = store.all()
+  const order = all.find((o) => o.id === orderId)
+  if (!order) throw new OrderError('Order not found')
+  const next = order.legs.slice()
+  for (const l of legs) {
+    checkFresh(l)
+    const i = next.findIndex((x) => x.assetId === l.assetId)
+    if (i < 0 || !neverSent(next[i])) throw new OrderError('No unsent leg for this company in the order')
+    next[i] = l
+  }
+  checkLocks(all, order.week, legs)
+  const saved = { ...order, legs: next }
+  store.save(saved)
+  return saved
+}
+
+const neverSent = (l: OrderLeg) => l.status === 'failed' && !l.signature && !l.tx
+
+// The wallet gave nothing at the first approval: the order that only held unsent legs goes, so the same basket can be bought again.
+export function dropOrder(store: OrderStore, orderId: string) {
+  const order = store.all().find((o) => o.id === orderId)
+  if (!order) return
+  if (!order.legs.every(neverSent)) throw new OrderError('An order with a signed or sent leg cannot be removed')
+  if (!store.remove) throw new OrderError('This record cannot remove an order')
+  store.remove(orderId)
 }
 
 function patchLeg(

@@ -22,7 +22,9 @@ test('fresh blockhash: every transaction the wallet is asked to sign carries a b
   const { world, wallet } = ctx
   const tokens = []
   wallet.behaviour = (txs) => (tokens.push(txs.map(tokenOf)), 'sign')
-  const res = await ctx.app.buy.buyBasket(await quote(ctx), wallet)
+  const q = await quote(ctx)
+  world.height += 30
+  const res = await ctx.app.buy.buyBasket(q, wallet)
   await ctx.app.orders.settleOrder(res.order.id)
   assert.equal(tokens.flat().length, 3)
   for (const t of tokens.flat()) {
@@ -35,6 +37,28 @@ test('fresh blockhash: every transaction the wallet is asked to sign carries a b
     tokens.flat().map((t) => world.fresh.get(t)),
   )
   assert.equal(world.freshCount, 1, 'one read for one approval')
+  const reads = world.calls.filter((c) => c.name === 'getLatestBlockhash')
+  assert.equal(reads.length, 1)
+  assert.equal(reads[0].params[0].commitment, 'confirmed', 'the blockhash is read at confirmed commitment')
+})
+
+test('fresh blockhash: a wallet that signs and sends is asked with a blockhash read from the node just before, and its saved limit is that node limit', async () => {
+  const ctx = await setup({ wallet: { caps: { max_transactions_per_request: 10, features: ['solana:signAndSendTransaction'] } } })
+  const { world, wallet } = ctx
+  const tokens = []
+  wallet.behaviour = (txs) => (tokens.push(...txs.map(tokenOf)), 'sign')
+  const res = await ctx.app.buy.buyBasket(await quote(ctx), wallet)
+  await ctx.app.orders.settleOrder(res.order.id)
+  assert.equal(tokens.length, 3)
+  for (const t of tokens) {
+    assert.ok(world.fresh.has(t), 'a blockhash the node never issued reached the wallet')
+    assert.ok(!world.swaps.has(t), 'the blockhash Jupiter put in the swap reached the wallet')
+  }
+  assert.equal(world.freshCount, 1)
+  assert.deepEqual(
+    diskOrders()[0].legs.map((l) => l.lastValidBlockHeight),
+    tokens.map((t) => world.fresh.get(t)),
+  )
 })
 
 test('fresh blockhash: three approvals read the node three times, each right before its own approval', async () => {
@@ -63,6 +87,9 @@ test('late signature: an approval left open past the limit is recorded expired, 
   assert.equal(res.complete, false)
   assert.deepEqual(res.skipped.map((s) => s.assetId).sort(), ['aapl', 'nflx', 'tsla'])
   assert.match(res.skipped[0].reason, /time ran out/)
+  const heights = world.calls.filter((c) => c.name === 'getBlockHeight')
+  assert.ok(heights.length >= 1)
+  for (const c of heights) assert.equal(c.params[0].commitment, 'confirmed', 'a late approval is judged at confirmed height')
 })
 
 test('seconds left: the approval window is announced before the wallet opens, once per approval, within the 60 second life of a blockhash', async () => {

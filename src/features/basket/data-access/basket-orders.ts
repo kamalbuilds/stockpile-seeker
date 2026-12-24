@@ -52,6 +52,11 @@ export const orderStore: OrderStore = {
     storage.set(KEY, JSON.stringify(next))
     $orders.set(next)
   },
+  remove(orderId) {
+    const next = $orders.get().filter((o) => o.id !== orderId)
+    storage.set(KEY, JSON.stringify(next))
+    $orders.set(next)
+  },
 }
 
 // The block height is read before the signature status, so a landing between the two reads can never look like an expiry.

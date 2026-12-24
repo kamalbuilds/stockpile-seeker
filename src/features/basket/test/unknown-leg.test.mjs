@@ -22,7 +22,7 @@ async function unknownBasket() {
   const id = diskOrders()[0].id
   const started = legOf('aapl').startedAt
   const resolve = (assetId, confirmed) => order.resolveUnknown(ctx.app.orders.orderStore, ctx.app.orders.chain, id, assetId, confirmed, vclock)
-  return { ctx, id, started, resolve, after: order.RELEASE_AFTER_MS }
+  return { ctx, id, started, resolve, after: 600_000 }
 }
 
 test('unknown leg: one millisecond short of ten minutes it keeps waiting even when the user confirms, and the app sends nothing', async () => {

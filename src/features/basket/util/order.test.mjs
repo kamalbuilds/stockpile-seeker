@@ -550,14 +550,14 @@ test('unknown leg: two candidates are never guessed, and signatures already in a
   assert.equal(store.all()[0].legs[0].signature, 'x2')
 })
 
-test('unknown leg: nothing found waits ' + RELEASE_AFTER_MS + ' ms, then needs the user, then releases', async () => {
+test('unknown leg: nothing found waits 600000 ms, then needs the user, then releases', async () => {
   const w = world()
   const store = memStore()
   startOrder(store, order('o1', [unknownLeg(1000)]))
-  w.t = 1000 + RELEASE_AFTER_MS - 1
+  w.t = 1000 + 600_000 - 1
   assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', true, w.clock), 'waiting')
   assert.equal(statusOf(store, 'o1').a, 'sent')
-  w.t = 1000 + RELEASE_AFTER_MS
+  w.t = 1000 + 600_000
   assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', false, w.clock), 'needs-confirmation')
   assert.equal(statusOf(store, 'o1').a, 'sent')
   assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', true, w.clock), 'released')
@@ -683,4 +683,45 @@ test('random runs of kills, drops, errors, stale reads and retries never land tw
     }
   }
   assert.ok(retried > 100 && offeredTotal > 100, 'scenario reached retries: ' + retried + ' ' + offeredTotal)
+})
+
+test('retry: one failed read of the chain, even when every later read works, refuses and offers nothing', async () => {
+  const { w, store } = await expiredOrder()
+  let reads = 0
+  const glitch = { ...w.chain, observe: (sig) => (++reads === 1 ? Promise.reject(new Error('HTTP 429')) : w.chain.observe(sig)) }
+  await assert.rejects(() => retryableLegs(store, glitch, 'o1', w.clock), /Could not check the network/)
+  assert.deepEqual((await retryableLegs(store, w.chain, 'o1', w.clock)).map((l) => l.assetId), ['a'])
+})
+
+test('a failed leg is not retried from its own order while a restarted leg of an older order holds the company', async () => {
+  const w = world()
+  const store = memStore()
+  w.failChain.add('s1')
+  w.failChain.add('s2')
+  startOrder(store, order('o1', [leg('a', 's1', 150)]))
+  await broadcast(store, w.chain, 'o1', w.clock)
+  await settle(store, w.chain, 'o1', fast(w))
+  startOrder(store, order('o2', [leg('a', 's2', 150)]))
+  await broadcast(store, w.chain, 'o2', w.clock)
+  await settle(store, w.chain, 'o2', fast(w))
+  assert.deepEqual([statusOf(store, 'o1').a, statusOf(store, 'o2').a], ['failed', 'failed'])
+  assert.deepEqual((await retryableLegs(store, w.chain, 'o2', w.clock)).map((l) => l.assetId), ['a'])
+  restartLegs(store, 'o1', [leg('a', 's3', 300)])
+  assert.deepEqual(await retryableLegs(store, w.chain, 'o2', w.clock), [])
+  assert.equal(statusOf(store, 'o1').a, 'signed')
+})
+
+test('an expired leg that landed late is found on every open, also once its order is older than the week-long re-read', async () => {
+  const { w, store } = await expiredOrder()
+  w.landed.set('s1', { err: null })
+  w.t = 8 * 86_400_000
+  await resume(store, w.chain, fast(w))
+  assert.equal(statusOf(store, 'o1').a, 'confirmed')
+})
+
+test('an expired leg whose signature now shows at processed is not offered for a retry', async () => {
+  const { w, store } = await expiredOrder()
+  const processed = { ...w.chain, observe: async () => ({ status: { err: null, confirmation: 'processed' }, blockHeight: 400, searched: true }) }
+  assert.deepEqual(await retryableLegs(store, processed, 'o1', w.clock), [])
+  assert.notEqual(statusOf(store, 'o1').a, 'failed')
 })
