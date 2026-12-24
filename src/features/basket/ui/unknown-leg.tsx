@@ -67,7 +67,7 @@ export function UnknownLeg({ store, orderId, leg, noun }: { store: OrderStore; o
   return (
     <View style={{ gap: 8 }}>
       <Notice title={`We could not confirm this ${noun}`} tone="warn">
-        {`${name}: your wallet may or may not have sent it. It stays locked so it is not repeated by mistake. ${early ? `If nothing is found it can be released after ${clock(releaseAt)}.` : 'If nothing is found, it can be released now.'}`}
+        {`${name}: your wallet may or may not have sent it. Check your wallet's recent activity before you try again. It stays locked so it is not repeated by mistake. ${early ? `If nothing is found it can be released after ${clock(releaseAt)}.` : 'If nothing is found, it can be released now.'}`}
       </Notice>
       {leg.candidates?.length ? <Matches leg={leg} noun={noun} orderId={orderId} store={store} /> : null}
       {error ? <Notice title="Could not check the network" tone="bad">{`${error} Nothing can be released until a check works.`}</Notice> : null}

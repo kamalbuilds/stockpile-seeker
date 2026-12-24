@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { buyProblem } from './problems.ts'
+import { buyProblem, legWords } from './problems.ts'
 import { NetworkBehind, NotEnough } from '../util/verify-swap.ts'
 
 test('a node that is behind says nothing was bought and offers another try', () => {
@@ -34,6 +34,36 @@ test('a declined first approval says nothing was bought', () => {
   const p = buyProblem(new Error('Nothing was signed in your wallet.'), 'Not started')
   assert.equal(p.title, 'Nothing was bought')
   assert.equal(p.next, 'none')
+})
+
+test('an old review, a fee rise or a price refusal of a retry is renewed, not reported', () => {
+  for (const m of [
+    'This review is out of date. Review the retry again.',
+    'Network fees and account rent are now higher than the retry you reviewed. Review it again.',
+    'No leg could be bought right now: The price moved since you looked. Get a new quote. Review the retry again.',
+    'The price moved since you looked. Get a new quote.',
+  ])
+    assert.equal(buyProblem(new Error(m), 'Retry did not start').next, 'requote', m)
+})
+
+test('declining the rest of a part-bought basket says nothing more was bought', () => {
+  const e = new Error('Nothing was signed in your wallet.')
+  assert.equal(buyProblem(e, 'x', true).title, 'Nothing more was bought')
+  assert.match(buyProblem(e, 'x', true).text, /nothing more was bought/)
+  assert.equal(buyProblem(e, 'x', false).title, 'Nothing was bought')
+})
+
+test('an approval that ran out: sign-only says nothing was sent, sign-and-send says check the wallet', () => {
+  const signOnly = buyProblem(new Error('The approval time ran out before your wallet answered. Nothing was sent.'), 'x')
+  assert.equal(signOnly.title, 'Nothing was sent')
+  assert.match(signOnly.text, /Nothing was sent/)
+  const sends = buyProblem(new Error('The approval time ran out before your wallet answered. Check your wallet before buying again.'), 'x')
+  assert.equal(sends.title, 'Check your wallet')
+  assert.match(sends.text, /Check your wallet before buying again/)
+  assert.doesNotMatch(sends.text, /Nothing was sent/)
+  const leg = legWords('Your wallet stopped before confirming: The approval time ran out before your wallet answered.')
+  assert.match(leg, /Check your wallet before buying again/)
+  assert.equal(legWords('Jupiter has no route'), 'Jupiter has no route')
 })
 
 test('anything else keeps the caller title and a plain sentence', () => {

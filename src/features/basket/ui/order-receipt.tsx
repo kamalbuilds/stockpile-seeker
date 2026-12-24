@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Linking, View } from 'react-native'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
 
-import { orderStore, resumePending, type Order, type OrderLeg } from '@/features/basket/data-access/basket-orders'
+import { orderStore, resumePending, type Order } from '@/features/basket/data-access/basket-orders'
 import { useSpend } from '@/features/basket/data-access/spend-store'
 import { WindowNotice } from '@/features/basket/ui/approval-window'
 import { InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
@@ -10,24 +10,22 @@ import { LEG_WORD, legShares, sharesText } from '@/features/basket/ui/legs'
 import { usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, Stamp, usePaper } from '@/features/basket/ui/paper'
-import { buyProblem, declined, needsNewQuote } from '@/features/basket/ui/problems'
+import { buyProblem, declined, legWords, needsNewQuote } from '@/features/basket/ui/problems'
+import { RetryReview, shortOf } from '@/features/basket/ui/retry-review'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
-import { INDEX_LEG } from '@/features/basket/util/basket'
-import { BasketError, isFeeRise, quoteRetry, retryLegs } from '@/features/basket/util/buy-basket'
+import { BasketError, isFeeRise, quoteRetry, retryLegs, type QuotedRetry } from '@/features/basket/util/buy-basket'
 import { canRetry, dropOrder, inFlight, isPending } from '@/features/basket/util/order'
-import { shelfApi, type BasketLeg } from '@/features/shelf/data-access/shelf-api'
 import { formatError } from '@/features/wallet/util/format-error'
 
-// This period's basket as it really stands on chain. Each leg shows its own result: bought, still confirming, or failed and retryable.
-// A leg that is confirming or bought has no buy button, so it can never be bought twice.
-// What a retry would buy now: the fresh price of each leg the retry covers, shown before the wallet opens.
+// The review of a retry: the one quote the approval is given. retryLegs only ever gets this object, never one made in the same tap.
 interface Look {
   order: Order
-  legs: OrderLeg[]
-  prices: Map<string, BasketLeg>
+  quote: QuotedRetry
   note?: string
 }
 
+// This period's basket as it really stands on chain. Each leg shows its own result: bought, still confirming, or failed and retryable.
+// A leg that is confirming or bought has no buy button, so it can never be bought twice.
 export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped: () => void }) {
   const p = usePaper()
   const wallet = useMobileWallet()
@@ -49,24 +47,22 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
 
   const legsToRetry = (order: Order) => order.legs.filter((l) => canRetry(l) && !inFlight(l) && !never.includes(l.assetId))
 
+  // Some legs already reached the wallet: a decline then buys nothing more, which is not the same as nothing.
+  const someBought = (order: Order) => order.legs.some((l) => l.status === 'confirmed' || isPending(l))
+
   function fail(e: unknown, order: Order) {
-    const pr = buyProblem(e, 'Retry did not start')
+    const pr = buyProblem(e, 'Retry did not start', someBought(order))
     setError({ again: pr.next === 'again' ? order : null, message: pr.text ?? (e instanceof BasketError ? e.message : formatError(e)), title: pr.title })
   }
 
+  // Prices and builds the retry and shows it. The wallet stays closed: approving is a separate tap on exactly this quote.
   async function review(order: Order, note?: string) {
     try {
       setError(null)
       setBusy(order.id)
       if (!wallet.account) await wallet.connect()
-      const legs = legsToRetry(order)
-      if (!legs.length) throw new BasketError('Nothing to retry in this basket.')
-      const companies = legs.filter((l) => l.assetId !== INDEX_LEG)
-      const index = legs.find((l) => l.assetId === INDEX_LEG)
-      const res = await shelfApi.basket(companies.map((l) => l.assetId), companies.map((l) => l.micros), index?.micros)
-      const prices = new Map(res.legs.map((l) => [l.id, l]))
-      if (res.index) prices.set(INDEX_LEG, res.index)
-      setLook({ legs, note, order, prices })
+      const quote = await quoteRetry(order, legsToRetry(order).map((l) => l.assetId), wallet)
+      setLook({ note, order, quote })
     } catch (e) {
       setLook(null)
       fail(e, order)
@@ -75,20 +71,19 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
     }
   }
 
-  async function retry(order: Order) {
+  async function retry(order: Order, reviewed: QuotedRetry) {
     try {
       setError(null)
       setBusy(order.id)
-      if (!wallet.account) await wallet.connect()
-      const quoted = await quoteRetry(order, legsToRetry(order).map((l) => l.assetId), wallet)
-      await retryLegs(order.id, wallet, quoted, { onWindow: (w) => setUntil(w.expiresAt) })
+      await retryLegs(order.id, wallet, reviewed, { onWindow: (w) => setUntil(w.expiresAt) })
       setLook(null)
     } catch (e) {
+      // An old review, a fee rise or a price refusal shows a new review. It is never approved without another tap.
       if (isFeeRise(e)) return void review(order, 'Fees changed. Check the new numbers, then approve.')
-      if (needsNewQuote(e)) return void review(order, 'That quote was out of date. This is a new one. Check it, then approve.')
+      if (needsNewQuote(e)) return void review(order, 'That review was out of date. This is a new one. Check it, then approve.')
       if (declined(e)) {
         setLook(null)
-        // An order where no leg reached the wallet is removed; one with other legs stays and only this retry is dropped.
+        // An order where no leg reached the wallet is removed; one with other legs stays.
         try {
           dropOrder(orderStore, order.id)
           onDropped()
@@ -124,7 +119,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
           const shares = sharesText(legShares(l))
           return (
             <View key={l.assetId + l.signature + l.attempt} style={{ gap: 4 }}>
-              <Leader label={displayName(l.assetId, l.name)} sub={[shares, l.error].filter(Boolean).join('. ')} tone={w.tone} value={usdc(l.micros)} />
+              <Leader label={displayName(l.assetId, l.name)} sub={[shares, l.error ? legWords(l.error) : null].filter(Boolean).join('. ')} tone={w.tone} value={usdc(l.micros)} />
               <View style={{ alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
                 <Stamp text={w.text} tone={w.tone} />
                 {l.signature ? <TextAction label={'View ' + displayName(l.assetId, l.name) + ' on Solscan'} onPress={() => void Linking.openURL('https://solscan.io/tx/' + l.signature)} /> : null}
@@ -141,7 +136,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
         .filter((r) => r.l.status === 'confirmed' && r.l.error)
         .map((r) => (
           <Notice key={r.l.assetId + r.l.signature} title={`Check your wallet for ${displayName(r.l.assetId, r.l.name)}`} tone="warn">
-            {r.l.error as string}
+            {legWords(r.l.error as string)}
           </Notice>
         ))}
       {bought.length > 0 && bought.length < rows.length ? <Notice title="Part of the basket went through" tone="warn">Bought legs stay in your wallet and are never bought again. Only legs that failed or expired can be retried.</Notice> : null}
@@ -153,32 +148,21 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
         </View>
       ) : null}
       {busy !== null && busy !== 'check' && until && look ? <WindowNotice noun="purchase" onAgain={() => void review(look.order, 'Check the numbers again, then approve.')} until={until} /> : null}
-      {look ? (
-        <Receipt torn={false}>
-          <Label>Retry at current prices</Label>
-          {look.note ? <Notice title={look.note} tone="ink" /> : null}
-          {look.legs.map((l) => {
-            const s = look.prices.get(l.assetId)
-            const off = !s || !s.buyable
-            const shares = !off && s.price ? l.micros / 1e6 / s.price : null
-            const bits = [
-              off ? (s?.reason ?? 'No live quote for this company right now') : null,
-              shares !== null ? '~' + shares.toLocaleString(undefined, { maximumFractionDigits: shares < 1 ? 4 : 2 }) + ' shares' : null,
-              !off && typeof s.priceImpactPct === 'number' ? 'price impact ' + s.priceImpactPct.toFixed(2) + '%' : null,
-              !off && typeof s.roundTripPct === 'number' ? 'round trip ' + s.roundTripPct.toFixed(1) + '%' : null,
-            ].filter(Boolean)
-            return <Leader key={l.assetId} label={displayName(l.assetId, l.name)} sub={bits.join('. ')} tone={off ? 'warn' : undefined} value={usdc(l.micros)} />
-          })}
-        </Receipt>
-      ) : null}
+      {look ? <RetryReview note={look.note} quote={look.quote} /> : null}
 
       {retryOrders.map((o) => {
         const n = legsToRetry(o).length
         if (look?.order.id === o.id) {
-          const none = look.legs.every((l) => !look.prices.get(l.assetId)?.buyable)
+          const reviewed = look.quote
           return (
             <View key={o.id} style={{ gap: 10 }}>
-              <InkButton busy={busy === o.id} disabled={busy !== null || none} hint="Opens your wallet to approve the retry" label="Approve and retry" onPress={() => void retry(o)} />
+              <InkButton
+                busy={busy === o.id}
+                disabled={busy !== null || shortOf(reviewed) !== null}
+                hint="Opens your wallet to approve the retry"
+                label={reviewed.approvals > 1 ? `Approve in ${reviewed.approvals} steps` : 'Approve and retry'}
+                onPress={() => void retry(o, reviewed)}
+              />
               <LineButton disabled={busy !== null} label="Back" onPress={() => setLook(null)} />
             </View>
           )
