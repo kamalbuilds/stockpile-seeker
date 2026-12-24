@@ -74,17 +74,18 @@ export function LineButton({ label, onPress, disabled, hint, danger }: ButtonPro
   )
 }
 
-export function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+export function Chip({ label, on, onPress, disabled }: { label: string; on: boolean; onPress: () => void; disabled?: boolean }) {
   const p = usePaper()
   return (
     <Pressable
       accessibilityLabel={label}
       accessibilityRole="button"
-      accessibilityState={{ selected: on }}
+      accessibilityState={{ disabled: !!disabled, selected: on }}
+      disabled={disabled}
       onPress={onPress}
-      style={{ backgroundColor: on ? p.ink : 'transparent', borderColor: p.ink, borderRadius: 999, borderWidth: 1.5, minHeight: 44, justifyContent: 'center', paddingHorizontal: 14 }}
+      style={{ backgroundColor: on ? p.ink : 'transparent', borderColor: disabled ? p.mute : p.ink, borderRadius: 999, borderStyle: disabled ? 'dashed' : 'solid', borderWidth: 1.5, minHeight: 44, justifyContent: 'center', paddingHorizontal: 14 }}
     >
-      <Mono style={{ color: on ? p.paper : p.ink, fontSize: 14, fontWeight: '700' }}>{label}</Mono>
+      <Mono style={{ color: disabled ? p.mute : on ? p.paper : p.ink, fontSize: 14, fontWeight: '700' }}>{label}</Mono>
     </Pressable>
   )
 }

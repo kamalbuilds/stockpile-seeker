@@ -3,6 +3,7 @@ import { Alert, View } from 'react-native'
 
 import { chain } from '@/features/basket/data-access/basket-orders'
 import { InkButton, LineButton, Notice } from '@/features/basket/ui/buttons'
+import { Matches } from '@/features/basket/ui/match-list'
 import { displayName } from '@/features/basket/ui/names'
 import { isIntent, RELEASE_AFTER_MS, resolveUnknown, type OrderLeg, type OrderStore, type Resolution } from '@/features/basket/util/order'
 
@@ -12,7 +13,7 @@ const UNSEEN_MS = 2 * 60_000
 const since = (l: OrderLeg) => l.startedAt ?? l.updatedAt
 
 export const isUnknown = (l: OrderLeg, now = Date.now()) =>
-  isIntent(l) || (!!l.walletSent && l.status === 'sent' && !!l.signature && now - since(l) > UNSEEN_MS)
+  isIntent(l) || !!l.candidates?.length || (!!l.walletSent && l.status === 'sent' && !!l.signature && now - since(l) > UNSEEN_MS)
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
@@ -68,6 +69,7 @@ export function UnknownLeg({ store, orderId, leg, noun }: { store: OrderStore; o
       <Notice title={`We could not confirm this ${noun}`} tone="warn">
         {`${name}: your wallet may or may not have sent it. It stays locked so it is not repeated by mistake. ${early ? `If nothing is found it can be released after ${clock(releaseAt)}.` : 'If nothing is found, it can be released now.'}`}
       </Notice>
+      {leg.candidates?.length ? <Matches leg={leg} noun={noun} orderId={orderId} store={store} /> : null}
       {error ? <Notice title="Could not check the network" tone="bad">{`${error} Nothing can be released until a check works.`}</Notice> : null}
       {result ? <Notice title={result.title} tone={outcome === 'adopted' || outcome === 'released' ? 'good' : 'ink'}>{result.body}</Notice> : null}
       <InkButton busy={busy} hint={`Looks for this ${noun} in your wallet history`} label="Check again" onPress={() => void check(false)} />

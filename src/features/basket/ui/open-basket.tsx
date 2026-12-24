@@ -16,6 +16,7 @@ import { marketClosed } from '@/features/basket/ui/market'
 import { dayLabel, reasonFor, spendMoney, usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, usePaper } from '@/features/basket/ui/paper'
+import { buyProblem, needsNewQuote } from '@/features/basket/ui/problems'
 import { BasketError, buyBasket, isFeeRise, quoteBasket, type QuotedBasket } from '@/features/basket/util/buy-basket'
 import {
   basketOpensAt,
@@ -35,7 +36,7 @@ type Review =
   | { s: 'quoting' }
   | { s: 'quoted'; q: QuotedBasket; note?: string }
   | { s: 'signing'; q: QuotedBasket; until?: number }
-  | { s: 'error'; message: string }
+  | { s: 'error'; title: string; message: string; again: boolean }
 
 // An approved quote older than this is rebuilt before the wallet is asked: the buy step refuses anything older than two minutes.
 const FRESH_MS = 100_000
@@ -127,6 +128,11 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
     return wallet.account ?? (await wallet.connect())
   }
 
+  const fail = (e: unknown) => {
+    const pr = buyProblem(e, 'Not started')
+    setReview({ again: pr.next === 'again', message: pr.text ?? (e instanceof BasketError ? e.message : formatError(e)), s: 'error', title: pr.title })
+  }
+
   async function quote(note?: string) {
     attempt.current++
     try {
@@ -135,7 +141,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
       const q = await quoteBasket(preview.data?.plan ?? plan, account.address, wallet)
       setReview({ note, q, s: 'quoted' })
     } catch (e) {
-      setReview({ message: formatError(e), s: 'error' })
+      fail(e)
     }
   }
 
@@ -151,7 +157,8 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
     } catch (e) {
       if (mine !== attempt.current) return
       if (isFeeRise(e)) return void quote(FEES_NOTE)
-      setReview({ message: e instanceof BasketError ? e.message : formatError(e), s: 'error' })
+      if (needsNewQuote(e)) return void quote('That quote was out of date. This is a new one. Check it, then approve.')
+      fail(e)
     } finally {
       flying.current = Math.max(0, flying.current - 1)
       onSigning(flying.current > 0)
@@ -270,7 +277,12 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
 
       {review.s === 'quoted' && review.note ? <Notice title={review.note} tone="ink" /> : null}
       {review.s === 'signing' && review.until ? <WindowNotice noun="purchase" onAgain={() => void quote('Check the numbers again, then approve.')} until={review.until} /> : null}
-      {review.s === 'error' ? <Notice title="Not started" tone="bad">{review.message}</Notice> : null}
+      {review.s === 'error' ? (
+        <View style={{ gap: 8 }}>
+          <Notice title={review.title} tone="bad">{review.message}</Notice>
+          {review.again ? <LineButton label="Try again" onPress={() => void quote()} /> : null}
+        </View>
+      ) : null}
       {quoted && quoted.dropped.length > 0 ? <Notice title="Some companies were left out" tone="warn">Their dollars went to the rest of the basket. Nothing was substituted.</Notice> : null}
       {quoted && quoted.balances.usdcMicros < quoted.budgetMicros ? (
         <Notice title="Not enough USDC" tone="bad">{`You have ${usdc(quoted.balances.usdcMicros)} USDC and this basket needs ${usdc(quoted.budgetMicros)}. Add USDC to your wallet and check again.`}</Notice>

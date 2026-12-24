@@ -5,7 +5,7 @@ import { View } from 'react-native'
 import { BasketFeatureSetup } from '@/features/basket/basket-feature-setup'
 import { resumePending, useOrders } from '@/features/basket/data-access/basket-orders'
 import { useSpend } from '@/features/basket/data-access/spend-store'
-import { LineButton, TextAction } from '@/features/basket/ui/buttons'
+import { LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
 import { dayLabel } from '@/features/basket/ui/money'
 import { Mono, Serif, usePaper } from '@/features/basket/ui/paper'
 import { OpenBasket } from '@/features/basket/ui/open-basket'
@@ -28,6 +28,7 @@ function Basket({ currency }: { currency: string }) {
   const orders = useOrders()
   const [now, setNow] = useState(() => Date.now())
   const [signing, setSigning] = useState(false)
+  const [dropped, setDropped] = useState(false)
   const week = openWeek(now)
   const blocked = buyBlock(useSpend().country)
   const mine = orders.filter((o) => o.week === week && o.legs.length > 0)
@@ -46,9 +47,12 @@ function Basket({ currency }: { currency: string }) {
       </View>
 
       {mine.length > 0 && !signing ? (
-        <OrderReceipt orders={mine} />
+        <OrderReceipt onDropped={() => setDropped(true)} orders={mine} />
       ) : (
-        <OpenBasket currency={currency} now={now} onSigning={setSigning} week={week} />
+        <>
+          {dropped ? <Notice title="Nothing was bought" tone="ink">You did not approve it in your wallet, so the basket was taken off the list. Your basket is open again below.</Notice> : null}
+          <OpenBasket currency={currency} now={now} onSigning={setSigning} week={week} />
+        </>
       )}
 
       {mine.length > 0 ? <Mono style={{ color: p.mute, fontSize: 13 }}>{`The next basket opens ${dayLabel(basketOpensAt(now))}.`}</Mono> : null}
