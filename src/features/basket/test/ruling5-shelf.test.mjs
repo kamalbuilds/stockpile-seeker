@@ -22,9 +22,10 @@ test('fresh blockhash: every transaction the wallet is asked to sign carries a b
   const { world, wallet } = ctx
   const tokens = []
   wallet.behaviour = (txs) => (tokens.push(txs.map(tokenOf)), 'sign')
-  const q = await quote(ctx)
-  world.height += 30
-  const res = await ctx.app.buy.buyBasket(q, wallet)
+  world.onCall = (c) => {
+    if (c.name === 'getLatestBlockhash') world.height += 30
+  }
+  const res = await ctx.app.buy.buyBasket(await quote(ctx), wallet)
   await ctx.app.orders.settleOrder(res.order.id)
   assert.equal(tokens.flat().length, 3)
   for (const t of tokens.flat()) {
