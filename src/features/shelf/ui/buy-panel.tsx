@@ -5,11 +5,12 @@ import { Linking, View } from 'react-native'
 import { WindowNotice } from '@/features/basket/ui/approval-window'
 import { Chip, InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
 import { DamagedNotice } from '@/features/basket/ui/damaged-notice'
-import { FEES_NOTE, feesRose, feesRoseOver, solText } from '@/features/basket/ui/fees'
+import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
 import { sharesText } from '@/features/basket/ui/legs'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Serif, usePaper } from '@/features/basket/ui/paper'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
+import { isFeeRise } from '@/features/basket/util/buy-basket'
 import { isPending } from '@/features/basket/util/order'
 import type { Asset, Issuer } from '@/features/shelf/data-access/shelf-api'
 import { amountPaid, confirmSignature, executeBuy, quoteBuy, resumeShelfBuys, shelfStore, type PayWith, type Quote } from '@/features/shelf/util/buy'
@@ -17,13 +18,11 @@ import { localMoney } from '@/features/shelf/util/currency'
 import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { formatError } from '@/features/wallet/util/format-error'
 
-import { buyCost, type BuyCost } from './buy-cost'
-
 type BuyState =
   | { s: 'idle' }
   | { s: 'quoting' }
-  | { s: 'quoted'; q: Quote; cost: BuyCost; note?: string }
-  | { s: 'signing'; q: Quote; cost: BuyCost; until?: number }
+  | { s: 'quoted'; q: Quote; note?: string }
+  | { s: 'signing'; q: Quote; until?: number }
   | { s: 'confirming' }
   | { s: 'done'; sig: string; status: string }
   | { s: 'error'; message: string }
@@ -60,37 +59,36 @@ export function BuyPanel({ asset, issuer, fx }: { asset: Asset; issuer: Issuer; 
     try {
       setSt({ s: 'quoting' })
       const account = wallet.account ?? (await wallet.connect())
-      const q = await quoteBuy(amount, payWith, issuer.mint)
-      setSt({ cost: await buyCost(account.address, q), note, q, s: 'quoted' })
+      const q = await quoteBuy(amount, payWith, issuer.mint, account.address)
+      if (!q.cost) throw new Error('The network fee and account rent could not be read, so this purchase is not offered.')
+      setSt({ note, q, s: 'quoted' })
     } catch (e) {
       setSt({ message: formatError(e), s: 'error' })
     }
   }
 
-  async function buy(q: Quote, cost: BuyCost) {
+  async function buy(q: Quote) {
     try {
       const account = wallet.account ?? (await wallet.connect())
-      setSt({ cost, q, s: 'signing' })
-      const now = await buyCost(account.address, q)
-      if (feesRoseOver(cost.feeLamports + cost.rentLamports, now.feeLamports + now.rentLamports)) return void review(FEES_NOTE)
-      const sig = await executeBuy(wallet, account.address, q, {
-        name: asset.name,
-        symbol: issuer.symbol,
-        decimals,
-        multiplier: issuer.multiplier,
-        reference: asset.reference.price,
-      })
+      setSt({ q, s: 'signing' })
+      const sig = await executeBuy(
+        wallet,
+        account.address,
+        q,
+        { name: asset.name, symbol: issuer.symbol, decimals, multiplier: issuer.multiplier, reference: asset.reference.price },
+        (until) => setSt((s) => (s.s === 'signing' ? { ...s, until } : s)),
+      )
       setSt({ s: 'confirming' })
       setSt({ s: 'done', sig, status: await confirmSignature(sig) })
     } catch (e) {
-      if (feesRose(e)) return void review(FEES_NOTE)
+      if (isFeeRise(e)) return void review(FEES_NOTE)
       setSt({ message: formatError(e), s: 'error' })
     }
   }
 
   const reviewing = st.s === 'quoted' || st.s === 'signing'
   const q = reviewing ? st.q : null
-  const cost = reviewing ? st.cost : null
+  const cost = q?.cost ?? null
   const got = q ? shares(q.outAmount) : null
 
   return (
@@ -142,7 +140,7 @@ export function BuyPanel({ asset, issuer, fx }: { asset: Asset; issuer: Issuer; 
       {wallet.account ? <Mono selectable style={{ color: p.mute, fontSize: 12 }}>{`Paying from ${wallet.account.address}`}</Mono> : null}
 
       {st.s === 'quoted' ? (
-        <InkButton disabled={off} hint="Opens your wallet to approve the purchase" label="Approve and buy" onPress={() => void buy(st.q, st.cost)} />
+        <InkButton disabled={off || !st.q.cost} hint="Opens your wallet to approve the purchase" label="Approve and buy" onPress={() => void buy(st.q)} />
       ) : (
         <InkButton
           busy={st.s === 'quoting' || st.s === 'signing' || st.s === 'confirming'}

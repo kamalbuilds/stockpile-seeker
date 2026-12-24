@@ -11,12 +11,12 @@ import { InkButton, LineButton, Notice, TextAction, Chip } from '@/features/bask
 import { useCatalog } from '@/features/basket/ui/company-picker'
 import { CountryPicker } from '@/features/basket/ui/country-picker'
 import { DamagedNotice } from '@/features/basket/ui/damaged-notice'
-import { FEES_NOTE, feesRose, solText } from '@/features/basket/ui/fees'
+import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
 import { marketClosed } from '@/features/basket/ui/market'
 import { dayLabel, reasonFor, spendMoney, usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, usePaper } from '@/features/basket/ui/paper'
-import { BasketError, buyBasket, quoteBasket, type QuotedBasket, type Skipped } from '@/features/basket/util/buy-basket'
+import { BasketError, buyBasket, isFeeRise, quoteBasket, type QuotedBasket } from '@/features/basket/util/buy-basket'
 import {
   basketOpensAt,
   buyBlock,
@@ -64,7 +64,7 @@ async function previewPlan(plan: BasketPlan) {
 
 const lamportsUsd = (lamports: number, solUsdMicros: number) => (lamports * solUsdMicros) / 1e9
 
-export function OpenBasket({ week, now, currency, onBought, onSigning }: { week: string; now: number; currency: string; onBought: (skipped: Skipped[]) => void; onSigning: (on: boolean) => void }) {
+export function OpenBasket({ week, now, currency, onSigning }: { week: string; now: number; currency: string; onSigning: (on: boolean) => void }) {
   const p = usePaper()
   const spend = useSpend()
   const orders = useOrders()
@@ -146,12 +146,11 @@ export function OpenBasket({ week, now, currency, onBought, onSigning }: { week:
       setReview({ q, s: 'signing' })
       flying.current++
       onSigning(true)
-      const res = await buyBasket(q, wallet, { onWindow: (w) => setReview((r) => (r.s === 'signing' ? { ...r, until: w.expiresAt } : r)) })
-      onBought(res.skipped)
+      await buyBasket(q, wallet, { onWindow: (w) => setReview((r) => (r.s === 'signing' ? { ...r, until: w.expiresAt } : r)) })
       if (mine === attempt.current) setReview({ s: 'idle' })
     } catch (e) {
       if (mine !== attempt.current) return
-      if (feesRose(e)) return void quote(FEES_NOTE)
+      if (isFeeRise(e)) return void quote(FEES_NOTE)
       setReview({ message: e instanceof BasketError ? e.message : formatError(e), s: 'error' })
     } finally {
       flying.current = Math.max(0, flying.current - 1)

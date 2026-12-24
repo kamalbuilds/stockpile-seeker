@@ -14,14 +14,9 @@ import { BasketError, retryLegs } from '@/features/basket/util/buy-basket'
 import { canRetry, isPending } from '@/features/basket/util/order'
 import { formatError } from '@/features/wallet/util/format-error'
 
-export interface NotSent {
-  name: string
-  reason: string
-}
-
 // This period's basket as it really stands on chain. Each leg shows its own result: bought, still confirming, or failed and retryable.
 // A leg that is confirming or bought has no buy button, so it can never be bought twice.
-export function OrderReceipt({ orders, notSent, onRetried }: { orders: Order[]; notSent: NotSent[]; onRetried: (skipped: NotSent[]) => void }) {
+export function OrderReceipt({ orders }: { orders: Order[] }) {
   const p = usePaper()
   const wallet = useMobileWallet()
   const [busy, setBusy] = useState<string | null>(null)
@@ -34,24 +29,16 @@ export function OrderReceipt({ orders, notSent, onRetried }: { orders: Order[]; 
   const retryable = rows.filter((r) => canRetry(r.l))
   const total = rows.reduce((s, r) => s + r.l.micros, 0)
   const paid = bought.reduce((s, r) => s + r.l.micros, 0)
-  const everyLegBought = rows.length > 0 && bought.length === rows.length && notSent.length === 0
-  const headline = everyLegBought
-    ? 'Bought and in your wallet.'
-    : unknown.length
-      ? 'We could not confirm every purchase'
-      : pending.length
-        ? 'Confirming on Solana'
-        : bought.length
-          ? 'Part of it is bought.'
-          : 'Nothing bought yet.'
+  // Every planned stock is a row on the order, so a basket is whole only when every row is bought.
+  const headline = rows.length > 0 && bought.length === rows.length ? 'Bought and in your wallet.' : `${bought.length} of ${rows.length} bought`
+  const state = unknown.length ? 'We could not confirm every purchase. ' : pending.length ? 'Confirming on Solana. ' : ''
 
   async function retry(order: Order) {
     try {
       setError(null)
       setBusy(order.id)
       if (!wallet.account) await wallet.connect()
-      const res = await retryLegs(order.id, wallet, { onWindow: (w) => setUntil(w.expiresAt) })
-      onRetried(res.skipped.map((s) => ({ name: displayName(s.assetId, order.legs.find((l) => l.assetId === s.assetId)?.name ?? s.assetId), reason: s.reason })))
+      await retryLegs(order.id, wallet, { onWindow: (w) => setUntil(w.expiresAt) })
     } catch (e) {
       setError(e instanceof BasketError ? e.message : formatError(e))
     } finally {
@@ -73,7 +60,7 @@ export function OrderReceipt({ orders, notSent, onRetried }: { orders: Order[]; 
       <Receipt>
         <Label>This Friday&apos;s basket</Label>
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700' }}>{headline}</Serif>
-        <Mono style={{ color: p.mute, fontSize: 13 }}>{`${bought.length} of ${rows.length} bought, ${usdc(paid)} of ${usdc(total)}`}</Mono>
+        <Mono style={{ color: p.mute, fontSize: 13 }}>{`${state}${usdc(paid)} of ${usdc(total)} bought`}</Mono>
         <Rule />
         {rows.map(({ l }) => {
           const w = isUnknown(l) ? { text: 'NOT CONFIRMED', tone: 'warn' as const } : LEG_WORD[l.status]
@@ -102,9 +89,6 @@ export function OrderReceipt({ orders, notSent, onRetried }: { orders: Order[]; 
         ))}
       {bought.length > 0 && bought.length < rows.length ? <Notice title="Part of the basket went through" tone="warn">Bought legs stay in your wallet and are never bought again. Only legs that failed or expired can be retried.</Notice> : null}
       {pending.length > unknown.length ? <Notice title="Waiting on the network" tone="ink">A sent purchase is not bought until Solana confirms it. This updates by itself. You can close the app.</Notice> : null}
-      {notSent.length > 0 ? (
-        <Notice title="Not sent" tone="warn">{notSent.map((n) => `${n.name}: ${n.reason}`).join('. ')}</Notice>
-      ) : null}
       {error ? <Notice title="Retry did not start" tone="bad">{error}</Notice> : null}
       {busy !== null && busy !== 'check' && until ? <WindowNotice noun="purchase" onAgain={() => { setBusy(null); setUntil(null) }} until={until} /> : null}
 

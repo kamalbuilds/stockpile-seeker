@@ -6,8 +6,10 @@ import { router } from 'expo-router'
 import { Tabs } from 'expo-router/js-tabs'
 import { useEffect } from 'react'
 import { MONO } from '@/features/basket/ui/paper'
+import { resumePending } from '@/features/basket/data-access/basket-orders'
 import { AppProviders } from '@/features/core/data-access/app-providers'
 import { resumeSells } from '@/features/sell/data-access/sell-orders'
+import { resumeShelfBuys } from '@/features/shelf/util/buy'
 import { useTheme } from '@/features/shell/data-access/use-theme'
 
 export const unstable_settings = { initialRouteName: 'basket' }
@@ -24,7 +26,8 @@ function AppTabs() {
   const { backgroundColor, mutedColor, ruleColor, tintColor } = useTheme()
 
   useEffect(() => {
-    void resumeSells().catch(() => undefined)
+    // Each runs alone: one failing store never stops the others from resuming.
+    for (const resume of [resumePending, resumeShelfBuys, resumeSells]) void Promise.resolve().then(() => resume()).catch(() => undefined)
   }, [])
 
   // A tap on the Friday reminder opens the basket, whether the app was closed or running.

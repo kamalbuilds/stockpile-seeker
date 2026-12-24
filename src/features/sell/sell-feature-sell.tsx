@@ -6,7 +6,7 @@ import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import type { Order, OrderLeg } from '@/features/basket/data-access/basket-orders'
 import { WindowNotice } from '@/features/basket/ui/approval-window'
 import { Chip, InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
-import { FEES_NOTE, feesRose, solText } from '@/features/basket/ui/fees'
+import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
 import { marketClosed } from '@/features/basket/ui/market'
 import { dayLabel, toCents, usdc } from '@/features/basket/ui/money'
 import { Label, Leader, Mono, Receipt, Serif, Stamp, usePaper, type Tone } from '@/features/basket/ui/paper'
@@ -19,7 +19,7 @@ import { formatError } from '@/features/wallet/util/format-error'
 import { readHolding, readReference } from './data-access/holding'
 import { resumeSells, sellStore, useSells } from './data-access/sell-orders'
 import { gapLevel, hasPendingSale } from './util/sell-math'
-import { NoRoute, quoteSale, sellToken, type Portion, type SaleQuote } from './util/sell'
+import { NoRoute, quoteSale, SaleFeeRise, sellToken, type Portion, type SaleQuote } from './util/sell'
 
 type Choice = 25 | 50 | 100 | 'dollars'
 
@@ -134,7 +134,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
       if (mine === attempt.current) setReview({ s: 'idle' })
     } catch (e) {
       if (mine !== attempt.current) return
-      if (feesRose(e)) return void quote(FEES_NOTE, want)
+      if (e instanceof SaleFeeRise) return void quote(FEES_NOTE, want)
       setReview({ message: formatError(e), s: 'error' })
     }
   }
