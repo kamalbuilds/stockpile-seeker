@@ -7,8 +7,8 @@ import {
 } from '@solana/kit'
 
 import { chain } from '@/features/basket/data-access/basket-orders'
-import { signAndRecord, walletSupport, type BuiltLeg, type LegSpec, type Wallet } from '@/features/basket/util/buy-basket'
-import { broadcast, startOrder, type Order } from '@/features/basket/util/order'
+import { legOf, signAndRecord, walletSupport, type BuiltLeg, type LegSpec, type Wallet } from '@/features/basket/util/buy-basket'
+import { broadcast, releaseIntents, retryableLegs, startOrder, type Order } from '@/features/basket/util/order'
 import {
   ataAddress,
   assertQuoteMatches,
@@ -26,7 +26,7 @@ import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { mainnetRpc } from '@/features/wallet/data-access/mainnet-rpc'
 
 import { readHolding, SellError, type Reference } from '../data-access/holding'
-import { getSells, sellStore, settleSell } from '../data-access/sell-orders'
+import { getSells, openSales, sellStore, settleSell } from '../data-access/sell-orders'
 import { signOnlyProven } from './sell-gate'
 import { hasPendingSale, judgeQuote, lossPct, parseUnits, rawForDollars, rawForPercent, windowSeconds } from './sell-math'
 
@@ -230,7 +230,14 @@ async function sellSupport(wallet: Wallet, owner: string) {
   return s
 }
 
-function assertNoPending(mint: string) {
+// A sale that expired may still have landed late: the chain is read again before the token can be sold a second time.
+async function assertNoPending(mint: string) {
+  const expired = getSells().filter((o) => o.legs.some((l) => l.mint === mint && l.status === 'expired'))
+  try {
+    for (const o of expired) await retryableLegs(sellStore, chain, o.id)
+  } catch {
+    throw new SellError('Could not check your earlier sale of this token. Try again.')
+  }
   if (hasPendingSale(getSells(), mint)) throw new SellError('A sale of this token is already in progress. Wait for it to finish.')
 }
 
@@ -264,7 +271,7 @@ const short = (mint: string) => mint.slice(0, 4) + '...' + mint.slice(-4)
 export async function quoteSale(owner: string, mint: string, ref: Reference, portion: Portion, wallet: Wallet): Promise<SaleQuote> {
   if (mint === USDC) throw new SellError('USDC is the dollars a sale pays out in. There is nothing to sell.')
   await sellSupport(wallet, owner)
-  assertNoPending(mint)
+  await assertNoPending(mint)
   const hold = await readHolding(owner, mint)
   if (hold.balance === 0n) throw new SellError('You hold none of this token in this wallet.')
   if (hold.frozen) throw new SellError('This token account is frozen by its issuer, so it cannot be sold.')
@@ -327,12 +334,13 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
     if (Date.now() - quoted.at > MAX_QUOTE_AGE_MS) throw new SellError('This quote is out of date. Review the sale again.')
     if (wallet.account?.address !== quoted.owner) throw new SellError('The connected wallet is not the one this sale was made for.')
     const support = await sellSupport(wallet, quoted.owner)
-    assertNoPending(quoted.mint)
+    await assertNoPending(quoted.mint)
     const hold = await readHolding(quoted.owner, quoted.mint)
     if (hold.frozen) throw new SellError('This token account is frozen by its issuer, so it cannot be sold.')
-    if (hold.balance < quoted.rawIn || (quoted.all && hold.balance !== quoted.rawIn) || hold.multiplier !== quoted.multiplier)
+    if (hold.balance !== quoted.balance || hold.multiplier !== quoted.multiplier)
       throw new SellError('What you hold changed since you looked. Review the sale again.')
     const id = `sell-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    openSales.add(id)
     const order = await signOnlyProven<Prepared, Order>({
       check: async () => {
         const prep = await prepare(quoted.owner, quoted.mint, quoted.rawIn)
@@ -364,26 +372,36 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
           txBase64: prep.txBase64,
           lastValidBlockHeight: prep.lastValidBlockHeight,
         }
-        await signAndRecord(wallet, support, id, [built], (legs) =>
-          void startOrder(sellStore, {
-            id,
-            week: id,
-            owner: quoted.owner,
-            createdAt: Date.now(),
-            legs: legs.map((l) => ({ ...l, multiplier: quoted.multiplier })),
-          }),
-          sellStore,
-        )
-        if (!getSells().some((o) => o.id === id)) throw new SellError('Nothing was signed, so nothing was sold.')
+        // The record is on disk before the wallet opens, as an unsigned intent that blocks a second sale of this token. The signed sale replaces it before anything is sent.
+        const record: Order = {
+          id,
+          week: id,
+          owner: quoted.owner,
+          createdAt: Date.now(),
+          legs: [{ ...legOf(built, { status: 'sent', signature: '', walletSent: true }), multiplier: quoted.multiplier }],
+        }
+        startOrder(sellStore, record)
+        try {
+          await signAndRecord(wallet, support, id, [built], (legs) =>
+            sellStore.save({ ...record, legs: legs.map((l) => ({ ...l, multiplier: quoted.multiplier })) }),
+            sellStore,
+          )
+        } catch (e) {
+          releaseIntents(sellStore, id, [quoted.mint], e instanceof Error ? e.message : 'The wallet did not sign.')
+          throw e
+        }
+        if (getSells().find((o) => o.id === id)?.legs[0].status !== 'signed') throw new SellError('Nothing was signed, so nothing was sold.')
         if (await dropIfLate(id, prep.lastValidBlockHeight))
           throw new SellError('Your wallet took too long, so the sale was not sent. Nothing was sold. Try again.')
-        await broadcast(sellStore, chain, id)
-        void settleSell(id)
-        return getSells().find((o) => o.id === id) as Order
+        // The signed sale is on disk. A send or storage error from here on does not mean it failed: it is sent again from the record, and the chain says how it ended.
+        await broadcast(sellStore, chain, id).catch(() => undefined)
+        void settleSell(id).catch(() => undefined)
+        return getSells().find((o) => o.id === id) ?? record
       },
     })
     return order
   } finally {
     busy = false
+    openSales.clear()
   }
 }

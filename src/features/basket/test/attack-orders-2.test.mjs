@@ -17,6 +17,7 @@ import {
 import { clock, diskOrders, legStates, planOf, quote, restart, setup, SRC, submit, until } from './harness.mjs'
 import { disk } from './mmkv-double.mjs'
 
+const MAINNET = 'solana:mainnet'
 const SEND = { max_transactions_per_request: 10, features: ['solana:signAndSendTransaction'] }
 const ONE = [['aapl', 100]]
 const DAY = 86_400_000
@@ -95,7 +96,7 @@ test('N1 single stock, sign-and-send wallet: Back stays unknown and holds the st
   const ctx = await setup()
   const { quoteBuy, executeBuy, shelfStore } = await load(ctx, 'features/shelf/util/buy.ts')
   const buy = async (signAndSendTransaction) =>
-    executeBuy({ signAndSendTransaction }, ctx.wallet.account.address, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl')), undefined)
+    executeBuy({ chain: MAINNET, signAndSendTransaction }, ctx.wallet.account.address, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl')), undefined)
   await assert.rejects(buy(async () => { throw pressedBack() }))
   assert.equal(shelfStore.all()[0].legs[0].status, 'sent')
   await assert.rejects(buy(async () => [new Uint8Array(64).fill(7)]), /still being confirmed/)
@@ -130,7 +131,7 @@ test('N4: a purchase that lands after the release is found before a retry, not b
 test('N5: a single-stock buy of the same company is not taken as the basket purchase', async () => {
   const { ctx } = await unknownLeg()
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
-  const wallet = { signAndSendTransaction: async (txs) => [bytes(await land(ctx, txs[0]))] }
+  const wallet = { chain: MAINNET, signAndSendTransaction: async (txs) => [bytes(await land(ctx, txs[0]))] }
   await executeBuy(wallet, ctx.wallet.account.address, await quoteBuy(5, 'USDC', ctx.world.mintOf('aapl')))
   await ctx.app.orders.resumePending()
   assert.equal(leg('aapl').signature, '', 'the basket leg was never sent, yet it is ' + leg('aapl').status)
@@ -304,6 +305,33 @@ test('N16: a single-stock buy on devnet is refused before the wallet opens', asy
   assert.equal(asked, false)
 })
 
+for (const [name, patch] of [
+  ['reports no chain', { chain: undefined }],
+  ['reports no chain and an account on devnet', { chain: undefined, account: { address: 'a', chains: ['solana:devnet'] } }],
+  ['reports no chain and an account on mainnet and devnet', { chain: undefined, account: { address: 'a', chains: ['solana:mainnet', 'solana:devnet'] } }],
+]) {
+  test(`6.13: a wallet that ${name} is refused before it is asked, basket and single stock`, async () => {
+    const ctx = await setup({ habits: ONE })
+    const q = await quote(ctx)
+    const caps = ctx.wallet.calls.caps
+    const wallet = { ...ctx.wallet, ...patch, ...(patch.account ? { account: { ...ctx.wallet.account, chains: patch.account.chains } } : {}) }
+    await assert.rejects(ctx.app.buy.buyBasket(q, wallet), /not on Solana mainnet/)
+    assert.deepEqual([ctx.wallet.calls.sign.length, ctx.wallet.calls.signAndSend.length, ctx.wallet.calls.caps], [0, 0, caps])
+    const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
+    let asked = false
+    const single = { ...patch, account: wallet.account, signAndSendTransaction: async () => ((asked = true), [new Uint8Array(64).fill(7)]) }
+    await assert.rejects(executeBuy(single, ctx.wallet.account.address, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'))), /not on Solana mainnet/)
+    assert.equal(asked, false)
+  })
+}
+
+test('6.13: an account that lists only mainnet is accepted when the wallet reports no chain', async () => {
+  const ctx = await setup({ habits: ONE })
+  const wallet = { ...ctx.wallet, chain: undefined, account: { ...ctx.wallet.account, chains: ['solana:mainnet'] } }
+  const res = await ctx.app.buy.buyBasket(await quote(ctx), wallet)
+  assert.ok(res.order.legs.length > 0)
+})
+
 test('N17: an unfinished single-stock buy survives fifty later ones', async () => {
   const ctx = await setup()
   const { shelfStore } = await load(ctx, 'features/shelf/util/buy.ts')
@@ -394,7 +422,7 @@ test('N7: a landing that another saved order already owns is not given to the un
   const { ctx } = await unknownLeg()
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
   const micros = leg('aapl').micros
-  const wallet = { signAndSendTransaction: async (txs) => [bytes(await land(ctx, txs[0]))] }
+  const wallet = { chain: MAINNET, signAndSendTransaction: async (txs) => [bytes(await land(ctx, txs[0]))] }
   await executeBuy(wallet, ctx.wallet.account.address, await quoteBuy(micros / 1_000_000, 'USDC', ctx.world.mintOf('aapl')))
   await ctx.app.orders.resumePending()
   assert.equal(leg('aapl').signature, '', 'the basket leg took the single-stock purchase: ' + leg('aapl').status)

@@ -243,7 +243,7 @@ test('retry: a simulation that bends the replacement transaction stops it before
 
 function walletDouble() {
   const calls = []
-  return { calls, signAndSendTransaction: async (txs, slot) => (calls.push({ txs, slot }), [new Uint8Array(64).fill(7)]) }
+  return { calls, chain: 'solana:mainnet', signAndSendTransaction: async (txs, slot) => (calls.push({ txs, slot }), [new Uint8Array(64).fill(7)]) }
 }
 async function shelfBuy(ctx) {
   const mint = ctx.world.mintOf('aapl')

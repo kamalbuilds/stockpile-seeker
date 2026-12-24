@@ -34,7 +34,7 @@ const MUTATIONS = [
   { name: 'sign-and-send is never used', file: B, from: "? 'signAndSend'\n        : 'none'", to: "? 'none'\n        : 'none'", red: ['sign-and-send'] },
   { name: 'a failing simulation is signed anyway', file: V, from: 'if (sim.value.err) throw new SimulationFailed(', to: 'if (false) throw new SimulationFailed(', red: ['failing simulation'] },
   { name: 'buy does not check that nothing was bought', file: B, from: '    assertNothingBought(week)\n    const support', to: '    const support', red: ['same quote cannot be bought twice'] },
-  { name: 'legs are sent before they are saved', file: B, from: '(legs) => void startOrder(orderStore, { ...order, legs }),', to: '(legs) => {\n        for (const l of legs) void chain.send(l.tx)\n        void startOrder(orderStore, { ...order, legs })\n      },', red: ['signed legs on disk before any send'] },
+  { name: 'an approval is sent before the next opens only after it is saved', file: B, from: 'save(legs)\n        await opts.afterGroup?.()', to: 'await opts.afterGroup?.()\n        save(legs)', red: [] },
   { name: 'a verifier amount check is skipped', file: 'util/verify-swap.ts', from: 'if (r.inAmount > inAmount || r.inAmount < lowest)', to: 'if (false)', red: ['a different USDC amount'] },
   { name: 'a verifier lets a route spend more than shown', file: 'util/verify-swap.ts', from: 'if (r.inAmount > inAmount || r.inAmount < lowest)', to: 'if (r.inAmount > inAmount + 1n || r.inAmount < lowest)', red: ['a different USDC amount'] },
   { name: 'a verifier lets a route spend under 95%', file: 'util/verify-swap.ts', from: 'if (r.inAmount > inAmount || r.inAmount < lowest)', to: 'if (r.inAmount > inAmount || r.inAmount < lowest - 1n)', red: ['a different USDC amount'] },
@@ -59,6 +59,7 @@ const MUTATIONS = [
   { name: 'retry offers a leg still inside its window', file: O, edits: [
       { from: "l.status === 'failed' || l.status === 'expired'", to: "l.status === 'failed' || l.status === 'expired' || l.status === 'sent'" },
       { from: ' && obs.blockHeight > l.lastValidBlockHeight', to: '' },
+      { from: 'if (!(canRetry(l) && !locked.has(l.assetId))) return false', to: 'if (!canRetry(l)) return false' },
     ], red: ['still waiting inside its window'] },
   { name: 'retry offers a leg the chain did not search', file: O, from: ' && !!obs.searched && obs.blockHeight > l.lastValidBlockHeight', to: ' && obs.blockHeight > l.lastValidBlockHeight', red: [] },
   { name: 'retry offers a leg that landed', file: O, from: 'return !!obs && !obs.status && !!obs.searched', to: 'return !!obs && !!obs.searched', red: [] },
@@ -68,7 +69,7 @@ const MUTATIONS = [
   { name: 'the wallet is asked with the blockhash of the quote', file: B, from: 'const group = opts.refresh ? await opts.refresh(group0) : group0\n        announce', to: 'const group = group0\n        announce', red: [] },
   { name: 'sign-and-send is asked with the blockhash of the quote', file: B, from: 'const group = opts.refresh ? await opts.refresh(group0) : group0\n      announce', to: 'const group = group0\n      announce', red: [] },
   { name: 'the fresh blockhash is read at processed', file: B, from: ".getLatestBlockhash({ commitment: 'confirmed' })", to: ".getLatestBlockhash({ commitment: 'processed' })", red: [] },
-  { name: 'the saved limit is the one from the quote', file: B, from: 'return { ...b, txBase64, lastValidBlockHeight: Number(latest.lastValidBlockHeight) }', to: 'return { ...b, txBase64 }', red: [] },
+  { name: 'the saved limit is the one from the quote', file: B, from: 'lastValidBlockHeight: Number(latest.lastValidBlockHeight), startSlot', to: 'startSlot', red: [] },
   { name: 'the final bytes are not checked again', file: B, from: '      await verifyBuySwap({ ...expect, txBase64, rpc: mainnetRpc })\n      return { ...b, txBase64,', to: '      return { ...b, txBase64,', red: [] },
   { name: 'a late signature is sent anyway', file: O, from: "if (l.status === 'signed' && !l.walletSent && height > l.lastValidBlockHeight)", to: "if (false)", red: [] },
   { name: 'a late signature is checked at processed', file: B, from: "expireLate(orderStore, orderId, Number(await mainnetRpc.getBlockHeight({ commitment: 'confirmed' })", to: "expireLate(orderStore, orderId, Number(await mainnetRpc.getBlockHeight({ commitment: 'processed' })", red: [] },
@@ -78,11 +79,11 @@ const MUTATIONS = [
   { name: 'two looks need no gap', file: O, from: 'export const EXPIRY_GAP_MS = 15_000', to: 'export const EXPIRY_GAP_MS = 0', red: [] },
   { name: 'a clean look does not reset the misses', file: O, from: 'return leg.misses ? { ...leg, misses: 0, updatedAt: now } : leg', to: 'return leg', red: [] },
   { name: 'the height is read at processed', file: OB, from: "getBlockHeight({ commitment: 'confirmed' })", to: "getBlockHeight({ commitment: 'processed' })", red: [] },
-  { name: 'a look reports it searched even when it did not', file: OB, from: 'searched: true', to: 'searched: false', red: [] },
+  { name: 'a look reports it searched even when it did not', file: OB, from: 'searched: Number(context.slot) >= Number(slot)', to: 'searched: true', red: [] },
   { name: 'a basket with a skipped leg is complete', file: B, from: "complete: order.legs.every((l) => l.status === 'confirmed')", to: "complete: order.legs.every((l) => l.status === 'confirmed' || l.status === 'failed')", red: [] },
   { name: 'a basket with a sent leg is complete', file: B, from: "complete: order.legs.every((l) => l.status === 'confirmed')", to: "complete: order.legs.every((l) => l.status !== 'failed')", red: [] },
-  { name: 'a stopped leg is dropped from the order', file: B, from: '...skipped.map((s) => stopped(s.assetId, s.reason)), ...also', to: '...also', red: [] },
-  { name: 'a leg refused before signing is dropped from the order', file: B, from: '...skipped.map((s) => stopped(s.assetId, s.reason)), ...also', to: '...skipped.map((s) => stopped(s.assetId, s.reason))', red: [] },
+  { name: 'legs left behind by a failed approval are dropped from the order', file: B, from: 'commit(rest.map((b) => stopped(b.spec.assetId, why)))', to: 'commit([])', red: [] },
+  { name: 'a leg refused at buy time is dropped from the order', file: B, from: 'also: refused,', to: 'also: [],', red: [] },
   { name: 'a skipped leg loses its reason', file: B, from: "legOf(b, { status: 'failed', signature: '', tx: '', lastValidBlockHeight: 0, error: reason })", to: "legOf(b, { status: 'failed', signature: '', tx: '', lastValidBlockHeight: 0, error: null })", red: [] },
   { name: 'release needs no waiting', file: O, from: 'export const RELEASE_AFTER_MS = 10 * 60_000', to: 'export const RELEASE_AFTER_MS = 0', red: [] },
   { name: 'release needs no confirmation from the user', file: O, from: "if (!userConfirmedNoPurchase) return 'needs-confirmation'", to: '', red: [] },
@@ -120,6 +121,7 @@ for (const m of MUTATIONS.filter((x) => !filter || x.name.includes(filter))) {
   }
   const fresh = [...red].filter((n) => !base.red.has(n))
   if (globalThis.process.env.MUTATE_NAMES) console.log(fresh.map((n) => '      ' + n.slice(0, 150)).join('\n'))
+  if (!m.red.length || !fresh.length) { console.log('NO EXPECTATION  ' + m.name + '  -> ' + fresh.length + ' new red'); bad++; continue }
   const missed = m.red.filter((needle) => !fresh.some((n) => n.includes(needle)))
   if (missed.length) bad++
   console.log((missed.length ? 'SURVIVED    ' : 'killed      ') + m.name + '  -> ' + fresh.length + ' new red' + (missed.length ? '  expected but green: ' + missed.join(' | ') : ''))

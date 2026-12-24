@@ -46,7 +46,7 @@ export function BasketFeatureHistory() {
               const shares = sharesText(legShares(l))
               return (
                 <View key={l.assetId + l.signature} style={{ gap: 4 }}>
-                  <Leader label={displayName(l.assetId, l.name)} sub={[shares, l.error && l.status !== 'confirmed' ? l.error : null].filter(Boolean).join('  ')} tone={w.tone} value={usdc(l.micros)} />
+                  <Leader label={displayName(l.assetId, l.name)} sub={[shares, l.error].filter(Boolean).join('  ')} tone={w.tone} value={usdc(l.micros)} />
                   <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
                     <Stamp text={w.text} tone={w.tone} />
                     {l.signature ? <TextAction label="View on Solscan" onPress={() => void Linking.openURL('https://solscan.io/tx/' + l.signature)} /> : null}
@@ -72,7 +72,7 @@ export function BasketFeatureHistory() {
               <View key={l.mint + l.signature} style={{ gap: 4 }}>
                 <Leader
                   label={l.name}
-                  sub={[sharesText(legShares(l)), sold ? null : l.error].filter(Boolean).join('  ')}
+                  sub={[sharesText(legShares(l)), l.error].filter(Boolean).join('  ')}
                   tone={LEG_WORD[l.status].tone}
                   value={'about ' + usdc(l.micros)}
                 />

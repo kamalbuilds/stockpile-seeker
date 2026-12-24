@@ -3,7 +3,7 @@ import { atom } from 'nanostores'
 import { createMMKV } from 'react-native-mmkv'
 
 import { chain } from '@/features/basket/data-access/basket-orders'
-import { resume, settle, type Order, type OrderStore } from '@/features/basket/util/order'
+import { isIntent, releaseIntents, resume, settle, type Order, type OrderStore } from '@/features/basket/util/order'
 
 const storage = createMMKV({ id: 'sells' })
 const KEY = 'orders'
@@ -58,7 +58,15 @@ export function settleSell(orderId: string): Promise<Order | undefined> {
 let resuming: Promise<void> | null = null
 
 // Call on app open: resends what was signed, looks again at expired legs, polls every sale still pending.
+// Sales being approved in this app right now. Their intent record is live, not left over from an app that was closed.
+export const openSales = new Set<string>()
+
 export function resumeSells(): Promise<void> {
-  if (!resuming) resuming = resume(sellStore, chain).finally(() => (resuming = null))
+  if (!resuming) {
+    // A sale only ever signs, so an intent left on disk was never sent: the app closed before the wallet signed.
+    for (const o of sellStore.all())
+      if (!openSales.has(o.id)) releaseIntents(sellStore, o.id, o.legs.filter(isIntent).map((l) => l.assetId), 'The app closed before the wallet signed. Nothing was sold.')
+    resuming = resume(sellStore, chain).finally(() => (resuming = null))
+  }
   return resuming
 }

@@ -183,6 +183,8 @@ export function makeWorld() {
     mints: {},
     existing: new Set(),
     accts: new Map(),
+    // What the owner holds of each stock mint, in raw units, for the sell side. A mint with no entry has no token account.
+    hold: {},
     feeUnreadable: false,
     capture: { simulate: [], quote: [] },
   }
@@ -312,6 +314,83 @@ async function buildSwap(w, body) {
   return { swapTransaction: getBase64EncodedWireTransaction(compileTransaction(m)), lastValidBlockHeight }
 }
 
+// A sale of a held stock for USDC, shaped like Jupiter's: the route spends from the owner's stock account and pays the owner's USDC account.
+// The stock mint is the last account, so a sale whose blockhash was replaced is still matched to its swap.
+async function buildSale(w, body) {
+  const q = body.quoteResponse
+  const owner = body.userPublicKey
+  const cfg = w.mints[q.inputMint]
+  const stockAta = await ataOf(owner, TOKEN22, q.inputMint)
+  const usdcAta = await ataOf(owner, TOKEN, USDC)
+  const route = {
+    programAddress: JUP,
+    data: cat(
+      ROUTE_DISCRIMINATOR,
+      u32(1),
+      Uint8Array.from([0, 100, 0, 1]),
+      u64(q.inAmount),
+      u64(q.outAmount),
+      Uint8Array.from([100 & 255, 100 >> 8]),
+      Uint8Array.from([0]),
+    ),
+    accounts: [
+      { address: TOKEN, role: RO },
+      { address: owner, role: WS },
+      { address: stockAta, role: W },
+      { address: usdcAta, role: W },
+      { address: JUP, role: RO },
+      { address: USDC, role: RO },
+      { address: JUP, role: RO },
+      { address: addr(150), role: RO },
+      { address: JUP, role: RO },
+      { address: q.inputMint, role: RO },
+    ],
+  }
+  const create = {
+    programAddress: ATAP,
+    data: Uint8Array.from([1]),
+    accounts: [
+      { address: owner, role: WS },
+      { address: usdcAta, role: W },
+      { address: owner, role: WS },
+      { address: USDC, role: RO },
+      { address: SYSTEM, role: RO },
+      { address: TOKEN, role: RO },
+    ],
+  }
+  const ixs = [
+    { programAddress: COMPUTE, data: cat([2], u32(90_000)) },
+    { programAddress: COMPUTE, data: cat([3], u64(1000n)) },
+    ...(w.noUsdcAta ? [create] : []),
+    route,
+  ]
+  const n = ++w.swapCount
+  const bytes = Uint8Array.from({ length: 32 }, (_, i) => (i < 4 ? [n & 255, (n >> 8) & 255, 7, 9][i] : i * 3 + 1))
+  const bh = getBase58Decoder().decode(bytes)
+  const lastValidBlockHeight = w.height + (cfg.validFor ?? 150)
+  const m = pipe(
+    createTransactionMessage({ version: 0 }),
+    (x) => setTransactionMessageFeePayer(address(owner), x),
+    (x) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: bh, lastValidBlockHeight: BigInt(lastValidBlockHeight) }, x),
+    (x) => appendTransactionMessageInstructions(ixs, x),
+  )
+  w.accts.set(usdcAta, { kind: 'usdc' })
+  w.accts.set(stockAta, { kind: 'held', mint: q.inputMint })
+  const built = {
+    id: cfg.id,
+    sale: true,
+    mint: q.inputMint,
+    lastValidBlockHeight,
+    creates: w.noUsdcAta ? [usdcAta] : [],
+    inAmount: BigInt(q.inAmount),
+    inMint: q.inputMint,
+    outAmount: BigInt(q.outAmount),
+  }
+  w.swaps.set(bh, built)
+  w.swapByMint.set(q.inputMint, built)
+  return { swapTransaction: getBase64EncodedWireTransaction(compileTransaction(m)), lastValidBlockHeight }
+}
+
 async function validSignature(tx) {
   const [payer, sig] = Object.entries(tx.signatures)[0] ?? []
   if (!sig) return false
@@ -338,7 +417,14 @@ export async function submit(w, b64) {
   attempt.accepted = true
   if (!w.landed.has(sig)) {
     const fate = w.cfg(swap.id).fate
-    if (fate === 'confirm') w.landed.set(sig, { id: swap.id, err: null, status: 'confirmed', slot: w.height })
+    if (fate === 'confirm') {
+      w.landed.set(sig, { id: swap.id, err: null, status: 'confirmed', slot: w.height })
+      if (swap.sale) {
+        w.usdc += Number(swap.outAmount)
+        w.hold[swap.mint] -= swap.inAmount
+        w.noUsdcAta = false
+      }
+    }
     if (fate === 'fail')
       w.landed.set(sig, { id: swap.id, err: w.cfg(swap.id).err ?? { InstructionError: [3, { Custom: 6001 }] }, status: 'confirmed', slot: w.height })
     if (fate === 'processed') w.landed.set(sig, { id: swap.id, err: null, status: 'processed', slot: w.height })
@@ -350,7 +436,8 @@ export async function submit(w, b64) {
 function before(w, key) {
   if (key === w.owner) return account(w.lamports, SYSTEM)
   const a = w.accts.get(key)
-  if (a?.kind === 'usdc') return account(RENT, TOKEN, tokenData({ mint: USDC, owner: w.owner, amount: w.usdc }))
+  if (a?.kind === 'usdc') return w.noUsdcAta ? null : account(RENT, TOKEN, tokenData({ mint: USDC, owner: w.owner, amount: w.usdc }))
+  if (a?.kind === 'held') return w.hold[a.mint] === undefined ? null : account(RENT, TOKEN22, tokenData({ mint: a.mint, owner: w.owner, amount: w.hold[a.mint] }))
   if (a?.kind === 'other') return account(RENT, TOKEN, tokenData({ mint: a.mint, owner: w.owner, amount: a.amount }))
   if (!w.existing.has(key)) return null
   if (a?.kind === 'out') return account(RENT, TOKEN22, tokenData({ mint: a.mint, owner: w.owner, amount: 0 }))
@@ -363,7 +450,7 @@ const lamportsNeeded = (w, swap) =>
 
 // The node refuses a simulation the owner cannot pay for: not enough USDC for the swap, or not enough SOL for the fee and the new account.
 const unaffordable = (w, swap) =>
-  BigInt(w.usdc) < swap.inAmount
+  (swap.sale ? (w.hold[swap.mint] ?? 0n) : BigInt(w.usdc)) < swap.inAmount
     ? { InstructionError: [2, { Custom: 1 }] }
     : BigInt(w.lamports) < lamportsNeeded(w, swap)
       ? { InsufficientFundsForRent: { account_index: 0 } }
@@ -377,6 +464,11 @@ function after(w, swap, key) {
     const paid = lamportsNeeded(w, swap) + (mode === 'solDrain' ? 100_000_000n : mode === 'solDrainOne' ? 1n : 0n)
     return account(BigInt(w.lamports) - paid, SYSTEM)
   }
+  if (swap.sale && a?.kind === 'usdc') {
+    const credit = mode === 'saleLowCredit' ? swap.outAmount / 2n : swap.outAmount
+    return account(RENT, TOKEN, tokenData({ mint: USDC, owner: w.owner, amount: (w.noUsdcAta ? 0n : BigInt(w.usdc)) + credit }))
+  }
+  if (swap.sale && a?.kind === 'held') return account(RENT, TOKEN22, tokenData({ mint: a.mint, owner: w.owner, amount: (w.hold[a.mint] ?? 0n) - swap.inAmount }))
   if (a?.kind === 'usdc') {
     if (mode === 'closed') return null
     const spent = mode === 'spend95' ? (swap.inAmount * 95n) / 100n : mode === 'spend94' ? (swap.inAmount * 94n) / 100n : swap.inAmount + (mode === 'wrongDebit' ? 1n : 0n)
@@ -428,6 +520,17 @@ async function rpc(w, method, params) {
           },
         ],
       }
+    case 'getAccountInfo': {
+      const key = params[0]
+      if (w.mints[key])
+        return { ...ctx, value: { ...account(RENT, TOKEN22), data: { program: 'spl-token-2022', space: 82, parsed: { type: 'mint', info: { decimals: 8, ...(w.mints[key].mintInfo ?? {}) } } } } }
+      for (const mint of Object.keys(w.hold)) {
+        if (key !== (await ataOf(w.owner, TOKEN22, mint))) continue
+        const info = { mint, owner: w.owner, state: w.frozen?.has(mint) ? 'frozen' : 'initialized', tokenAmount: { amount: String(w.hold[mint]), decimals: 8 } }
+        return { ...ctx, value: { ...account(RENT, TOKEN22), data: { program: 'spl-token-2022', space: 165, parsed: { type: 'account', info } } } }
+      }
+      return { ...ctx, value: null }
+    }
     case 'getMultipleAccounts':
       return { ...ctx, value: params[0].map((a) => before(w, a)) }
     case 'simulateTransaction': {
@@ -524,6 +627,12 @@ async function route(w, url, init) {
       const q = Object.fromEntries(u.searchParams)
       w.capture.quote.push(q)
       if (q.inputMint === WSOL) return json({ inputMint: q.inputMint, outputMint: q.outputMint, inAmount: q.amount, outAmount: String(w.solUsdMicros), priceImpactPct: '0' })
+      if (q.outputMint === USDC && w.mints[q.inputMint]) {
+        const c = w.mints[q.inputMint]
+        if (c.noRoute) return json({ errorCode: 'COULD_NOT_FIND_ANY_ROUTE', error: 'Could not find any route' }, 400)
+        const out = BigInt(Math.floor(Number(q.amount) * (c.sellRate ?? 1)))
+        return json({ ...q, inAmount: q.amount, outAmount: String(out), otherAmountThreshold: String((out * 99n) / 100n), priceImpactPct: c.impact, routePlan: [], ...(c.saleQuoteLies ?? {}) })
+      }
       const cfg = w.mints[q.outputMint]
       if (!cfg || cfg.noRoute) return json({ error: 'Could not find any route' }, 400)
       const out = BigInt(Math.floor(Number(q.amount) * cfg.rate * (cfg.outScale ?? 1)))
@@ -531,6 +640,8 @@ async function route(w, url, init) {
     }
     if (u.pathname.endsWith('/swap')) {
       const body = JSON.parse(init.body)
+      if (body.quoteResponse.outputMint === USDC && w.mints[body.quoteResponse.inputMint])
+        return w.mints[body.quoteResponse.inputMint].noSwap ? json({ error: 'Cannot build swap' }, 500) : json(await buildSale(w, body))
       if (w.cfgByMint(body.quoteResponse.outputMint).noSwap) return json({ error: 'Cannot build swap' }, 500)
       return json(await buildSwap(w, body))
     }
@@ -551,6 +662,15 @@ async function route(w, url, init) {
 }
 
 // The fetch double. A trap can kill the app at, or just after, any network call.
+// One connection to the node: sends reach it in the order they were made, so a kill lands between two sends and never lets a later one answer first.
+function inOrder(w, epoch) {
+  const q = w.sendQueue?.epoch === epoch ? w.sendQueue : (w.sendQueue = { epoch, last: Promise.resolve() })
+  const wait = q.last
+  let done
+  q.last = new Promise((r) => (done = r))
+  return { wait, done }
+}
+
 export function installNetwork(w) {
   w.cfgByMint = (mint) => w.mints[mint] ?? {}
   globalThis.fetch = async (input, init) => {
@@ -567,18 +687,27 @@ export function installNetwork(w) {
     const call = { name, url, params, n: w.calls.filter((c) => c.name === name).length + 1 }
     w.calls.push(call)
     w.onCall?.(call)
-    const trap = w.traps.find((t) => !t.hit && t.match(call))
-    if (trap?.when === 'before') {
-      trap.hit++
-      kill()
-      return dead()
+    const turn = name === 'sendTransaction' ? inOrder(w, e) : null
+    try {
+      if (turn) {
+        await turn.wait
+        if (e !== proc.epoch) return dead()
+      }
+      const trap = w.traps.find((t) => !t.hit && t.match(call))
+      if (trap?.when === 'before') {
+        trap.hit++
+        kill()
+        return dead()
+      }
+      const res = await route(w, url, init)
+      if (trap?.when === 'after') {
+        trap.hit++
+        kill()
+      }
+      return e !== proc.epoch ? dead() : res
+    } finally {
+      turn?.done()
     }
-    const res = await route(w, url, init)
-    if (trap?.when === 'after') {
-      trap.hit++
-      kill()
-    }
-    return e !== proc.epoch ? dead() : res
   }
 }
 
@@ -598,6 +727,7 @@ export async function makeWallet(w, opts = {}) {
   const caps = opts.caps === undefined ? { max_transactions_per_request: 10, features: ['solana:signTransactions'] } : opts.caps
   const wallet = {
     account: { address: signer.address },
+    chain: opts.chain ?? 'solana:mainnet',
     signer,
     caps,
     behaviour: opts.behaviour ?? (() => 'sign'),

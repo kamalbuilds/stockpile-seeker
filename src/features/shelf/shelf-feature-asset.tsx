@@ -1,25 +1,15 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useQuery } from '@tanstack/react-query'
-import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { Button } from 'heroui-native/button'
 import { Card } from 'heroui-native/card'
 import { Chip } from 'heroui-native/chip'
-import { useEffect, useState } from 'react'
-import { ActivityIndicator, Image, Linking, Pressable, Text, useWindowDimensions, View } from 'react-native'
+import { ActivityIndicator, Image, Text, useWindowDimensions, View } from 'react-native'
 
 import { shelfApi, type Asset, type Issuer } from '@/features/shelf/data-access/shelf-api'
 import { addToShelf, useShelf } from '@/features/shelf/data-access/shelf-store'
 import { closeLabel, compactUsd, pct, usd } from '@/features/shelf/util/format'
-import { rawUiAmount, sharePremium, sharePrice, sharesFromRaw } from '@/features/shelf/util/shares'
-import {
-  amountPaid,
-  confirmSignature,
-  executeBuy,
-  quoteBuy,
-  resumeShelfBuys,
-  type PayWith,
-  type Quote,
-} from '@/features/shelf/util/buy'
+import { sharePremium, sharePrice } from '@/features/shelf/util/shares'
+import { BuyPanel } from '@/features/shelf/ui/buy-panel'
 import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
 import { ExchangeCompare, Holders, LiveTape, SmartMoney, SolanaChart, TokenFacts } from '@/features/shelf/ui/insights'
 import { Sparkline } from '@/features/shelf/ui/sparkline'
@@ -204,137 +194,6 @@ function IssuerRow({ issuer: i, isBest, minLiquidity }: { issuer: Issuer; isBest
         ) : null}
       </View>
     </View>
-  )
-}
-
-type BuyState =
-  | { s: 'idle' }
-  | { s: 'quoting' }
-  | { s: 'quoted'; q: Quote }
-  | { s: 'signing'; q: Quote }
-  | { s: 'confirming'; sig: string }
-  | { s: 'done'; sig: string; status: string }
-  | { s: 'error'; message: string }
-
-function BuyPanel({ asset, issuer, fx }: { asset: Asset; issuer: Issuer; fx: { cur: string; rate: number } | null }) {
-  const wallet = useMobileWallet()
-  const [amount, setAmount] = useState(1)
-  const [payWith, setPayWith] = useState<PayWith>('USDC')
-  const [st, setSt] = useState<BuyState>({ s: 'idle' })
-  useEffect(() => void resumeShelfBuys().catch(() => undefined), [])
-  const decimals = issuer.decimals ?? 0
-  const shares = (outAmount: string) => sharesFromRaw(rawUiAmount(outAmount, decimals), issuer.multiplier)
-
-  async function getQuote() {
-    try {
-      setSt({ s: 'quoting' })
-      setSt({ s: 'quoted', q: await quoteBuy(amount, payWith, issuer.mint) })
-    } catch (e) {
-      setSt({ s: 'error', message: formatError(e) })
-    }
-  }
-
-  async function buy(q: Quote) {
-    try {
-      // connect() resolves the fresh account; wallet.account in this closure is still the pre-connect value.
-      const account = wallet.account ?? (await wallet.connect())
-      setSt({ s: 'signing', q })
-      const sig = await executeBuy(wallet, account.address, q, {
-        name: asset.name,
-        symbol: issuer.symbol,
-        decimals,
-        multiplier: issuer.multiplier,
-        reference: asset.reference.price,
-      })
-      setSt({ s: 'confirming', sig })
-      setSt({ s: 'done', sig, status: await confirmSignature(sig) })
-    } catch (e) {
-      setSt({ s: 'error', message: formatError(e) })
-    }
-  }
-
-  const busy = st.s === 'quoting' || st.s === 'signing' || st.s === 'confirming'
-  return (
-    <Card className="gap-3 p-4">
-      <Text className="text-lg font-bold text-foreground">Buy a little of {displayName(asset.id, asset.name)}</Text>
-      <View className="flex-row gap-2">
-        {[0.1, 1, 5, 25].map((n) => (
-          <Chip
-            key={n}
-            color={amount === n ? 'accent' : 'default'}
-            onPress={() => {
-              setAmount(n)
-              setSt({ s: 'idle' })
-            }}
-            variant={amount === n ? 'primary' : 'secondary'}
-          >
-            {n < 1 ? `$${n.toFixed(2)}` : `$${n}`}
-          </Chip>
-        ))}
-        <View className="flex-1" />
-        {(['USDC', 'SOL'] as const).map((p) => (
-          <Chip
-            key={p}
-            color={payWith === p ? 'accent' : 'default'}
-            onPress={() => {
-              setPayWith(p)
-              setSt({ s: 'idle' })
-            }}
-            variant={payWith === p ? 'primary' : 'secondary'}
-          >
-            {p}
-          </Chip>
-        ))}
-      </View>
-
-      {fx ? (
-        <Text className="text-sm text-muted">
-          ${amount} is about {localMoney(amount, fx)} at the USDC rate today.
-        </Text>
-      ) : null}
-      {st.s === 'quoted' || st.s === 'signing' ? (
-        <Text className="text-sm font-bold text-foreground">You pay {amountPaid(st.q)}.</Text>
-      ) : null}
-      {st.s === 'quoted' || st.s === 'signing' ? (
-        <Text className="text-sm text-muted">
-          {shares(st.q.outAmount) != null
-            ? `You get ${shares(st.q.outAmount)!.toFixed(5)} ${issuer.symbol} shares via`
-            : 'Route:'}{' '}
-          {st.q.routePlan.map((r) => r.swapInfo.label).join(' → ')}, {(Number(st.q.priceImpactPct) * 100).toFixed(2)}%
-          price impact.
-        </Text>
-      ) : null}
-      {st.s === 'confirming' ? <Text className="text-sm text-muted">Sent. Waiting for Solana to confirm…</Text> : null}
-      {st.s === 'done' ? (
-        <Pressable onPress={() => void Linking.openURL(`https://solscan.io/tx/${st.sig}`)}>
-          <Text className="text-sm text-success">Bought. Swap {st.status} onchain. View on Solscan</Text>
-        </Pressable>
-      ) : null}
-      {st.s === 'error' ? <Text className="text-sm text-danger">{st.message}</Text> : null}
-      {wallet.account ? (
-        <Text selectable className="text-xs text-muted">
-          Paying from {wallet.account.address}
-        </Text>
-      ) : null}
-
-      {st.s === 'quoted' ? (
-        <Button onPress={() => void buy(st.q)}>
-          {wallet.account ? `Sign and buy ${issuer.symbol}` : 'Connect wallet and buy'}
-        </Button>
-      ) : (
-        <Button isDisabled={busy} onPress={() => void getQuote()}>
-          {busy
-            ? st.s === 'quoting'
-              ? 'Getting best route…'
-              : 'Waiting for wallet…'
-            : `Buy $${amount < 1 ? amount.toFixed(2) : amount} of ${issuer.symbol}`}
-        </Button>
-      )}
-      <Text className="text-xs text-muted">
-        Routed by Jupiter and approved in your wallet. A tokenized stock follows the company&apos;s share price, can
-        lose value and may not carry voting rights. Not available to US persons.
-      </Text>
-    </Card>
   )
 }
 

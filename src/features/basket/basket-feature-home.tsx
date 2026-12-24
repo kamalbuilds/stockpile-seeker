@@ -32,6 +32,7 @@ function Basket({ currency }: { currency: string }) {
   const catalog = useCatalog()
   const [now, setNow] = useState(() => Date.now())
   const [notSent, setNotSent] = useState<NotSent[]>([])
+  const [signing, setSigning] = useState(false)
   const week = openWeek(now)
   const blocked = buyBlock(useSpend().country)
   const mine = orders.filter((o) => o.week === week && o.legs.length > 0)
@@ -55,10 +56,10 @@ function Basket({ currency }: { currency: string }) {
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700' }}>Buy a little of what you spend on</Serif>
       </View>
 
-      {mine.length > 0 ? (
+      {mine.length > 0 && !signing ? (
         <OrderReceipt notSent={notSent} onRetried={(s) => setNotSent(s)} orders={mine} />
       ) : (
-        <OpenBasket currency={currency} now={now} onBought={(s) => setNotSent(named(s))} week={week} />
+        <OpenBasket currency={currency} now={now} onBought={(s) => setNotSent(named(s))} onSigning={setSigning} week={week} />
       )}
 
       {mine.length > 0 ? <Mono style={{ color: p.mute, fontSize: 13 }}>{`The next basket opens ${dayLabel(basketOpensAt(now))}.`}</Mono> : null}

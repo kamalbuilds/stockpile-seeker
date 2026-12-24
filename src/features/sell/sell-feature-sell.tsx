@@ -1,20 +1,23 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Linking, Share, TextInput, View } from 'react-native'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
 
 import type { Order, OrderLeg } from '@/features/basket/data-access/basket-orders'
+import { WindowNotice } from '@/features/basket/ui/approval-window'
 import { Chip, InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
+import { FEES_NOTE, feesRose, solText } from '@/features/basket/ui/fees'
 import { marketClosed } from '@/features/basket/ui/market'
 import { dayLabel, toCents, usdc } from '@/features/basket/ui/money'
 import { Label, Leader, Mono, Receipt, Serif, Stamp, usePaper, type Tone } from '@/features/basket/ui/paper'
 import { legShares, sharesText } from '@/features/basket/ui/legs'
+import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
 import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import { formatError } from '@/features/wallet/util/format-error'
 
 import { readHolding, readReference } from './data-access/holding'
-import { resumeSells, useSells } from './data-access/sell-orders'
+import { resumeSells, sellStore, useSells } from './data-access/sell-orders'
 import { gapLevel, hasPendingSale } from './util/sell-math'
 import { NoRoute, quoteSale, sellToken, type Portion, type SaleQuote } from './util/sell'
 
@@ -39,31 +42,13 @@ const STATUS: Record<OrderLeg['status'], { text: string; tone: Tone }> = {
   signed: { text: 'SENDING', tone: 'warn' },
 }
 
-function Window({ until }: { until: number }) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [])
-  const left = Math.max(0, Math.ceil((until - now) / 1000))
-  return left > 0 ? (
-    <Notice title={`Approve in your wallet within ${left} seconds`} tone={left > 8 ? 'ink' : 'warn'}>
-      The sale can only be sent for this long. After that it is not sent and nothing changes in your wallet.
-    </Notice>
-  ) : (
-    <Notice title="The approval window has closed" tone="warn">
-      If you approved just now, this page updates by itself. Otherwise nothing was sold.
-    </Notice>
-  )
-}
-
 const lamportsUsd = (lamports: number, solUsdMicros: number) => (lamports * solUsdMicros) / 1e9
-const sol = (lamports: number) => `${(lamports / 1e9).toFixed(5)} SOL`
 
 function Sale({ order }: { order: Order }) {
   const p = usePaper()
   const leg = order.legs[0]
-  const word = STATUS[leg.status]
+  const unknown = isUnknown(leg)
+  const word = unknown ? { text: 'NOT CONFIRMED', tone: 'warn' as Tone } : STATUS[leg.status]
   const shares = sharesText(legShares(leg))
   return (
     <Receipt torn={false}>
@@ -73,7 +58,7 @@ function Sale({ order }: { order: Order }) {
       {leg.status === 'failed' || leg.status === 'expired' ? (
         <Mono style={{ color: p.mute, fontSize: 13, lineHeight: 19 }}>Nothing was sold. Your tokens are still in your wallet.</Mono>
       ) : null}
-      {leg.status === 'sent' || leg.status === 'signed' ? (
+      {!unknown && (leg.status === 'sent' || leg.status === 'signed') ? (
         <Mono style={{ color: p.mute, fontSize: 13, lineHeight: 19 }}>Sent to Solana. This page updates when it lands, even if you close the app.</Mono>
       ) : null}
       {leg.signature ? <TextAction label="View on Solscan" onPress={() => void Linking.openURL('https://solscan.io/tx/' + leg.signature)} /> : null}
@@ -88,6 +73,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
   const [choice, setChoice] = useState<Choice>(100)
   const [text, setText] = useState('')
   const [review, setReview] = useState<Review>({ s: 'idle' })
+  const attempt = useRef(0)
   const owner = wallet.account?.address ?? null
   const mine = sells.filter((o) => o.legs.some((l) => l.mint === mint))
   const inFlight = hasPendingSale(mine, mint)
@@ -128,6 +114,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
   async function quote(note?: string, again?: Portion) {
     const want = again ?? portion
     if (!want) return
+    attempt.current++
     try {
       setReview({ s: 'quoting' })
       const account = wallet.account ?? (await wallet.connect())
@@ -140,11 +127,14 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
 
   async function approve(q: SaleQuote, want: Portion) {
     if (Date.now() - q.at > FRESH_MS) return quote('Prices were refreshed. Check the new numbers, then approve.', want)
+    const mine = ++attempt.current
     try {
       setReview({ portion: want, q, s: 'signing' })
       await sellToken(q, wallet, (until) => setReview((r) => (r.s === 'signing' ? { ...r, until } : r)))
-      setReview({ s: 'idle' })
+      if (mine === attempt.current) setReview({ s: 'idle' })
     } catch (e) {
+      if (mine !== attempt.current) return
+      if (feesRose(e)) return void quote(FEES_NOTE, want)
       setReview({ message: formatError(e), s: 'error' })
     }
   }
@@ -183,8 +173,10 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
           <Notice title="Could not read your balance" tone="bad">{formatError(holding.error)}</Notice>
           <LineButton label="Try again" onPress={() => void holding.refetch()} />
         </View>
-      ) : inFlight ? (
-        <Notice title="A sale of this token is in progress" tone="warn">It finishes on its own. Close the app if you like, it picks up again when you open it.</Notice>
+      ) : inFlight && review.s !== 'signing' ? (
+        mine.some((o) => isUnknown(o.legs[0])) ? null : (
+          <Notice title="A sale of this token is in progress" tone="warn">It finishes on its own. Close the app if you like, it picks up again when you open it.</Notice>
+        )
       ) : h && h.balance === 0n ? null : (
         <View style={{ gap: 14 }}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -224,14 +216,14 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
               <Leader strong label="Minimum you receive" sub="The sale fails rather than pay less than this" value={usdc(Number(q.minOut))} />
               <Leader
                 label="Network fee"
-                sub={q.solUsdMicros === null ? undefined : sol(q.feeLamports)}
-                value={q.solUsdMicros === null ? sol(q.feeLamports) : usdc(lamportsUsd(q.feeLamports, q.solUsdMicros))}
+                sub={q.solUsdMicros === null ? undefined : solText(q.feeLamports)}
+                value={q.solUsdMicros === null ? solText(q.feeLamports) : usdc(lamportsUsd(q.feeLamports, q.solUsdMicros))}
               />
               {q.rentLamports > 0 ? (
                 <Leader
                   label="Account rent"
-                  sub={`held by the network for ${q.newAccounts} new USDC account in your wallet`}
-                  value={q.solUsdMicros === null ? sol(q.rentLamports) : usdc(lamportsUsd(q.rentLamports, q.solUsdMicros))}
+                  sub={`${q.solUsdMicros === null ? '' : solText(q.rentLamports) + ', '}held by the network for ${q.newAccounts} new USDC account in your wallet`}
+                  value={q.solUsdMicros === null ? solText(q.rentLamports) : usdc(lamportsUsd(q.rentLamports, q.solUsdMicros))}
                 />
               ) : null}
               <Leader label="Price impact" value={q.priceImpactPct === null ? 'unknown' : q.priceImpactPct.toFixed(2) + '%'} />
@@ -255,10 +247,10 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
               No reference price is available right now. The minimum you receive above is still enforced.
             </Notice>
           ) : null}
-          {review.s === 'signing' && review.until ? <Window until={review.until} /> : null}
+          {review.s === 'signing' && review.until ? <WindowNotice noun="sale" onAgain={() => void quote('Check the numbers again, then approve.', review.portion)} until={review.until} /> : null}
           {review.s === 'quoted' && review.note ? <Notice title={review.note} tone="ink" /> : null}
           {q && q.lamports < q.feeLamports + q.rentLamports ? (
-            <Notice title="Not enough SOL for the fee" tone="bad">{`You have ${sol(q.lamports)} and the fee and rent need ${sol(q.feeLamports + q.rentLamports)}.`}</Notice>
+            <Notice title="Not enough SOL for the fee" tone="bad">{`You have ${solText(q.lamports)} and the fee and rent need ${solText(q.feeLamports + q.rentLamports)}.`}</Notice>
           ) : null}
           {review.s === 'error' ? <Notice title="Not sold" tone="bad">{review.message}</Notice> : null}
           {review.s === 'noroute' ? (
@@ -295,7 +287,10 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
         <View style={{ gap: 12 }}>
           <Label>Your sales of this token</Label>
           {mine.slice(0, 5).map((o) => (
-            <Sale key={o.id} order={o} />
+            <View key={o.id} style={{ gap: 8 }}>
+              <Sale order={o} />
+              {isUnknown(o.legs[0]) && review.s !== 'signing' ? <UnknownLeg leg={o.legs[0]} noun="sale" orderId={o.id} store={sellStore} /> : null}
+            </View>
           ))}
         </View>
       ) : null}
