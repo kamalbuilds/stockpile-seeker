@@ -128,7 +128,7 @@ const landed = async (ctx, tx) => {
 test('single-stock buy: the buy is on disk with its limit before the wallet opens, and the wallet gets a fresh blockhash', async () => {
   const ctx = await setup()
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
-  const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'))
+  const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address)
   let onDisk
   let token
   const wallet = shelfWallet(ctx, async (txs) => {
@@ -148,7 +148,7 @@ test('single-stock buy: the app is killed after the wallet sent, the buy is foun
   const ctx = await setup()
   const mint = ctx.world.mintOf('aapl')
   const first = await load(ctx, 'features/shelf/util/buy.ts')
-  const q = await first.quoteBuy(2, 'USDC', mint)
+  const q = await first.quoteBuy(2, 'USDC', mint, ctx.wallet.account.address)
   let sent = false
   const wallet = shelfWallet(ctx, async (txs) => {
     await landed(ctx, txs[0])
@@ -180,7 +180,7 @@ test('single-stock buy: the app is killed after the wallet sent, the buy is foun
 test('single-stock buy: a wallet that signed nothing releases the stock for a new try', async () => {
   const ctx = await setup()
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
-  const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'))
+  const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address)
   const declined = shelfWallet(ctx, async () => {
     throw Object.assign(new Error('User declined'), { code: -1 })
   })

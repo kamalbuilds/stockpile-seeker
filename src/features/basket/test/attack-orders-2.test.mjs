@@ -71,11 +71,11 @@ test('N1 basket, sign-and-send wallet: pressing Back may still have sent, so the
   assert.equal(leg('aapl').signature, '')
 })
 
-test('N1 basket, sign-and-send wallet: only an explicit did-not-sign answer releases the leg', async () => {
+test('N1 basket, sign-and-send wallet: an explicit did-not-sign answer at the first approval drops the order', async () => {
   const declined = Object.assign(new Error('User declined'), { code: -1 })
   const ctx = await setup({ habits: ONE, wallet: { caps: SEND, behaviour: () => ({ throw: declined }) } })
   await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet).catch(() => {})
-  assert.equal(leg('aapl').status, 'failed')
+  assert.deepEqual(diskOrders(), [])
 })
 
 test('N1 single stock, sign-only wallet: Back sends nothing, saves nothing, and buying works again at once', async () => {
@@ -83,7 +83,7 @@ test('N1 single stock, sign-only wallet: Back sends nothing, saves nothing, and 
   const { quoteBuy, executeBuy, shelfStore } = await load(ctx, 'features/shelf/util/buy.ts')
   const asset = undefined
   const owner = ctx.wallet.account.address
-  const q = () => quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'))
+  const q = () => quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address)
   ctx.wallet.behaviour = () => ({ throw: pressedBack() })
   await assert.rejects(executeBuy(ctx.wallet, owner, await q(), asset))
   assert.deepEqual(shelfStore.all(), [])
@@ -96,7 +96,7 @@ test('N1 single stock, sign-and-send wallet: Back stays unknown and holds the st
   const ctx = await setup()
   const { quoteBuy, executeBuy, shelfStore } = await load(ctx, 'features/shelf/util/buy.ts')
   const buy = async (signAndSendTransaction) =>
-    executeBuy({ chain: MAINNET, signAndSendTransaction }, ctx.wallet.account.address, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl')), undefined)
+    executeBuy({ chain: MAINNET, signAndSendTransaction }, ctx.wallet.account.address, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address), undefined)
   await assert.rejects(buy(async () => { throw pressedBack() }))
   assert.equal(shelfStore.all()[0].legs[0].status, 'sent')
   await assert.rejects(buy(async () => [new Uint8Array(64).fill(7)]), /still being confirmed/)
@@ -132,7 +132,7 @@ test('N5: a single-stock buy of the same company is not taken as the basket purc
   const { ctx } = await unknownLeg()
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
   const wallet = { chain: MAINNET, signAndSendTransaction: async (txs) => [bytes(await land(ctx, txs[0]))] }
-  await executeBuy(wallet, ctx.wallet.account.address, await quoteBuy(5, 'USDC', ctx.world.mintOf('aapl')))
+  await executeBuy(wallet, ctx.wallet.account.address, await quoteBuy(5, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address))
   await ctx.app.orders.resumePending()
   assert.equal(leg('aapl').signature, '', 'the basket leg was never sent, yet it is ' + leg('aapl').status)
 })
@@ -147,12 +147,16 @@ test('N5: a sale of the same size is not taken as a purchase', async () => {
   assert.equal(leg('aapl').signature, '', 'tokens left the wallet, yet the leg is ' + leg('aapl').status)
 })
 
-test('N6: a listed transaction that could not be read keeps the leg locked', async () => {
+test('N6: a listed transaction that could not be read is kept for the person to decide, and keeps the leg locked until they do', async () => {
   const { ctx, held, resolve } = await unknownLeg()
-  await land(ctx, held)
+  const signature = await land(ctx, held)
   lie('getTransaction', (body) => (body.result = null))
   clock.now += 11 * 60_000
-  await assert.rejects(resolve(true), /Could not check the network/)
+  assert.equal(await resolve(false), 'ambiguous', 'the first look only shows the transaction, it never releases')
+  assert.deepEqual(leg('aapl').candidates, [signature])
+  assert.equal(leg('aapl').status, 'sent', 'the leg is still locked')
+  assert.equal(await resolve(true), 'released', 'the person has seen it and says none of them')
+  assert.deepEqual(leg('aapl').prevSignatures, [signature])
 })
 
 test('N7: a signature the app cannot match is never given to a company by position', async () => {
@@ -301,7 +305,7 @@ test('N16: a single-stock buy on devnet is refused before the wallet opens', asy
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
   let asked = false
   const wallet = { chain: 'solana:devnet', signAndSendTransaction: async () => ((asked = true), [new Uint8Array(64).fill(7)]) }
-  await executeBuy(wallet, ctx.wallet.account.address, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'))).catch(() => {})
+  await executeBuy(wallet, ctx.wallet.account.address, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address)).catch(() => {})
   assert.equal(asked, false)
 })
 
@@ -320,7 +324,7 @@ for (const [name, patch] of [
     const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
     let asked = false
     const single = { ...patch, account: wallet.account, signAndSendTransaction: async () => ((asked = true), [new Uint8Array(64).fill(7)]) }
-    await assert.rejects(executeBuy(single, ctx.wallet.account.address, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'))), /not on Solana mainnet/)
+    await assert.rejects(executeBuy(single, ctx.wallet.account.address, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address)), /not on Solana mainnet/)
     assert.equal(asked, false)
   })
 }
@@ -465,12 +469,12 @@ test('N8: an unreadable single-stock record stops the next single-stock buy befo
   const ctx = await setup()
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
   const owner = ctx.wallet.account.address
-  assert.ok(await executeBuy(ctx.wallet, owner, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'))))
+  assert.ok(await executeBuy(ctx.wallet, owner, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), owner)))
   disk.set('shelf-buys:orders', '{broken')
   await restart(ctx)
   const again = await load(ctx, 'features/shelf/util/buy.ts')
   const sent = ctx.world.sent.length
-  await assert.rejects(again.executeBuy(ctx.wallet, owner, await again.quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'))), /could not be read/)
+  await assert.rejects(again.executeBuy(ctx.wallet, owner, await again.quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), owner)), /could not be read/)
   assert.equal(ctx.world.sent.length, sent)
   assert.equal(disk.get('shelf-buys:orders.unreadable'), '{broken')
 })
@@ -480,7 +484,7 @@ test('N7: a landing that another saved order already owns is not given to the un
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
   const micros = leg('aapl').micros
   const wallet = { chain: MAINNET, signAndSendTransaction: async (txs) => [bytes(await land(ctx, txs[0]))] }
-  await executeBuy(wallet, ctx.wallet.account.address, await quoteBuy(micros / 1_000_000, 'USDC', ctx.world.mintOf('aapl')))
+  await executeBuy(wallet, ctx.wallet.account.address, await quoteBuy(micros / 1_000_000, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address))
   await ctx.app.orders.resumePending()
   assert.equal(leg('aapl').signature, '', 'the basket leg took the single-stock purchase: ' + leg('aapl').status)
 })

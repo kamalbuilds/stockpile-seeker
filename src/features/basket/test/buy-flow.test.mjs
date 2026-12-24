@@ -188,17 +188,17 @@ test('sign-and-send with one transaction per approval: a decline on the second a
   assert.match(order.legs.find((l) => l.assetId === 'aapl').error, /Nothing was signed/)
 })
 
-test('sign-and-send declined at the first approval: nothing sent, every leg released and retryable', async () => {
+test('sign-and-send declined at the first approval: nothing sent, the order is dropped and the same basket buys fresh', async () => {
   const ctx = await setup({ wallet: { caps: sendOnly, behaviour: () => 'decline' } })
   const q = await quote(ctx)
   await refuses(ctx, ctx.app.buy.buyBasket(q, ctx.wallet), /Nothing was signed in your wallet/)
-  assert.deepEqual(legStates(), { nflx: 'failed', aapl: 'failed', tsla: 'failed' })
+  assert.deepEqual(diskOrders(), [])
   assert.equal(ctx.world.sent.length, 0)
   ctx.wallet.behaviour = () => 'sign'
-  const again = await ctx.app.buy.retryLegs(diskOrders()[0].id, ctx.wallet)
+  const again = await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
   await settled(ctx, again)
   assert.deepEqual(legStates(), { nflx: 'confirmed', aapl: 'confirmed', tsla: 'confirmed' })
-  assert.deepEqual(diskOrders()[0].legs.map((l) => l.attempt), [1, 1, 1])
+  assert.deepEqual(diskOrders()[0].legs.map((l) => l.attempt), [0, 0, 0])
 })
 
 test('sign-and-send: a wallet that returns fewer signatures than it was given still has every returned signature adopted', async () => {

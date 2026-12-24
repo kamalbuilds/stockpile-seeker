@@ -22,6 +22,13 @@ export interface OrderLeg {
   inMint?: string
   inAmount?: string
   startSlot?: number
+  // Set on a sale. A sale is matched in the wallet's history only by a sale: the token leaves and the USDC arrives.
+  side?: 'sell'
+  // The network fee and account rent the person approved for this leg: a retry is held to them.
+  feeLamports?: number
+  rentLamports?: number
+  // Transactions in the wallet that may be this leg's purchase (more than one, or one that could not be read). The leg holds its company until the person picks one or says none of them.
+  candidates?: string[]
   // The wallet sent this transaction and may have replaced its blockhash, so the saved expiry proves nothing and the leg never expires by itself.
   walletSent?: boolean
   attempt: number
@@ -42,8 +49,14 @@ export interface Observation {
   status: { err: unknown; confirmation: 'processed' | 'confirmed' | 'finalized' } | null
   // The block height at confirmed commitment.
   blockHeight: number
-  // True only when the status was read with a search of transaction history and the read succeeded. A null status without it proves nothing.
+  // True only when the status was read with a search of transaction history by a node that had reached the slot we last saw, and that still keeps the slots since the attempt began. A null status without it proves nothing.
   searched?: boolean
+}
+
+// found: transactions that match the leg. unreadable: listed transactions that could not be read (a newer version, or no answer for one): the person decides about those.
+export interface History {
+  found: string[]
+  unreadable: string[]
 }
 
 export interface OrderStore {
@@ -63,9 +76,10 @@ export function assertReadable(store: OrderStore) {
 // observe must read the block height BEFORE the signature status, so a landing between the two reads can never look like an expiry.
 export interface Chain {
   send(txBase64: string): Promise<unknown>
-  observe(signature: string): Promise<Observation>
-  // Signatures of the owner's confirmed transactions that bought or sold this leg (same mint, same amount). Throws when any read fails: a partial read must never look like "nothing found".
-  history(owner: string, leg: OrderLeg): Promise<string[]>
+  // since: the slot the attempt began at. A node that has dropped the slots since then answers with searched false.
+  observe(signature: string, since?: number): Promise<Observation>
+  // The owner's confirmed transactions that bought or sold this leg (same mint, same amount). Throws when any read fails: a partial read must never look like "nothing found".
+  history(owner: string, leg: OrderLeg): Promise<History>
 }
 
 export interface Clock {
@@ -96,7 +110,9 @@ export const trackStore = (store: OrderStore) => void tracked.add(store)
 
 export const isPending = (l: OrderLeg) => l.status === 'signed' || l.status === 'sent'
 export const canRetry = (l: OrderLeg) => l.status === 'failed' || l.status === 'expired'
-const holds = (l: OrderLeg) => isPending(l) || l.status === 'confirmed'
+// Still open: being confirmed, or waiting for the person to choose among possible matches.
+export const inFlight = (l: OrderLeg) => isPending(l) || !!l.candidates?.length
+const holds = (l: OrderLeg) => inFlight(l) || l.status === 'confirmed'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -109,9 +125,10 @@ export function encodeErr(err: unknown): string {
   }
 }
 
-export function lockedAssets(orders: Order[], week: string): Set<string> {
+// A wallet's week is its own: another wallet on the same phone neither locks nor is locked.
+export function lockedAssets(orders: Order[], week: string, owner: string): Set<string> {
   const out = new Set<string>()
-  for (const o of orders) if (o.week === week) for (const l of o.legs) if (holds(l)) out.add(l.assetId)
+  for (const o of orders) if (o.week === week && o.owner === owner) for (const l of o.legs) if (holds(l)) out.add(l.assetId)
   return out
 }
 
@@ -172,8 +189,8 @@ function checkFresh(l: OrderLeg) {
   if (bad) throw new OrderError('Leg is not a signed, intent or skipped leg with its transaction and expiry')
 }
 
-function checkLocks(orders: Order[], week: string, legs: OrderLeg[]) {
-  const locked = lockedAssets(orders, week)
+function checkLocks(orders: Order[], week: string, owner: string, legs: OrderLeg[]) {
+  const locked = lockedAssets(orders, week, owner)
   const seen = new Set<string>()
   for (const l of legs) {
     if (seen.has(l.assetId)) throw new OrderError('Two legs for the same company')
@@ -188,7 +205,7 @@ export function startOrder(store: OrderStore, order: Order): Order {
   if (all.some((o) => o.id === order.id)) throw new OrderError('Order already exists')
   if (!order.legs.length) throw new OrderError('Order has no legs')
   for (const l of order.legs) checkFresh(l)
-  checkLocks(all, order.week, order.legs)
+  checkLocks(all, order.week, order.owner, order.legs)
   store.save(order)
   return order
 }
@@ -200,7 +217,7 @@ export function addLegs(store: OrderStore, orderId: string, legs: OrderLeg[]): O
   if (!order) throw new OrderError('Order not found')
   if (!legs.length) return order
   for (const l of legs) checkFresh(l)
-  checkLocks(all, order.week, legs)
+  checkLocks(all, order.week, order.owner, legs)
   const next = { ...order, legs: [...order.legs, ...legs] }
   store.save(next)
   return next
@@ -218,7 +235,7 @@ export function fillLegs(store: OrderStore, orderId: string, legs: OrderLeg[]): 
     if (i < 0 || !neverSent(next[i])) throw new OrderError('No unsent leg for this company in the order')
     next[i] = l
   }
-  checkLocks(all, order.week, legs)
+  checkLocks(all, order.week, order.owner, legs)
   const saved = { ...order, legs: next }
   store.save(saved)
   return saved
@@ -230,7 +247,9 @@ const neverSent = (l: OrderLeg) => l.status === 'failed' && !l.signature && !l.t
 export function dropOrder(store: OrderStore, orderId: string) {
   const order = store.all().find((o) => o.id === orderId)
   if (!order) return
-  if (!order.legs.every(neverSent)) throw new OrderError('An order with a signed or sent leg cannot be removed')
+  // A wallet-sent leg stores the unsigned transaction, which can never land, so it counts as unsent while it has no signature.
+  const unsent = (l: OrderLeg) => l.status === 'failed' && !l.signature && !l.prevSignatures.length && (!l.tx || !!l.walletSent)
+  if (!order.legs.every(unsent)) throw new OrderError('An order with a signed or sent leg cannot be removed')
   if (!store.remove) throw new OrderError('This record cannot remove an order')
   store.remove(orderId)
 }
@@ -295,7 +314,7 @@ async function observeLeg(
   clock: Clock,
 ): Promise<Observation | null> {
   try {
-    const obs = await chain.observe(leg.signature)
+    const obs = await chain.observe(leg.signature, leg.startSlot)
     patchLeg(store, orderId, leg.assetId, leg.signature, (l) => judge(l, obs, clock.now()))
     return obs
   } catch (e) {
@@ -387,33 +406,54 @@ export async function resume(store: OrderStore, chain: Chain, opts: SettleOption
 }
 
 // A leg that left the app (signed, sent or handed to the wallet) may have a purchase on chain whatever the record says.
-const reachedWallet = (l: OrderLeg) => !!(l.signature || l.tx || l.prevSignatures.length)
+export const reachedWallet = (l: OrderLeg) => !!(l.signature || l.tx || l.prevSignatures.length)
 const REREAD_MAX_AGE_MS = 7 * 86_400_000
 
-const knownSignatures = (store: OrderStore) =>
-  new Set([store, ...tracked].flatMap((s) => s.all().flatMap((o) => o.legs.flatMap((l) => [l.signature, ...l.prevSignatures]))))
+// A transaction already given to a leg, or offered to another leg as a possible match, is never offered again. The asking leg's own offers stay open to it.
+const knownSignatures = (store: OrderStore, own?: { orderId: string; assetId: string }) =>
+  new Set(
+    [store, ...tracked].flatMap((s) =>
+      s.all().flatMap((o) =>
+        o.legs.flatMap((l) => [
+          l.signature,
+          ...l.prevSignatures,
+          ...(own && o.id === own.orderId && l.assetId === own.assetId ? [] : (l.candidates ?? [])),
+        ]),
+      ),
+    ),
+  )
 
-// Reads every signature ever recorded for the leg, then the wallet's history since the attempt began. A purchase found is adopted as the leg's own, and a leg bought twice says so. An unreadable answer throws: it is never "nothing found".
+const MATCHES = 'Your wallet shows a transaction that may be this purchase. Choose it, or say none of them.'
+
+// What the wallet's history showed that no leg has yet: one clean match is the leg's own, anything more (or anything that could not be read) is the person's to decide.
+const unclaimed = (store: OrderStore, own: { orderId: string; assetId: string }, seen: History) => {
+  const known = knownSignatures(store, own)
+  const fresh = (xs: string[]) => [...new Set(xs)].filter((s) => s && !known.has(s))
+  const hits = fresh(seen.found)
+  const unreadable = fresh(seen.unreadable)
+  return { hits, candidates: [...hits, ...unreadable], clear: hits.length === 1 && !unreadable.length }
+}
+
+// Reads every signature ever recorded for the leg, then (for a leg the wallet sent) the wallet's history since the attempt began. A purchase found is adopted as the leg's own. Several possible matches, or one that could not be read, are kept on the leg for the person. A signature the node cannot answer for, or an unreadable history, throws: it is never "nothing found".
+// A leg whose signature the app holds is judged by its signatures alone: history shows what the wallet sent, and says nothing about a transaction the app signed.
 async function recover(store: OrderStore, chain: Chain, orderId: string, leg: OrderLeg, clock: Clock): Promise<void> {
   const order = find(store, orderId)
   if (!order) return
   const mine = [leg.signature, ...leg.prevSignatures].filter(Boolean)
   const landed: { signature: string; confirmed: boolean }[] = []
-  let hits: string[] = []
+  let seen: History = { found: [], unreadable: [] }
   try {
     for (const signature of mine) {
-      const obs = await chain.observe(signature)
-      if (obs.status && obs.status.err == null) landed.push({ signature, confirmed: obs.status.confirmation !== 'processed' })
+      const obs = await chain.observe(signature, leg.startSlot)
+      if (obs.status) {
+        if (obs.status.err == null) landed.push({ signature, confirmed: obs.status.confirmation !== 'processed' })
+      } else if (!obs.searched) throw new OrderError(UNREADABLE)
     }
-    if (leg.status !== 'confirmed' && !landed.length) {
-      const known = knownSignatures(store)
-      hits = [...new Set(await chain.history(order.owner, leg))].filter((s) => s && !known.has(s))
-    }
+    if (leg.status !== 'confirmed' && !landed.length && leg.walletSent) seen = await chain.history(order.owner, leg)
   } catch {
     throw new OrderError(UNREADABLE)
   }
-  if (hits.length > 1) throw new OrderError('Your wallet shows more than one purchase of this stock. Check your wallet.')
-  const found = landed[0]?.signature ?? hits[0]
+  const { hits, candidates, clear } = unclaimed(store, { orderId, assetId: leg.assetId }, seen)
   if (leg.status === 'confirmed') {
     if (landed.some((l) => l.signature !== leg.signature))
       patchLeg(store, orderId, leg.assetId, leg.signature, (l) => ({
@@ -422,6 +462,13 @@ async function recover(store: OrderStore, chain: Chain, orderId: string, leg: Or
       }))
     return
   }
+  if (!landed.length && candidates.length && !clear) {
+    patchLeg(store, orderId, leg.assetId, leg.signature, (l) =>
+      l.candidates?.join() === candidates.join() ? l : { ...l, candidates, error: MATCHES, updatedAt: clock.now() },
+    )
+    return
+  }
+  const found = landed[0]?.signature ?? hits[0]
   if (!found) return
   patchLeg(store, orderId, leg.assetId, leg.signature, (l) => ({
     ...l,
@@ -436,6 +483,50 @@ async function recover(store: OrderStore, chain: Chain, orderId: string, leg: Or
   }))
 }
 
+// The person chose one of the possible matches: it becomes the leg's own and the chain says how it ended.
+export function pickMatch(store: OrderStore, orderId: string, assetId: string, signature: string, clock: Clock = realClock) {
+  const leg = find(store, orderId)?.legs.find((l) => l.assetId === assetId)
+  if (!leg?.candidates?.includes(signature)) throw new OrderError('That is not one of the possible matches')
+  patchLeg(store, orderId, assetId, leg.signature, (l) => ({
+    ...l,
+    signature,
+    prevSignatures: [...new Set([...l.prevSignatures, l.signature].filter((s) => s && s !== signature))],
+    candidates: undefined,
+    status: 'sent',
+    tx: '',
+    walletSent: true,
+    misses: 0,
+    error: null,
+    updatedAt: clock.now(),
+  }))
+}
+
+// The person said none of the possible matches is theirs: they are remembered as someone else's, so they are never offered again.
+export function declineMatches(store: OrderStore, orderId: string, assetId: string, clock: Clock = realClock) {
+  const leg = find(store, orderId)?.legs.find((l) => l.assetId === assetId)
+  if (!leg?.candidates?.length) throw new OrderError('No possible matches to decline')
+  patchLeg(store, orderId, assetId, leg.signature, (l) => ({
+    ...l,
+    prevSignatures: [...l.prevSignatures, ...(l.candidates ?? [])],
+    candidates: undefined,
+    error: null,
+    updatedAt: clock.now(),
+  }))
+}
+
+// Before another buy of one stock by one wallet: every attempt of it that was left open or expired is read again, so one that landed late is found first.
+// True when such an attempt turned out to have been bought.
+export async function recoverMint(store: OrderStore, chain: Chain, owner: string, mint: string, clock: Clock = realClock): Promise<boolean> {
+  let bought = false
+  for (const o of store.all().filter((x) => x.owner === owner))
+    for (const l of o.legs.filter((x) => x.mint === mint && canRetry(x) && reachedWallet(x))) {
+      await recover(store, chain, o.id, l, clock)
+      const now = find(store, o.id)?.legs.find((x) => x.assetId === l.assetId)
+      if (now && holds(now)) bought = true
+    }
+  return bought
+}
+
 // Before a new basket: every unfinished leg of this wallet's orders this week is looked at again, so a purchase that landed late is found first.
 export async function recoverWeek(store: OrderStore, chain: Chain, owner: string, week: string, clock: Clock = realClock) {
   for (const o of store.all().filter((x) => x.owner === owner && x.week === week))
@@ -444,7 +535,7 @@ export async function recoverWeek(store: OrderStore, chain: Chain, owner: string
 
 // A newer order of the same week that holds a leg means this one can no longer be retried: the week's budget is already spent there.
 const otherOrderHolds = (all: Order[], order: Order) =>
-  all.some((o) => o.id !== order.id && o.week === order.week && o.createdAt > order.createdAt && o.legs.some(holds))
+  all.some((o) => o.id !== order.id && o.owner === order.owner && o.week === order.week && o.createdAt > order.createdAt && o.legs.some(holds))
 
 // Looks at the chain again before offering anything. A leg is offered only when this very read succeeded and showed either an error at confirmed, or no signature past its expiry. An unreadable chain refuses.
 export async function retryableLegs(
@@ -470,7 +561,7 @@ export async function retryableLegs(
   const fresh = find(store, orderId)
   if (!fresh) throw new OrderError('Order not found')
   if (otherOrderHolds(store.all(), fresh)) return []
-  const locked = lockedAssets(store.all(), fresh.week)
+  const locked = lockedAssets(store.all(), fresh.week, fresh.owner)
   return fresh.legs.filter((l) => {
     if (!(canRetry(l) && !locked.has(l.assetId))) return false
     if (!l.signature || l.status === 'failed') return true
@@ -535,7 +626,7 @@ export async function resolveUnknown(
   if (leg.signature) {
     let obs: Observation
     try {
-      obs = await chain.observe(leg.signature)
+      obs = await chain.observe(leg.signature, leg.startSlot)
     } catch {
       throw new OrderError(UNREADABLE)
     }
@@ -545,16 +636,14 @@ export async function resolveUnknown(
     }
     if (!obs.searched) throw new OrderError(UNREADABLE)
   }
-  let found: string[]
+  let seen: History
   try {
-    found = await chain.history(order.owner, leg)
+    seen = await chain.history(order.owner, leg)
   } catch {
     throw new OrderError(UNREADABLE)
   }
-  const known = knownSignatures(store)
-  const hits = [...new Set(found.filter((sig) => sig && !known.has(sig)))]
-  if (hits.length > 1) return 'ambiguous'
-  if (hits.length === 1) {
+  const { hits, candidates, clear } = unclaimed(store, { orderId, assetId }, seen)
+  if (clear) {
     if (isIntent(leg)) adoptSignatures(store, orderId, [{ assetId, signature: hits[0] }], clock)
     else
       patchLeg(store, orderId, assetId, leg.signature, (l) => ({
@@ -567,11 +656,25 @@ export async function resolveUnknown(
       }))
     return 'adopted'
   }
-  if (clock.now() - (leg.startedAt ?? leg.updatedAt) < RELEASE_AFTER_MS) return 'waiting'
-  if (!userConfirmedNoPurchase) return 'needs-confirmation'
-  const why = 'Released: no purchase found in your wallet history'
-  if (isIntent(leg)) releaseIntents(store, orderId, [assetId], why, clock)
-  else patchLeg(store, orderId, assetId, leg.signature, (l) => ({ ...l, status: 'failed', error: why, updatedAt: clock.now() }))
+  const old = clock.now() - (leg.startedAt ?? leg.updatedAt) >= RELEASE_AFTER_MS
+  if (candidates.length) {
+    patchLeg(store, orderId, assetId, leg.signature, (l) =>
+      l.candidates?.join() === candidates.join() ? l : { ...l, candidates, error: MATCHES, updatedAt: clock.now() },
+    )
+    if (!(old && userConfirmedNoPurchase)) return 'ambiguous'
+  } else {
+    if (!old) return 'waiting'
+    if (!userConfirmedNoPurchase) return 'needs-confirmation'
+  }
+  const why = candidates.length ? 'Released: none of the possible matches was chosen' : 'Released: no purchase found in your wallet history'
+  patchLeg(store, orderId, assetId, leg.signature, (l) => ({
+    ...l,
+    status: 'failed',
+    prevSignatures: [...l.prevSignatures, ...candidates],
+    candidates: undefined,
+    error: why,
+    updatedAt: clock.now(),
+  }))
   return 'released'
 }
 
@@ -580,7 +683,7 @@ export function restartLegs(store: OrderStore, orderId: string, fresh: OrderLeg[
   const order = find(store, orderId)
   if (!order) throw new OrderError('Order not found')
   if (otherOrderHolds(store.all(), order)) throw new OrderError('Another order this week already holds legs')
-  const locked = lockedAssets(store.all(), order.week)
+  const locked = lockedAssets(store.all(), order.week, order.owner)
   const legs = order.legs.slice()
   const seen = new Set<string>()
   for (const f of fresh) {

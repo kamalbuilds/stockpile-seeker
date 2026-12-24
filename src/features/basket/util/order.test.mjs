@@ -94,7 +94,7 @@ function world() {
     },
     async history() {
       if (w.histDown) throw new Error('HTTP 429')
-      return w.hist
+      return { found: w.hist, unreadable: w.histUnreadable ?? [] }
     },
   }
   w.clock = { now: () => w.t, sleep: async (ms) => void ((w.t += ms), (w.height += w.tick)) }
@@ -140,7 +140,7 @@ test('startOrder refuses malformed legs, duplicates, an existing id and a leg al
   assert.throws(() => startOrder(store, order('o1', [leg('b', 's3', 150)])), /already exists/)
   assert.throws(() => startOrder(store, order('o2', [leg('a', 's4', 150)])), /already bought or in progress/)
   startOrder(store, order('o3', [leg('a', 's5', 150)], '2027-01-01'))
-  assert.deepEqual([...lockedAssets(store.all(), '2026-12-25')], ['a'])
+  assert.deepEqual([...lockedAssets(store.all(), '2026-12-25', 'owner')], ['a'])
 })
 
 test('kill between sign and send: the saved signed leg is sent again with the same signature and confirms', async () => {
@@ -448,7 +448,8 @@ test('A4: a retry is not offered when the chain could not be read, and the leg s
 test('a retry is offered only when this read was clean and searched history', async () => {
   const { w, store } = await expiredOrder()
   const blind = { ...w.chain, observe: async () => ({ status: null, blockHeight: 400 }) }
-  assert.deepEqual(await retryableLegs(store, blind, 'o1', w.clock), [])
+  await assert.rejects(() => retryableLegs(store, blind, 'o1', w.clock), /Could not check the network/)
+  assert.equal(statusOf(store, 'o1').a, 'expired')
   assert.deepEqual(
     (await retryableLegs(store, w.chain, 'o1', w.clock)).map((l) => l.assetId),
     ['a'],
@@ -500,7 +501,7 @@ test('a skipped leg is saved with its reason, holds nothing, and is never sent o
   const seen = []
   const chain = { ...w.chain, observe: (s) => (seen.push(s), w.chain.observe(s)) }
   startOrder(store, order('o1', [leg('a', 's1', 150), skipped]))
-  assert.deepEqual([...lockedAssets(store.all(), '2026-12-25')], ['a'])
+  assert.deepEqual([...lockedAssets(store.all(), '2026-12-25', 'owner')], ['a'])
   await resume(store, chain, fast(w))
   assert.deepEqual(w.sends, ['s1'])
   assert.deepEqual(

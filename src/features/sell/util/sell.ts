@@ -382,12 +382,12 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
           week: id,
           owner: quoted.owner,
           createdAt: Date.now(),
-          legs: [{ ...legOf(built, { status: 'sent', signature: '', walletSent: true }), multiplier: quoted.multiplier }],
+          legs: [{ ...legOf(built, { status: 'sent', signature: '', walletSent: true, side: 'sell' }), multiplier: quoted.multiplier }],
         }
         startOrder(sellStore, record)
         try {
           await signAndRecord(wallet, support, id, [built], (legs) =>
-            sellStore.save({ ...record, legs: legs.map((l) => ({ ...l, multiplier: quoted.multiplier })) }),
+            sellStore.save({ ...record, legs: legs.map((l) => ({ ...l, side: 'sell' as const, multiplier: quoted.multiplier })) }),
             sellStore,
           )
         } catch (e) {

@@ -187,8 +187,8 @@ test('sign-and-send wallet, killed while the wallet is open: the intent legs hol
   const mark = ctx.world.calls.length
   await ctx.app.orders.resumePending()
   const asked = ctx.world.calls.slice(mark)
-  assert.equal(asked.length, 6, 'each of the three unknown legs is looked up in the wallet history: its token account under both token programs')
-  assert.ok(asked.every((c) => c.name === 'getSignaturesForAddress'), 'the history lookup only reads: ' + asked.map((c) => c.name))
+  assert.equal(asked.filter((c) => c.name === 'getSignaturesForAddress').length, 6, 'each of the three unknown legs is looked up in the wallet history: its token account under both token programs')
+  assert.ok(asked.every((c) => ['getEpochInfo', 'getFirstAvailableBlock', 'getSignaturesForAddress'].includes(c.name)), 'the history lookup only reads: ' + asked.map((c) => c.name))
   assert.equal(ctx.world.sent.length, 0, 'the app sends nothing')
   assert.equal(ctx.wallet.calls.signAndSend.length, 1, 'the wallet is not opened again')
   assert.equal(ctx.wallet.calls.sign.length, 0)

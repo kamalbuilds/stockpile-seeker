@@ -20,7 +20,7 @@ async function buyWithLostAapl({ height = 1001, lost = ['aapl'], ...opts } = {})
     },
   })
   ctx.world.onCall = (c) => {
-    if (c.name === 'getBlockHeight' && c.n === 2) ctx.world.height = height
+    if (c.name === 'getEpochInfo' && c.n === 1) ctx.world.height = height
   }
   const res = await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
   await settle(ctx, res)
@@ -51,7 +51,7 @@ test('one look past the limit is not an expiry: a kill after the first miss leav
     },
   })
   ctx.world.onCall = (c) => {
-    if (c.name === 'getBlockHeight' && c.n === 2) ctx.world.height = 1001
+    if (c.name === 'getEpochInfo' && c.n === 1) ctx.world.height = 1001
   }
   ctx.world.killOn(named('getSignatureStatuses', 4), 'before')
   ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet).catch(() => {})
@@ -191,7 +191,7 @@ test('retry needs USDC only for the legs it retries: exactly that much passes, a
   const { ctx, res } = await buyWithLostAapl()
   assert.equal(leg('aapl').micros, 1_500_000)
   ctx.world.usdc = 1_499_999
-  await refuses(ctx, ctx.app.buy.retryLegs(res.order.id, ctx.wallet), /^No leg could be bought right now: This swap would fail on chain right now/)
+  await refuses(ctx, ctx.app.buy.retryLegs(res.order.id, ctx.wallet), /^No leg could be bought right now: Not enough USDC: this needs 1\.5 USDC and your wallet holds 1\.499999 USDC\./)
   assert.equal(ctx.wallet.calls.sign.length, 1)
   ctx.world.usdc = 1_500_000
   const done = await ctx.app.buy.retryLegs(res.order.id, ctx.wallet)

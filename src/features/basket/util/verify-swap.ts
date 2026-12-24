@@ -11,6 +11,7 @@ import {
   getTransactionDecoder,
   getTransactionEncoder,
 } from '@solana/kit'
+import { isSolanaError, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED } from '@solana/kit'
 import type { Address, Base64EncodedWireTransaction, Rpc as KitRpc, SolanaRpcApi } from '@solana/kit'
 
 export const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
@@ -23,6 +24,9 @@ export const MAX_REFERENCE_GAP_PCT = 5
 export const BASE_FEE_LAMPORTS = 5000n
 // No swap is worth more than this in network fees: 0.002 SOL.
 export const MAX_FEE_LAMPORTS = 2_000_000n
+// One new token account costs about 0.002 SOL. A node that says more than 0.01 SOL for one is not believed.
+export const MAX_RENT_LAMPORTS = 10_000_000n
+const ACCOUNT_READS = 3
 
 const COMPUTE_BUDGET = 'ComputeBudget111111111111111111111111111111'
 const ATA_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'
@@ -305,6 +309,16 @@ const MAX_BYTES = 1232
 
 export class SwapVerifyError extends Error {}
 
+/** The wallet holds less than the swap needs. Said before the simulation, with both numbers. */
+export class NotEnough extends SwapVerifyError {}
+
+/** The node that answered is behind the one that was read first. Not a verdict on the swap. */
+export class NetworkBehind extends Error {
+  constructor() {
+    super('The network is behind right now, so nothing was checked or signed. Try again in a moment.')
+  }
+}
+
 /** The network says this exact transaction fails right now. */
 export class SimulationFailed extends SwapVerifyError {
   detail: string
@@ -579,6 +593,7 @@ export interface Snap {
 }
 
 const SEND_TIMEOUT_MS = 10_000
+const LAG_RETRIES = 3
 const enc = getAddressEncoder()
 const dec = getAddressDecoder()
 
@@ -610,7 +625,7 @@ export interface GroundTruth {
 }
 
 // What the simulation says would happen to the owner's balances. Any value that is missing refuses.
-export function assertGroundTruth(g: GroundTruth): { received: bigint; rent: bigint; newAccounts: number } {
+export function assertGroundTruth(g: GroundTruth): { received: bigint; rent: bigint; newAccounts: number; unwrapped: bigint } {
   const { keys, pre, post } = g
   if (pre.length !== keys.length || post.length !== keys.length) bad('the simulation did not return every account')
   if (g.fee === null) bad('the network fee could not be read')
@@ -619,6 +634,7 @@ export function assertGroundTruth(g: GroundTruth): { received: bigint; rent: big
   let solDrop: bigint | null = null
   let wsolDrop = 0n
   let rentKept = 0n
+  let unwrapped = 0n
   let newAccounts = 0
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i]
@@ -636,6 +652,7 @@ export function assertGroundTruth(g: GroundTruth): { received: bigint; rent: big
     const mint = (pt ?? qt)!.mint
     if (pt) {
       if (!qt && mint !== WSOL) bad('it closes one of your token accounts')
+      if (!qt) unwrapped += pt.amount
       if (qt && mint === WSOL && qt.amount < pt.amount) bad('it spends wrapped SOL you already held')
       if (qt) {
         const [a, b] = [p!.data, q!.data]
@@ -676,7 +693,7 @@ export function assertGroundTruth(g: GroundTruth): { received: bigint; rent: big
   const allowed = g.fee! + rentKept + (solIn ? g.inAmount : 0n)
   if (spent > allowed) bad('it would take more SOL than the fees and account rent shown')
   if (solIn && spent < lowest) bad('it does not spend the SOL amount shown')
-  return { received, rent: rentKept, newAccounts }
+  return { received, rent: rentKept, newAccounts, unwrapped }
 }
 
 const fromJson = (
@@ -688,30 +705,80 @@ const fromJson = (
 
 const safeJson = (v: unknown) => JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? x.toString() : x))
 
+const shown = (raw: bigint, decimals: number) => String(Number(raw) / 10 ** decimals)
+
+// Before anything is simulated: the wallet must hold the dollars (or SOL) the swap spends and the SOL for the network fee.
+function assertFunds(x: { owner: string; inMint?: string }, v: VerifiedSwap, pre: (Snap | null)[]) {
+  const ownerBytes = enc.encode(address(x.owner)) as Uint8Array
+  const inMint = x.inMint ?? USDC
+  if (inMint !== USDC && inMint !== WSOL) return
+  let sol = 0n
+  let held = 0n
+  pre.forEach((s, i) => {
+    if (v.writable[i] === x.owner) sol = s?.lamports ?? 0n
+    const t = ownedToken(s, ownerBytes)
+    if (t && t.mint === inMint) held += t.amount
+  })
+  const fee = BASE_FEE_LAMPORTS + BigInt(v.priorityLamports)
+  if (inMint === WSOL) {
+    if (sol < v.inAmount + fee)
+      throw new NotEnough(`Not enough SOL: this needs ${shown(v.inAmount + fee, 9)} SOL and your wallet holds ${shown(sol, 9)} SOL.`)
+    return
+  }
+  if (held < v.inAmount)
+    throw new NotEnough(`Not enough USDC: this needs ${shown(v.inAmount, 6)} USDC and your wallet holds ${shown(held, 6)} USDC.`)
+  if (sol < fee) throw new NotEnough(`Not enough SOL for the network fee: this needs ${shown(fee, 9)} SOL and your wallet holds ${shown(sol, 9)} SOL.`)
+}
+
 // Simulates the exact bytes about to be signed and checks the owner's balances before and after.
 export async function checkGroundTruth(
   x: SwapExpectation & { rpc: KitRpc<SolanaRpcApi> },
   v: VerifiedSwap,
   minOut: bigint = v.minOut,
-): Promise<{ received: bigint; rent: bigint; newAccounts: number; fee: bigint }> {
+): Promise<{ received: bigint; rent: bigint; newAccounts: number; fee: bigint; unwrapped: bigint }> {
   const keys = v.writable
   if (keys.length > MAX_KEYS) bad('it touches ' + keys.length + ' accounts')
   const abortSignal = () => AbortSignal.timeout(SEND_TIMEOUT_MS)
   const tx = getTransactionDecoder().decode(getBase64Encoder().encode(x.txBase64))
   const addresses = keys as Address[]
-  const before = await x.rpc
-    .getMultipleAccounts(addresses, { encoding: 'base64', commitment: 'confirmed' })
-    .send({ abortSignal: abortSignal() })
-  const sim = await x.rpc
-    .simulateTransaction(x.txBase64 as Base64EncodedWireTransaction, {
-      encoding: 'base64',
-      sigVerify: false,
-      replaceRecentBlockhash: true,
-      commitment: 'confirmed',
-      minContextSlot: before.context.slot,
-      accounts: { encoding: 'base64', addresses },
-    })
-    .send({ abortSignal: abortSignal() })
+  const read = () => x.rpc.getMultipleAccounts(addresses, { encoding: 'base64', commitment: 'confirmed' }).send({ abortSignal: abortSignal() })
+  // The accounts are read again after the simulation. A wallet trading in between would make the balances differ from what the simulation started from, so that check is run again.
+  const attempt = async () => {
+    const before = await read()
+    // Only the wallet's own accounts and the ones to be opened decide the checks: a pool's accounts change every slot and say nothing about what leaves the wallet.
+    const ownerBytes = enc.encode(address(x.owner)) as Uint8Array
+    const mine = before.value.map((a, i) => a === null || keys[i] === x.owner || !!ownedToken(fromJson(a as never), ownerBytes))
+    const watched = (rows: typeof before.value) => safeJson(rows.filter((_, i) => mine[i]))
+    assertFunds(x, v, before.value.map((a) => (a === null ? null : fromJson(a as never))))
+    const simulate = () =>
+      x.rpc
+        .simulateTransaction(x.txBase64 as Base64EncodedWireTransaction, {
+          encoding: 'base64',
+          sigVerify: false,
+          replaceRecentBlockhash: true,
+          commitment: 'confirmed',
+          minContextSlot: before.context.slot,
+          accounts: { encoding: 'base64', addresses },
+        })
+        .send({ abortSignal: abortSignal() })
+    // A node that is behind the one the accounts came from answers -32016. That says nothing about the swap: ask again, then say the network is behind.
+    let sim
+    for (let n = 0; !sim; n++) {
+      try {
+        sim = await simulate()
+      } catch (e) {
+        if (!isSolanaError(e, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED)) throw e
+        if (n >= LAG_RETRIES) throw new NetworkBehind()
+      }
+    }
+    return { before, sim, steady: watched((await read()).value) === watched(before.value) }
+  }
+  let run = await attempt()
+  for (let n = 1; !run.steady; n++) {
+    if (n >= ACCOUNT_READS) bad('the accounts it touches kept changing while it was checked')
+    run = await attempt()
+  }
+  const { before, sim } = run
   if (sim.value.err) throw new SimulationFailed(safeJson(sim.value.err))
   const message = getBase64Decoder().decode(tx.messageBytes)
   const fee = await x.rpc
@@ -736,6 +803,7 @@ export async function checkGroundTruth(
       .send({ abortSignal: abortSignal() })
       .catch(() => null)
     if (rent === null || !(BigInt(rent) > 0n)) bad('the rent for a new account could not be read')
+    if (BigInt(rent!) > MAX_RENT_LAMPORTS) bad('one new account would cost ' + rent + ' lamports of rent, over the ' + MAX_RENT_LAMPORTS + ' limit')
     rentBySize.set(size, BigInt(rent!))
   }
   const seen = assertGroundTruth({

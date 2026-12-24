@@ -69,16 +69,33 @@ export const proc = { epoch: 0, dead: false }
 export const clock = { now: new Date(2026, 11, 28, 12, 0, 0).getTime() }
 export const FRIDAY_WEEK = '2026-12-25'
 Date.now = () => clock.now
+// The real AbortSignal.timeout would wake a killed app ten seconds later.
+AbortSignal.timeout = () => new AbortController().signal
 const defer = globalThis.setImmediate
+// Signing and verifying run on real threads for real time. A virtual timer must not fire, and move the clock, while one is running.
+let busy = 0
+for (const name of ['sign', 'verify', 'importKey', 'exportKey', 'generateKey', 'digest']) {
+  const real = crypto.subtle[name].bind(crypto.subtle)
+  crypto.subtle[name] = async (...args) => {
+    busy++
+    try {
+      return await real(...args)
+    } finally {
+      busy--
+    }
+  }
+}
 // A timer sleeps in virtual time: it fires at once and moves the clock. A timer set before a kill never fires.
 globalThis.setTimeout = (fn, ms = 0, ...args) => {
   if (proc.dead) return 0
   const e = proc.epoch
-  defer(() => {
+  const fire = () => {
     if (e !== proc.epoch) return
+    if (busy > 0) return void defer(fire)
     clock.now += ms
     fn(...args)
-  })
+  }
+  defer(fire)
   return 0
 }
 const dead = () => new Promise(() => {})
@@ -94,6 +111,7 @@ export async function until(pred, what = 'condition') {
   for (let i = 0; i < 2000; i++) {
     if (pred()) return
     await tick()
+    if (busy > 0) i--
   }
   throw new Error('never reached: ' + what)
 }
@@ -269,6 +287,7 @@ async function buildSwap(w, body) {
       { address: JUP, role: RO },
       ...(cfg.sim === 'otherTokenDrop' || cfg.sim === 'shortAccounts' ? [{ address: drainAta, role: W }] : []),
       ...(cfg.wsol ? [{ address: wsolAta, role: W }] : []),
+      ...(cfg.pool ? [{ address: addr(151), role: W }] : []),
     ],
   }
   const create = {
@@ -421,16 +440,17 @@ export async function submit(w, b64) {
   if (!w.landed.has(sig)) {
     const fate = w.cfg(swap.id).fate
     if (fate === 'confirm') {
-      w.landed.set(sig, { id: swap.id, err: null, status: 'confirmed', slot: w.height })
+      w.landed.set(sig, { id: swap.id, err: null, status: 'confirmed', slot: w.height + (w.slotOffset ?? 0) })
       if (swap.sale) {
         w.usdc += Number(swap.outAmount)
         w.hold[swap.mint] -= swap.inAmount
         w.noUsdcAta = false
-      }
+      } else if (swap.inMint === USDC) w.usdc -= Number(swap.inAmount)
+      else if (swap.inMint === WSOL) w.lamports -= Number(swap.inAmount)
     }
     if (fate === 'fail')
-      w.landed.set(sig, { id: swap.id, err: w.cfg(swap.id).err ?? { InstructionError: [3, { Custom: 6001 }] }, status: 'confirmed', slot: w.height })
-    if (fate === 'processed') w.landed.set(sig, { id: swap.id, err: null, status: 'processed', slot: w.height })
+      w.landed.set(sig, { id: swap.id, err: w.cfg(swap.id).err ?? { InstructionError: [3, { Custom: 6001 }] }, status: 'confirmed', slot: w.height + (w.slotOffset ?? 0) })
+    if (fate === 'processed') w.landed.set(sig, { id: swap.id, err: null, status: 'processed', slot: w.height + (w.slotOffset ?? 0) })
   }
   return sig
 }
@@ -438,6 +458,7 @@ export async function submit(w, b64) {
 // What the chain holds before the swap: the owner's SOL, the USDC account, an output account that already exists, and an account the route has no business touching.
 function before(w, key) {
   if (key === w.owner) return account(w.lamports, SYSTEM)
+  if (key === addr(151)) return account(RENT, SYSTEM)
   const a = w.accts.get(key)
   if (a?.kind === 'usdc') return w.noUsdcAta ? null : account(RENT, TOKEN, tokenData({ mint: USDC, owner: w.owner, amount: w.usdc }))
   if (a?.kind === 'held') return w.hold[a.mint] === undefined ? null : account(RENT, TOKEN22, tokenData({ mint: a.mint, owner: w.owner, amount: w.hold[a.mint] }))
@@ -449,7 +470,7 @@ function before(w, key) {
 
 // What the simulation says the same accounts hold afterwards. w.cfg(id).sim bends one thing at a time.
 const lamportsNeeded = (w, swap) =>
-  FEE_LAMPORTS + PRIORITY_LAMPORTS + (swap.creates.some((k) => !w.existing.has(k)) ? BigInt(RENT) : 0n)
+  FEE_LAMPORTS + PRIORITY_LAMPORTS + (swap.creates.some((k) => !w.existing.has(k)) ? BigInt(w.rent ?? RENT) : 0n)
 
 // The node refuses a simulation the owner cannot pay for: not enough USDC for the swap, or not enough SOL for the fee and the new account.
 const unaffordable = (w, swap) =>
@@ -501,8 +522,10 @@ function after(w, swap, key) {
 }
 
 async function rpc(w, method, params) {
-  const ctx = { context: { slot: w.height } }
+  const ctx = { context: { slot: w.height + (w.slotOffset ?? 0) } }
   if (w.rpcDown?.has(method)) throw new RpcFault(-32005, 'Node is behind')
+  if ((method === 'simulateTransaction' || method === 'getMultipleAccounts') && w.lagSlot !== undefined && params[1]?.minContextSlot > w.lagSlot)
+    throw new RpcFault(-32016, 'Minimum context slot has not been reached')
   switch (method) {
     case 'getBalance':
       return { ...ctx, value: w.lamports }
@@ -555,15 +578,17 @@ async function rpc(w, method, params) {
       return { ...ctx, value: w.feeUnreadable ? null : Number(FEE_LAMPORTS + PRIORITY_LAMPORTS + BigInt(w.extraFee ?? 0)) }
     }
     case 'getMinimumBalanceForRentExemption':
-      return (w.rentPerByte ?? 6960) * (Number(params[0]) + 128)
+      return w.rent ?? (w.rentPerByte ?? 6960) * (Number(params[0]) + 128)
     case 'sendTransaction':
       return submit(w, params[0])
     case 'getBlockHeight':
       return w.height
     case 'getSlot':
-      return w.height
+      return w.height + (w.slotOffset ?? 0)
     case 'getEpochInfo':
-      return { absoluteSlot: w.height, blockHeight: w.height, epoch: 1, slotIndex: 0, slotsInEpoch: 432000, transactionCount: null }
+      return { absoluteSlot: w.height + (w.slotOffset ?? 0), blockHeight: w.height, epoch: 1, slotIndex: 0, slotsInEpoch: 432000, transactionCount: null }
+    case 'getFirstAvailableBlock':
+      return w.firstBlock ?? 0
     case 'getBlockTime':
       return w.chainNow === null ? null : Math.floor((w.chainNow ?? clock.now) / 1000)
     case 'getLatestBlockhash': {
@@ -606,7 +631,7 @@ async function rpc(w, method, params) {
     }
     case 'getSignatureStatuses':
       return {
-        context: { slot: w.height - (w.statusLag ?? 0) },
+        context: { slot: w.height + (w.slotOffset ?? 0) - (w.statusLag ?? 0) },
         value: params[0].map((sig) => {
           const l = w.landed.get(sig)
           if (!l || (l.old && !params[1]?.searchTransactionHistory)) return null

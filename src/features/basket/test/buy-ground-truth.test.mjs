@@ -223,7 +223,7 @@ test('retry: a simulation that bends the replacement transaction stops it before
     },
   })
   ctx.world.onCall = (c) => {
-    if (c.name === 'getBlockHeight' && c.n === 2) ctx.world.height = 1001
+    if (c.name === 'getEpochInfo' && c.n === 1) ctx.world.height = 1001
   }
   const res = await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
   await settle(ctx, res)
@@ -248,7 +248,7 @@ function walletDouble() {
 async function shelfBuy(ctx) {
   const mint = ctx.world.mintOf('aapl')
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
-  const q = await quoteBuy(2, 'USDC', mint)
+  const q = await quoteBuy(2, 'USDC', mint, ctx.wallet.account.address)
   const wallet = walletDouble()
   return { wallet, run: () => executeBuy(wallet, ctx.wallet.account.address, q) }
 }

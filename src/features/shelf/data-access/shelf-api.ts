@@ -31,6 +31,10 @@ export interface Asset {
   minLiquidityUsd: number
   chart: [number, number][]
   issuerCountAllChains: number
+  // The independent SOL price the SOL amount of a buy is checked against.
+  solReference?: { price: number; source: string; at: string } | null
+  // The service's own clock when it answered (its Date header), in milliseconds.
+  servedAt?: number
 }
 
 export type Part<T> = { ok: true; data: T } | { ok: false; error: string }

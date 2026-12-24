@@ -179,7 +179,7 @@ async function lostAapl() {
     },
   })
   ctx.world.onCall = (c) => {
-    if (c.name === 'getBlockHeight' && c.n === 2) ctx.world.height = 1001
+    if (c.name === 'getEpochInfo' && c.n === 1) ctx.world.height = 1001
   }
   const res = await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
   await ctx.app.orders.settleOrder(res.order.id)

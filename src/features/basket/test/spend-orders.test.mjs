@@ -161,7 +161,7 @@ test('chain.send gives the node the signed transaction as base64 with confirmed 
   assert.equal(ctx.world.sent.at(-1).tx, tx)
 })
 
-test('chain.observe reads the block height first, then the status with history search, and reports an unknown signature as no status', async () => {
+test('chain.observe reads height and slot in one call, then the status with history search, and reports an unknown signature as no status', async () => {
   const ctx = await setup()
   const res = await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
   await ctx.app.orders.settleOrder(res.order.id)
@@ -170,11 +170,10 @@ test('chain.observe reads the block height first, then the status with history s
   const seen = await ctx.app.orders.chain.observe(known)
   assert.deepEqual(seen, { blockHeight: 1000, status: { err: null, confirmation: 'confirmed' }, searched: true })
   const calls = ctx.world.calls.slice(mark)
-  assert.deepEqual(calls.map((c) => c.name), ['getBlockHeight', 'getSlot', 'getSignatureStatuses'])
-  assert.equal(calls[0].params[0].commitment, 'confirmed', 'the height is read at confirmed commitment')
-  assert.equal(calls[1].params[0].commitment, 'confirmed', 'the slot is read at confirmed commitment, before the status')
-  assert.equal(calls[2].params[1].searchTransactionHistory, true)
-  assert.deepEqual(calls[2].params[0], [known])
+  assert.deepEqual(calls.map((c) => c.name), ['getEpochInfo', 'getSignatureStatuses'])
+  assert.equal(calls[0].params[0].commitment, 'confirmed', 'height and slot are read at confirmed commitment, before the status')
+  assert.equal(calls[1].params[1].searchTransactionHistory, true)
+  assert.deepEqual(calls[1].params[0], [known])
   const unknown = await ctx.app.orders.chain.observe('1'.repeat(88))
   assert.equal(unknown.status, null)
   assert.equal(unknown.searched, true, 'a null status counts as nothing found only because the history search ran and succeeded')

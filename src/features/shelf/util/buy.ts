@@ -9,11 +9,17 @@ import type { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { createMMKV } from 'react-native-mmkv'
 
 import { chain } from '@/features/basket/data-access/basket-orders'
+import { getSpend } from '@/features/basket/data-access/spend-store'
+import { buyBlock } from '@/features/basket/util/basket'
 import {
   assertMainnet,
   BLOCKS_VALID,
+  chainNow,
   FeeRise,
   feesRoseOver,
+  MAX_FUTURE_MS,
+  MAX_IMPACT_PCT,
+  MAX_QUOTE_AGE_MS,
   signedNothing,
   walletSupport,
   walletWords,
@@ -22,7 +28,10 @@ import {
   adoptSignatures,
   assertReadable,
   broadcast,
+  inFlight,
   isPending,
+  OrderError,
+  recoverMint,
   releaseIntents,
   resume,
   settle,
@@ -62,14 +71,20 @@ export interface Quote {
   routePlan: { swapInfo: { label: string; inputMint?: string; outputMint?: string } }[]
   // The dollar amount the person asked to spend, in millionths.
   usdMicros: number
+  // The clock when the quote was made: an old one is never signed.
+  at?: number
   // What the network itself reports for the proven swap, read when the quote was made for a wallet. executeBuy refuses a buy whose fee plus rent rose a fifth past it.
   cost?: BuyCost
+  // Set by the review screen once the person has seen cost.unwrapsLamports and agreed to it.
+  unwrapOk?: boolean
 }
 
 export interface BuyCost {
   feeLamports: number
   rentLamports: number
   newAccounts: number
+  // Wrapped SOL the wallet already held that this swap would close and hand back as plain SOL. The review says so; the buy runs only once the person has agreed (unwrapOk).
+  unwrapsLamports: number
 }
 
 // What the screen knows about the company: the name for the saved record, and the price per share from our own service to hold the quote to.
@@ -79,6 +94,36 @@ export interface BuyAsset {
   decimals: number
   multiplier: number | null
   reference: number | null
+  // The independent SOL price from our own service, and the service's own clock (its Date header) when it answered. Paying with SOL needs both.
+  solReference?: SolReference | null
+  servedAt?: number
+}
+
+export interface SolReference {
+  price: number
+  source: string
+  at: string
+}
+
+const MAX_SOL_PRICE_AGE_MS = 3_600_000
+const SOL_PRICE_TOLERANCE = 0.05
+
+// The SOL a buy takes, valued at an independent SOL price, must be within 5% of the dollars asked. A missing, undated, stale (over an hour) or future-dated price refuses paying with SOL; paying with USDC never needs it.
+export async function assertSolPrice(q: Pick<Quote, 'inputMint' | 'inAmount' | 'usdMicros'>, asset: Pick<BuyAsset, 'solReference' | 'servedAt'> | undefined) {
+  if (q.inputMint !== SOL_MINT) return
+  const ref = asset?.solReference
+  if (!ref || typeof ref.price !== 'number' || !Number.isFinite(ref.price) || !(ref.price > 0))
+    throw new Error('There is no independent SOL price right now, so paying with SOL is not offered. Pay with USDC.')
+  const at = Date.parse(ref.at ?? '')
+  if (!Number.isFinite(at)) throw new Error('The independent SOL price has no date, so paying with SOL is not offered. Pay with USDC.')
+  const now = asset.servedAt ?? (await chainNow().catch(() => NaN))
+  if (!Number.isFinite(now)) throw new Error('Could not read the time to check the SOL price, so paying with SOL is not offered. Pay with USDC.')
+  if (now - at > MAX_SOL_PRICE_AGE_MS) throw new Error('The independent SOL price is more than an hour old, so paying with SOL is not offered. Pay with USDC.')
+  if (at - now > MAX_FUTURE_MS) throw new Error('The independent SOL price is dated in the future, so paying with SOL is not offered. Pay with USDC.')
+  const asked = q.usdMicros / 1e6
+  const worth = (Number(q.inAmount) / 1e9) * ref.price
+  if (!Number.isFinite(worth) || Math.abs(worth - asked) > asked * SOL_PRICE_TOLERANCE)
+    throw new Error(`This takes ${Number(q.inAmount) / 1e9} SOL, worth about $${worth.toFixed(2)} at the independent SOL price, for $${asked.toFixed(2)} asked. That is more than 5% apart, so nothing was sent.`)
 }
 
 const net = () => AbortSignal.timeout(NET_TIMEOUT_MS)
@@ -124,17 +169,19 @@ async function proven(owner: string, q: Quote) {
     rpc: mainnetRpc,
   }
   const truth = await checkGroundTruth(expect, await verifyBuySwap(expect))
-  return { expect, cost: { feeLamports: Number(truth.fee), rentLamports: Number(truth.rent), newAccounts: truth.newAccounts } }
+  return { expect, cost: { feeLamports: Number(truth.fee), rentLamports: Number(truth.rent), newAccounts: truth.newAccounts, unwrapsLamports: Number(truth.unwrapped) } }
 }
 
 // USD amount to the input token's base units: USDC is 1:1, SOL is priced off a live Jupiter USDC->SOL quote.
 // With the wallet's owner the swap is built and proven now, and its real fee and rent come back on the quote.
-export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: string, owner?: string): Promise<Quote> {
+export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: string, owner?: string, asset?: Pick<BuyAsset, 'solReference' | 'servedAt'>): Promise<Quote> {
   const usdMicros = Math.round(usdAmount * 1e6)
+  const at = Date.now()
   const base =
     payWith === 'USDC'
-      ? { ...(await quote(USDC_MINT, outputMint, BigInt(usdMicros))), usdMicros }
-      : { ...(await quote(SOL_MINT, outputMint, BigInt((await quote(USDC_MINT, SOL_MINT, BigInt(usdMicros))).outAmount))), usdMicros }
+      ? { ...(await quote(USDC_MINT, outputMint, BigInt(usdMicros))), usdMicros, at }
+      : { ...(await quote(SOL_MINT, outputMint, BigInt((await quote(USDC_MINT, SOL_MINT, BigInt(usdMicros))).outAmount))), usdMicros, at }
+  if (asset) await assertSolPrice(base, asset)
   return owner ? { ...base, cost: (await proven(owner, base)).cost } : base
 }
 
@@ -192,22 +239,40 @@ export async function executeBuy(
   asset: BuyAsset | undefined,
   onWindow?: (untilMs: number) => void,
 ): Promise<string> {
+  const block = buyBlock(getSpend().country)
+  if (block) throw new Error(block)
   if (busy) throw new Error('A purchase is already running.')
   busy = true
   try {
     assertMainnet(wallet)
     assertReadable(shelfStore)
-    if (shelfStore.all().some((o) => o.legs.some((l) => l.mint === q.outputMint && isPending(l))))
+    try {
+      if (await recoverMint(shelfStore, chain, owner, q.outputMint))
+        throw new Error('Your earlier purchase of this stock went through after all. Check your wallet. Nothing new was bought.')
+    } catch (e) {
+      if (e instanceof OrderError) throw new Error(e.message)
+      throw e
+    }
+    if (shelfStore.all().some((o) => o.owner === owner && o.legs.some((l) => l.mint === q.outputMint && inFlight(l))))
       throw new Error('A purchase of this stock is still being confirmed. Wait for it to finish.')
     if (q.inputMint === USDC_MINT ? q.inAmount !== String(q.usdMicros) : q.inputMint !== SOL_MINT)
       throw new Error('This quote is not for what was asked for, so nothing was sent.')
+    if (!(Date.now() - (q.at ?? NaN) <= MAX_QUOTE_AGE_MS)) throw new Error('This quote is out of date. Get a new one.')
+    const impact = Number(q.priceImpactPct) * 100
+    if (!(impact <= MAX_IMPACT_PCT))
+      throw new Error(`Buying this would move the price ${impact.toFixed(2)}%, over the ${MAX_IMPACT_PCT}% limit, so nothing was bought.`)
+    await assertSolPrice(q, asset)
     if (asset) {
       const shares = sharesFromRaw(rawUiAmount(q.outAmount, asset.decimals), asset.multiplier)
       if (shares === null) throw new Error('The share size of this stock could not be read, so nothing was bought.')
       assertNearReference(q.usdMicros / 1e6 / shares, asset.reference)
     }
     const { expect, cost } = await proven(owner, q)
-    if (q.cost && feesRoseOver(q.cost.feeLamports + q.cost.rentLamports, cost.feeLamports + cost.rentLamports))
+    if (cost.unwrapsLamports > 0 && !q.unwrapOk)
+      throw new Error(
+        'This purchase would turn ' + cost.unwrapsLamports / 1e9 + ' SOL of wrapped SOL in your wallet into plain SOL. Review it and agree first.',
+      )
+    if (feesRoseOver(q.cost ? q.cost.feeLamports + q.cost.rentLamports : NaN, cost.feeLamports + cost.rentLamports))
       throw new FeeRise('Network fees and account rent are now higher than the purchase you approved. Get a new quote.')
     const read = await mainnetRpc
       .getLatestBlockhash({ commitment: 'confirmed' })
