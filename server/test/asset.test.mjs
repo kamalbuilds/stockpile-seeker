@@ -4,7 +4,17 @@ import { getAsset } from '../lib/asset.js'
 import { JUP, RPC, jupiter, mint, rpc, stubFetch } from './_stub.mjs'
 
 let stub
-afterEach(() => stub?.restore())
+const realNow = Date.now
+let skew = 0
+// The SOL price is cached for 30 seconds: each case moves the clock past it.
+const later = () => {
+  const t = (skew += 61_000)
+  Date.now = () => realNow() + t
+}
+afterEach(() => {
+  stub?.restore()
+  Date.now = realNow
+})
 
 const XSTOCK = 'XsEH7wWfJJu2ZT3UCFeVfALnVA6CP5ur7Ee11KmzVpL'
 const ONDO = 'g4KnPrxPLeeKkwvDmZFMtYQPM64eHeShbD55vK6ondo'
@@ -69,4 +79,56 @@ test('a missing, zero or negative CoinGecko price is no reference, never a pool 
     assert.ok(a.issuers.some((i) => i.price > 0 && i.routable), 'a Jupiter-routable price exists and is not used: ' + id)
     stub.restore()
   }
+})
+
+const SOL_MINT = 'So11111111111111111111111111111111111111112'
+const solRoutes = (answer) => [[/simple\/price\?ids=solana&vs_currencies=usd&include_last_updated_at=true/, () => answer], ...routes('nvidia', 'Xsol', 'Osol', { Xsol: mint(8, SPLIT), Osol: mint(9, SPLIT) })]
+
+test('solReference is CoinGecko SOL in USD with its update time, and no Jupiter call prices SOL', async () => {
+  later()
+  stub = stubFetch(solRoutes({ solana: { usd: 142.37, last_updated_at: 1766570400 } }))
+  const a = await getAsset('nvidia')
+  assert.deepEqual(a.solReference, { price: 142.37, source: 'coingecko', at: '2025-12-24T10:00:00.000Z' })
+  assert.ok(!stub.calls.some((c) => c.url.includes('jup.ag') && c.url.includes(SOL_MINT)))
+})
+
+test('solReference is null for a missing, zero, negative or non-numeric price or time', async () => {
+  const bad = [
+    {},
+    { solana: {} },
+    { solana: { usd: null, last_updated_at: 1766570400 } },
+    { solana: { usd: 0, last_updated_at: 1766570400 } },
+    { solana: { usd: -142, last_updated_at: 1766570400 } },
+    { solana: { usd: 'abc', last_updated_at: 1766570400 } },
+    { solana: { usd: 142.37 } },
+    { solana: { usd: 142.37, last_updated_at: 0 } },
+    { solana: { usd: 142.37, last_updated_at: 'soon' } },
+  ]
+  for (const answer of bad) {
+    later()
+    stub = stubFetch(solRoutes(answer))
+    assert.equal((await getAsset('nvidia')).solReference, null, JSON.stringify(answer))
+    stub.restore()
+  }
+})
+
+test('a failed SOL price call leaves the asset intact with solReference null', async () => {
+  later()
+  stub = stubFetch(solRoutes({ status: 500, body: {} }))
+  const a = await getAsset('nvidia')
+  assert.equal(a.solReference, null)
+  assert.equal(a.reference.price, 64.46)
+  assert.ok(a.issuers.length)
+})
+
+test('the SOL price is cached for at most 60 seconds', async () => {
+  later()
+  stub = stubFetch(solRoutes({ solana: { usd: 142.37, last_updated_at: 1766570400 } }))
+  await getAsset('nvidia')
+  await getAsset('nvidia')
+  assert.equal(stub.calls.filter((c) => c.url.includes('simple/price')).length, 1, 'inside the window it is reused')
+  const t = Date.now()
+  Date.now = () => t + 61_000
+  await getAsset('nvidia')
+  assert.equal(stub.calls.filter((c) => c.url.includes('simple/price')).length, 2, 'after 60 seconds it is read again')
 })

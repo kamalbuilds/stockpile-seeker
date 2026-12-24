@@ -10,6 +10,15 @@ const PROBE_MICROS = 5_000_000
 // A reference price is a positive finite number per share. Anything else is no reference.
 const positive = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null)
 
+// SOL in USD from CoinGecko's own price, with CoinGecko's update time. Never a Jupiter quote: the SOL spent on a buy is checked against it.
+// A failed or unusable answer is null and never fails the asset.
+async function solReference() {
+  const s = (await cg('/simple/price?ids=solana&vs_currencies=usd&include_last_updated_at=true', 30_000).catch(() => null))?.solana
+  const price = positive(s?.usd)
+  const at = positive(s?.last_updated_at)
+  return price && at ? { price, source: 'coingecko', at: new Date(at * 1000).toISOString() } : null
+}
+
 // Issuer rows for one RWA. Prices are per share: CoinGecko's onchain price is per raw token, the mint's multiplier turns raw into shares.
 export async function getIssuers(id) {
   const d = await cg(`/rwas/${encodeURIComponent(id)}?tokens=true&tokenized_market_data=true`, 60_000)
@@ -71,7 +80,7 @@ export async function getIssuers(id) {
 }
 
 export async function getAsset(id) {
-  const { d, md, reference, issuers } = await getIssuers(id)
+  const [{ d, md, reference, issuers }, solRef] = await Promise.all([getIssuers(id), solReference()])
   const liquid = issuers.filter((i) => i.routable)
   const best = liquid.length ? liquid.reduce((a, b) => (b.price < a.price ? b : a)) : null
 
@@ -111,6 +120,7 @@ export async function getAsset(id) {
     },
     session: d.asset_type === 'stock' ? sessionAt(Date.now()) : null,
     close,
+    solReference: solRef,
     issuers,
     best: best ? best.mint : null,
     minLiquidityUsd: MIN_LIQUIDITY_USD,
