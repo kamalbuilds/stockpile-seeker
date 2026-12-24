@@ -69,7 +69,7 @@ const sharePrice = async (mint, micros) => {
   assert.ok(q.routable && q.priceImpactPct <= 1, 'Jupiter routes ' + mint + ' under 1% impact at $' + micros / 1e6)
   return micros / 1e6 / ((Number(q.outAmount) / 10 ** cfg.decimals) * multiplierAt(cfg, now))
 }
-// Selling the bought shares straight back to USDC on Jupiter costs under 2% at basket sizes.
+// What selling the bought shares straight back to USDC on Jupiter costs. The market sets it, so only a nonsense value fails here: the 2% limit itself is asserted on /api/basket below.
 const roundTrip = async (mint, micros) => {
   const back = await sell(mint, (await quote(mint, micros)).outAmount)
   assert.ok(back.routable, 'Jupiter quotes selling ' + mint + ' back')
@@ -77,7 +77,7 @@ const roundTrip = async (mint, micros) => {
 }
 const nflxRoundTrip = await roundTrip(NFLXX, 5_000_000)
 const spyRoundTrip = await roundTrip(SPYX, 50_000_000)
-assert.ok(nflxRoundTrip > -1 && nflxRoundTrip <= 2 && spyRoundTrip > -1 && spyRoundTrip <= 2, 'round trip loss: NFLXx ' + nflxRoundTrip + '%, SPYx ' + spyRoundTrip + '%')
+assert.ok(nflxRoundTrip > -1 && nflxRoundTrip < 20 && spyRoundTrip > -1 && spyRoundTrip < 20, 'round trip loss: NFLXx ' + nflxRoundTrip + '%, SPYx ' + spyRoundTrip + '%')
 console.log('round trip loss: NFLXx $5 ' + nflxRoundTrip.toFixed(2) + '%, SPYx $50 ' + spyRoundTrip.toFixed(2) + '%')
 const nflxRef = Number((await pub('/rwas/netflix?tokenized_market_data=true')).tokenized_market_data.current_price)
 const nflxShare = await sharePrice(NFLXX, 5_000_000)
