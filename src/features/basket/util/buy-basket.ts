@@ -29,7 +29,6 @@ import {
   dropOrder,
   expireLate,
   fillLegs,
-  reachedWallet,
   recoverWeek,
   releaseIntents,
   restartLegs,
@@ -59,9 +58,8 @@ const WSOL = 'So11111111111111111111111111111111111111112'
 export const MAX_IMPACT_PCT = 1
 // A quote older than this is never signed: the prices behind it have moved.
 export const MAX_QUOTE_AGE_MS = 120_000
-// At buy time a leg must still return at least this share of the amount shown; a retry allows more drift because time has passed.
+// At buy time a leg must still return at least this share of the amount shown, a retry included: its review shows today's price.
 const MIN_OUT_PERCENT = 98n
-const RETRY_MIN_OUT_PERCENT = 95n
 // Every call to the network gives up after this long: a stalled connection must never hold the app.
 const NET_TIMEOUT_MS = 10_000
 // A blockhash lives 150 blocks: the time a person has to approve in the wallet, counted at the quickest block rate measured.
@@ -578,12 +576,12 @@ export const signedNothing = (e: unknown) => NOT_SIGNED_CODES.has(code(e))
 
 // The wallet may never answer. The app stops waiting once the approval window and a grace have passed; the late answer is dropped and never sent.
 const ANSWER_GRACE_MS = 30_000
-class ApprovalTimeout extends Error {
+export class ApprovalTimeout extends Error {
   constructor() {
     super('The approval time ran out before your wallet answered.')
   }
 }
-function withinApproval<T>(answer: Promise<T>): Promise<T> {
+export function withinApproval<T>(answer: Promise<T>): Promise<T> {
   const last = Date.now() + windowSeconds(BLOCKS_VALID) * 1000 + ANSWER_GRACE_MS
   return new Promise<T>((resolve, reject) => {
     let over = false
@@ -972,67 +970,133 @@ export async function buyBasket(
   }
 }
 
-// Fresh quote, verify, sign and send for the failed and expired legs of an open basket. The chain is read first: a leg that may still land is never offered, and an unreadable chain refuses.
+export interface QuotedRetry extends Omit<QuotedBasket, 'plan'> {
+  orderId: string
+}
+
+// What a retry needs before anything is built: the open order, a wallet that is the buyer, and the legs the chain says may be bought again.
+async function retryScope(orderId: string, wallet: Wallet) {
+  const order = getOrders().find((o) => o.id === orderId)
+  if (!order) throw new BasketError('Order not found.')
+  if (openWeek(Date.now()) !== order.week) throw new BasketError('This basket is over. Make a new one.')
+  const spend = getSpend()
+  const block = buyBlock(spend.country)
+  if (block) throw new BasketError(block)
+  if (wallet.account?.address !== order.owner)
+    throw new BasketError('The connected wallet is not the one this basket was made for.')
+  const support = await walletSupport(wallet, order.owner)
+  if (support.mode === 'none')
+    throw new BasketError('Your wallet cannot sign transactions for a basket, so it cannot start.')
+  const open = (
+    await retryableLegs(orderStore, chain, orderId).catch((e: unknown) => {
+      throw e instanceof OrderError ? new BasketError(e.message) : e
+    })
+  ).filter((l) => !spend.never.includes(l.assetId))
+  return { order, support, mode: support.mode, open }
+}
+
+const specOfLeg = (l: OrderLeg): LegSpec => ({
+  assetId: l.assetId,
+  kind: l.assetId === INDEX_LEG ? 'index' : 'company',
+  name: l.name,
+  symbol: l.symbol,
+  image: null,
+  mint: l.mint,
+  decimals: l.decimals,
+  multiplier: l.multiplier as number,
+  micros: l.micros,
+})
+
+// The review of a retry: the chain is read first (a leg that may still land is never offered), then each chosen leg is priced, built, verified and dry-run like a basket leg.
+// Nothing here opens the wallet. retryLegs buys only what this returned, and only while it is fresh.
+export async function quoteRetry(order: Order, ids: string[], wallet: Wallet): Promise<QuotedRetry> {
+  const now = Date.now()
+  const { support, mode, open: all } = await retryScope(order.id, wallet)
+  const open = all.filter((l) => ids.includes(l.assetId))
+  if (!open.length) throw new BasketError('Nothing to retry in this basket.')
+  const specs = open.map(specOfLeg)
+  if (specs.some((s) => validMultiplier(s.multiplier) === null))
+    throw new BasketError('The share size of a token in this basket could not be read.')
+  const refs = await referencesFor(specs)
+  // The review shows today's price and cost, whatever the first attempt cost: only retryLegs holds a purchase to what the person saw here.
+  const { built, skipped } = await buildLegs(order.owner, specs, MIN_OUT_PERCENT, new Map(), refs)
+  if (!built.length)
+    throw new BasketError('No leg could be bought right now: ' + skipped.map((s) => s.reason).join('. '))
+  const legs: QuotedLeg[] = built.map((p) => {
+    const shares = sharesFromRaw(rawUiAmount(p.outAmount, p.spec.decimals), p.spec.multiplier)
+    if (shares === null) throw new BasketError('The share size of ' + p.spec.name + ' could not be read.')
+    return {
+      ...p.spec,
+      outAmount: p.outAmount,
+      reference: refs.get(p.spec.assetId) ?? null,
+      shares,
+      priceImpactPct: p.priceImpactPct,
+      roundTripPct: null,
+      feeLamports: p.feeLamports,
+      rentLamports: p.rentLamports,
+      newAccounts: p.newAccounts,
+    }
+  })
+  const budgetMicros = legs.reduce((s, l) => s + l.micros, 0)
+  const sol = await jupQuote(WSOL, USDC, 1_000_000_000n)
+  return {
+    orderId: order.id,
+    week: order.week,
+    owner: order.owner,
+    budgetMicros,
+    legs,
+    dropped: skipped.map((s) => ({ assetId: s.assetId, name: open.find((l) => l.assetId === s.assetId)?.name ?? s.assetId, reason: s.reason })),
+    cost: totalCost(legs, budgetMicros, Number(sol.outAmount)),
+    approvals: approvalsFor(legs.length, support),
+    mode,
+    maxPerRequest: support.maxPerRequest,
+    balances: await balances(order.owner),
+    at: now,
+  }
+}
+
+// Rebuilds the legs of a reviewed retry, sign and send. The review is the only way in: no review, an old one, shares under 98% of it, or fees and rent over a fifth above it, and the wallet stays closed.
 export async function retryLegs(
   orderId: string,
   wallet: Wallet,
+  quoted: QuotedRetry,
   opts: { onWindow?: (window: ApprovalWindow) => void } = {},
 ): Promise<BuyResult> {
   if (busy) throw new BasketError('A purchase is already running.')
   busy = true
   try {
-    const order = getOrders().find((o) => o.id === orderId)
-    if (!order) throw new BasketError('Order not found.')
-    if (openWeek(Date.now()) !== order.week) throw new BasketError('This basket is over. Make a new one.')
-    const spend = getSpend()
-    const block = buyBlock(spend.country)
-    if (block) throw new BasketError(block)
-    if (wallet.account?.address !== order.owner)
-      throw new BasketError('The connected wallet is not the one this basket was made for.')
-    const support = await walletSupport(wallet, order.owner)
-    if (support.mode === 'none')
-      throw new BasketError('Your wallet cannot sign transactions for a basket, so it cannot start.')
-    const open = (
-      await retryableLegs(orderStore, chain, orderId).catch((e: unknown) => {
-        throw e instanceof OrderError ? new BasketError(e.message) : e
-      })
-    ).filter((l) => !spend.never.includes(l.assetId))
-    if (!open.length) throw new BasketError('Nothing to retry in this basket.')
-    const specs: LegSpec[] = open.map((l) => ({
-      assetId: l.assetId,
-      kind: l.assetId === INDEX_LEG ? 'index' : 'company',
-      name: l.name,
-      symbol: l.symbol,
-      image: null,
-      mint: l.mint,
-      decimals: l.decimals,
-      multiplier: l.multiplier as number,
-      micros: l.micros,
-    }))
+    if (!quoted || quoted.orderId !== orderId) throw new BasketError('Review this retry first. Nothing was bought.')
+    if (!(Date.now() - quoted.at <= MAX_QUOTE_AGE_MS)) throw new BasketError('This review is out of date. Review the retry again.')
+    const { order, support, open } = await retryScope(orderId, wallet)
+    if (quoted.owner !== order.owner) throw new BasketError('This review was made for another wallet. Review the retry again.')
+    const pairs = open.flatMap((l) => {
+      const q = quoted.legs.find((x) => x.assetId === l.assetId && x.mint === l.mint && x.micros === l.micros)
+      return q ? [{ l, q }] : []
+    })
+    if (!pairs.length) throw new BasketError('Nothing to retry in this basket.')
+    const specs = pairs.map((p) => specOfLeg(p.l))
     if (specs.some((s) => validMultiplier(s.multiplier) === null))
       throw new BasketError('The share size of a token in this basket could not be read.')
-    const refs = await referencesFor(specs)
     const { built, skipped } = await buildLegs(
       order.owner,
       specs,
-      RETRY_MIN_OUT_PERCENT,
-      new Map(open.map((l) => [l.assetId, reachedWallet(l) ? l.outAmount : '0'])),
-      refs,
+      MIN_OUT_PERCENT,
+      new Map(pairs.map((p) => [p.q.assetId, p.q.outAmount])),
+      new Map(pairs.map((p) => [p.q.assetId, p.q.reference])),
     )
     if (!built.length)
-      throw new BasketError('No leg could be bought right now: ' + skipped.map((s) => s.reason).join('. '))
-    // The cost the person approved is held for Retry too: a leg saved without one approves nothing.
-    const approved = built.map((b) => open.find((l) => l.assetId === b.spec.assetId)!)
-    if (feesRoseOver(approved.reduce((s, l) => s + (l.feeLamports ?? NaN) + (l.rentLamports ?? NaN), 0), lamportsFor(built)))
-      throw new FeeRise('Network fees and account rent are now higher than the basket you approved. Get a new quote.')
+      throw new BasketError('No leg could be bought right now: ' + skipped.map((s) => s.reason).join('. ') + ' Review the retry again.')
+    const reviewed = built.map((b) => pairs.find((p) => p.q.assetId === b.spec.assetId)!.q)
+    if (feesRoseOver(reviewed.reduce((s, q) => s + q.feeLamports + q.rentLamports, 0), lamportsFor(built)))
+      throw new FeeRise('Network fees and account rent are now higher than the retry you reviewed. Review it again.')
     assertCanPay(
       await balances(order.owner),
       built.reduce((s, b) => s + b.spec.micros, 0),
       lamportsFor(built),
     )
     built.forEach((b, i) => {
-      b.feeLamports = approved[i].feeLamports!
-      b.rentLamports = approved[i].rentLamports!
+      b.feeLamports = reviewed[i].feeLamports
+      b.rentLamports = reviewed[i].rentLamports
     })
     const expects = new Map(built.map((b) => [b.spec.assetId, b.expect]))
     const failed = await signAndRecord(

@@ -14,7 +14,7 @@ import {
   signTransaction,
 } from '@solana/kit'
 
-import { ataOf, clock, diskOrders, legStates, planOf, quote, restart, setup, SRC, submit, until } from './harness.mjs'
+import { ataOf, clock, diskOrders, legStates, planOf, quote, restart, setup, SRC, submit, until, retry } from './harness.mjs'
 import { disk } from './mmkv-double.mjs'
 
 const MAINNET = 'solana:mainnet'
@@ -123,7 +123,7 @@ test('N4: a purchase that lands after the release is found before a retry, not b
   assert.equal(await resolve(true), 'released')
   await land(ctx, held)
   ctx.wallet.behaviour = () => 'sign'
-  const again = await ctx.app.buy.retryLegs(id, ctx.wallet).catch(() => null)
+  const again = await retry(ctx, id, ctx.wallet).catch(() => null)
   if (again) await ctx.app.orders.settleOrder(id)
   assert.equal(landings(ctx, 'aapl'), 1)
 })
@@ -194,7 +194,7 @@ test('N9: a node that answers from an old slot cannot expire a purchase that lan
   const res = await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
   ctx.world.height += 400
   await ctx.app.orders.settleOrder(res.order.id)
-  const again = await ctx.app.buy.retryLegs(res.order.id, ctx.wallet).catch(() => null)
+  const again = await retry(ctx, res.order.id, ctx.wallet).catch(() => null)
   if (again) await ctx.app.orders.settleOrder(res.order.id)
   assert.equal(landings(ctx, 'aapl'), 1)
 })
@@ -265,7 +265,7 @@ async function expired() {
 
 test('N14: a replaced signature is still looked up on the next open', async () => {
   const { ctx, id, old, landLate } = await expired()
-  await ctx.app.buy.retryLegs(id, ctx.wallet)
+  await retry(ctx, id, ctx.wallet)
   await ctx.app.orders.settleOrder(id)
   assert.equal(leg('aapl').status, 'confirmed')
   landLate()

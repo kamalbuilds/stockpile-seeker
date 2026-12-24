@@ -892,5 +892,12 @@ export async function quote(ctx, over) {
   return ctx.app.buy.quoteBasket(planOf(ctx.app, over), ctx.wallet.account.address, ctx.wallet)
 }
 
+// A retry as the app does it: the review first (nothing opens the wallet), then the purchase from that review.
+export async function retry(ctx, orderId, wallet = ctx.wallet, opts) {
+  const order = ctx.app.orders.getOrders().find((o) => o.id === orderId) ?? { id: orderId, legs: [] }
+  const quoted = await ctx.app.buy.quoteRetry(order, order.legs.map((l) => l.assetId), wallet)
+  return ctx.app.buy.retryLegs(orderId, wallet, quoted, opts)
+}
+
 export const legStates = (orders = diskOrders()) =>
   Object.fromEntries(orders.flatMap((o) => o.legs.map((l) => [l.assetId, l.status])))

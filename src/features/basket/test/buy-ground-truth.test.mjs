@@ -6,7 +6,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 
-import { ataOf, diskOrders, legStates, quote, SRC, setup, USDC } from './harness.mjs'
+import { ataOf, diskOrders, legStates, quote, SRC, setup, USDC, retry } from './harness.mjs'
 
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const TOKEN22 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
@@ -233,7 +233,7 @@ test('retry: a simulation that bends the replacement transaction stops it before
   ctx.world.freshValidFor = undefined
   ctx.world.cfg('aapl').sim = 'wrongDebit'
   const sentBefore = ctx.world.sent.length
-  await assert.rejects(ctx.app.buy.retryLegs(res.order.id, ctx.wallet), /does not spend exactly the amount shown|No leg could be bought right now/)
+  await assert.rejects(retry(ctx, res.order.id, ctx.wallet), /does not spend exactly the amount shown|No leg could be bought right now/)
   assert.equal(ctx.wallet.calls.sign.length, 1, 'the wallet was asked once, for the first basket')
   assert.equal(ctx.world.sent.length, sentBefore)
   assert.equal(legStates().aapl, 'expired')

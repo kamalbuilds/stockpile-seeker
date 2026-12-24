@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { diskOrders, legStates, proc, quote, refuses, restart, setup, sigsByAsset, until } from './harness.mjs'
+import { diskOrders, legStates, proc, quote, refuses, restart, setup, sigsByAsset, until, retry } from './harness.mjs'
 
 const ALL = { nflx: 'confirmed', aapl: 'confirmed', tsla: 'confirmed' }
 const SIGN_AND_SEND = { max_transactions_per_request: 10, features: ['solana:signAndSendTransaction'] }
@@ -30,7 +30,7 @@ test('killed while the wallet asks for approval: every leg is on the order as no
   assert.equal(callsOf(ctx, 'sendTransaction').length, 0)
   await refuses(ctx, quote(ctx), /already bought or in progress/)
   ctx.wallet.behaviour = () => 'sign'
-  const res = await ctx.app.buy.retryLegs(diskOrders()[0].id, ctx.wallet)
+  const res = await retry(ctx, diskOrders()[0].id, ctx.wallet)
   await ctx.app.orders.settleOrder(res.order.id)
   assert.deepEqual(legStates(), ALL)
   assert.equal(diskOrders().length, 1, 'one order for the period')
@@ -123,7 +123,7 @@ test('killed after everything confirmed: opening the app again asks the network 
   assert.equal(ctx.world.calls.length, mark)
   assert.equal(JSON.stringify(diskOrders()), before)
   await refuses(ctx, quote(ctx), /already bought or in progress/)
-  await refuses(ctx, ctx.app.buy.retryLegs(res.order.id, ctx.wallet), /Nothing to retry in this basket/)
+  await refuses(ctx, retry(ctx, res.order.id, ctx.wallet), /Nothing to retry in this basket/)
 })
 
 test('killed twice in a row while resuming: the second restart still ends with one signature per company', async () => {
@@ -170,7 +170,7 @@ test('killed while the second approval is open: the first approval is already sa
 test('BUG: killed while the second approval is open: Retry on the same order buys the company that was never asked, and nothing is bought twice', async () => {
   const ctx = await killedAtSecondApproval()
   const order = diskOrders()[0]
-  await ctx.app.buy.retryLegs(order.id, ctx.wallet)
+  await retry(ctx, order.id, ctx.wallet)
   await ctx.app.orders.settleOrder(order.id)
   assert.deepEqual(legStates(), ALL)
   assert.equal(diskOrders().length, 1, 'one order for the period')
@@ -195,7 +195,7 @@ test('sign-and-send wallet, killed while the wallet is open: the intent legs hol
   assert.deepEqual(legStates(), { nflx: 'sent', aapl: 'sent', tsla: 'sent' }, 'nothing found in the history and less than ten minutes passed: the legs stay unknown')
   assert.deepEqual(Object.values(sigsOnDisk()), ['', '', ''])
   await refuses(ctx, quote(ctx), /already bought or in progress/)
-  await refuses(ctx, ctx.app.buy.retryLegs(diskOrders()[0].id, ctx.wallet), /Nothing to retry in this basket/)
+  await refuses(ctx, retry(ctx, diskOrders()[0].id, ctx.wallet), /Nothing to retry in this basket/)
 })
 
 test('GAP: sign-and-send wallet sent the transactions and the app was killed before it learned the signatures: after a restart no leg stays sent with no signature for ever', async () => {

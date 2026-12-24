@@ -5,7 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 
-import { ataOf, clock, legStates, quote, SRC, setup } from './harness.mjs'
+import { ataOf, clock, legStates, quote, SRC, setup, retry } from './harness.mjs'
 
 const load = (ctx, rel) => import(pathToFileURL(path.join(SRC, rel)).href + '?gen=' + ctx.app.gen)
 const walletDouble = () => {
@@ -198,7 +198,7 @@ for (const [label, tweak, re] of [
     const { ctx, res } = await lostAapl()
     tweak(ctx)
     const signs = ctx.wallet.calls.sign.length
-    await assert.rejects(ctx.app.buy.retryLegs(res.order.id, ctx.wallet), re)
+    await assert.rejects(retry(ctx, res.order.id, ctx.wallet), re)
     assert.equal(ctx.wallet.calls.sign.length, signs)
   })
 }

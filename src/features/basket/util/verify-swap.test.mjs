@@ -143,11 +143,11 @@ test('a swap shaped like the real Jupiter one passes and reports its account cre
 test('a temporary wSOL account created and closed back to the owner passes; closing to anyone else does not', async () => {
   const wsolAta = await ataAddress(owner, TOKEN, WSOL)
   const wsol = createIx({ ata: wsolAta, mint: WSOL, program: TOKEN })
-  const close = (dest, auth = owner) => ({
+  const close = (dest, auth = owner, account = wsolAta) => ({
     programAddress: TOKEN,
     data: Uint8Array.from([9]),
     accounts: [
-      { address: wsolAta, role: W },
+      { address: account, role: W },
       { address: dest, role: W },
       { address: auth, role: WS },
     ],
@@ -155,7 +155,10 @@ test('a temporary wSOL account created and closed back to the owner passes; clos
   const r = await verify([limitIx(), wsol, createIx(), routeIx(), close(owner)])
   assert.deepEqual(r.ataCreates, [wsolAta, outAta])
   await refused([limitIx(), wsol, createIx(), routeIx(), close(other)], /closes an account/)
-  await refused([limitIx(), createIx(), routeIx(), close(owner)], /closes an account/)
+  const held = await verify([limitIx(), createIx(), routeIx(), close(owner)])
+  assert.deepEqual(held.ataCreates, [outAta])
+  await refused([limitIx(), createIx(), routeIx(), close(other)], /closes an account/)
+  await refused([limitIx(), createIx(), routeIx(), close(owner, owner, usdcAta)], /closes an account/)
 })
 
 test('must fail: a different USDC amount, quoted amount, slippage, or a platform fee', async () => {
@@ -424,6 +427,20 @@ test('selling: stock in, USDC out, a bigint amount and a Token-2022 input accoun
   assert.equal(r.inAmount, 12_345_678_901n)
   await assert.rejects(() => sell({ txBase64: honest, micros: 12_345_678_902n }), /different amount/)
   await assert.rejects(() => sell({ txBase64: wrongSource }), /your own account/)
+  const wsolAta = await ataAddress(owner, TOKEN, WSOL)
+  const closeWsol = (to) => ({
+    programAddress: TOKEN,
+    data: Uint8Array.from([9]),
+    accounts: [
+      { address: wsolAta, role: W },
+      { address: to, role: W },
+      { address: owner, role: WS },
+    ],
+  })
+  const viaSol = await sell({ txBase64: await tx([...ixs(), closeWsol(owner)]) })
+  assert.equal(viaSol.inAmount, 12_345_678_901n)
+  const bad = await tx([...ixs(), closeWsol(other)])
+  await assert.rejects(() => sell({ txBase64: bad }), /closes an account/)
 })
 
 test('paying in SOL: exactly the input goes to your own wrapped SOL account, once, then sync, route, close', async () => {
@@ -580,6 +597,14 @@ test('ground truth: the SOL leaving is bounded by fee, priority fee and rent, an
   gtRefused({ solAfter: limit - 1n }, /more SOL than the fees/)
   gtRefused({ solAfter: 1_000_000_000n }, /more SOL than the fees/)
   gtRefused({ creates: [], noOut: false }, /opens a token account of yours/)
+})
+
+test('ground truth: the wrapped SOL account the wallet already held is closed and every lamport reaches the wallet', async () => {
+  const wsolAta = await ataAddress(owner, TOKEN, WSOL)
+  const held = [snap(tokenData(WSOL, owner, 900_000_000n), TOKEN, 902_039_280n)]
+  const back = 10_000_000_000n - FEE - 90n - RENT + 902_039_280n
+  assert.equal(gt({ keys: [wsolAta], pre: held, post: [null], solAfter: back }).unwrapped, 900_000_000n)
+  gtRefused({ keys: [wsolAta], pre: held, post: [null], solAfter: back - 1n }, /more SOL than the fees/)
 })
 
 test('must fail: a delegate or close authority appears, or control of an account changes', async () => {

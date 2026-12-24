@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import * as kit from '@solana/kit'
 
-import { ataOf, clock, diskOrders, kill, legStates, makeWallet, planOf, proc, quote, RENT, restart, setup, SRC, submit, tick, until, USDC } from './harness.mjs'
+import { ataOf, clock, diskOrders, kill, legStates, makeWallet, planOf, proc, quote, RENT, restart, setup, SRC, submit, tick, until, USDC, retry } from './harness.mjs'
 import { disk } from './mmkv-double.mjs'
 
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
@@ -149,7 +149,7 @@ test('decline: a signed leg is never dropped: the second approval is declined, o
     ctx.wallet.behaviour = () => 'sign'
     await restart(ctx)
     await ctx.app.orders.resumePending()
-    await ctx.app.buy.retryLegs(diskOrders()[0].id, ctx.wallet)
+    await retry(ctx, diskOrders()[0].id, ctx.wallet)
     await ctx.app.orders.settleOrder(diskOrders()[0].id)
     assert.deepEqual([landings(ctx, 'nflx'), landings(ctx, 'aapl')], [1, 1], mode)
   }
@@ -179,7 +179,7 @@ test('week lock: a purchase by a second wallet does not take away the first wall
   const b = await ctx.app.buy.buyBasket(await ctx.app.buy.quoteBasket(planOf(ctx.app), second.account.address, second), second)
   await ctx.app.orders.settleOrder(b.order.id)
   ctx.world.owner = ctx.wallet.account.address
-  await ctx.app.buy.retryLegs(a.order.id, ctx.wallet)
+  await retry(ctx, a.order.id, ctx.wallet)
 })
 
 test('week lock: a sign-and-send wallet that plainly declines does not lock the week to that exact basket', async () => {
@@ -194,7 +194,7 @@ test('week lock: the app closed with the wallet open and the stock then rose 6%:
   ctx.world.cfg('aapl').rate = 0.94
   ctx.world.shelf.aapl.reference = 106
   const why = []
-  const got = (await ctx.app.buy.retryLegs(id, ctx.wallet).catch((e) => void why.push('retry: ' + e.message))) ?? (await quote(ctx).catch((e) => void why.push('new quote: ' + e.message)))
+  const got = (await retry(ctx, id, ctx.wallet).catch((e) => void why.push('retry: ' + e.message))) ?? (await quote(ctx).catch((e) => void why.push('new quote: ' + e.message)))
   assert.ok(got, why.join(' | '))
 })
 
@@ -207,7 +207,7 @@ test('open approval: Retry is refused while the first approval is still open, an
   const buy = ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
   await until(() => ctx.wallet.calls.sign.length === 1, 'wallet open')
   assert.equal(leg('aapl').status, 'failed', 'the receipt offers Retry at this moment')
-  await assert.rejects(ctx.app.buy.retryLegs(diskOrders()[0].id, ctx.wallet), /already running/)
+  await assert.rejects(retry(ctx, diskOrders()[0].id, ctx.wallet), /already running/)
   answer()
   await ctx.app.orders.settleOrder((await buy).order.id)
   assert.deepEqual([landings(ctx, 'aapl'), ctx.wallet.calls.sign.length], [1, 1])
@@ -221,7 +221,7 @@ test('open approval: a sign-only wallet that never answers does not block buying
   ctx.world.height += 200_000
   ctx.wallet.behaviour = () => 'sign'
   await tick(20)
-  await ctx.app.buy.retryLegs(diskOrders()[0].id, ctx.wallet)
+  await retry(ctx, diskOrders()[0].id, ctx.wallet)
 })
 
 // ---------- 4. a kill at every write and at every network call ----------
@@ -235,7 +235,7 @@ async function finish(ctx) {
   for (const o of diskOrders()) for (const l of o.legs.filter(isIntent)) await resolveUnknown(ctx.app.orders.orderStore, ctx.app.orders.chain, o.id, l.assetId, true)
   const order = diskOrders()[0]
   const bought = order
-    ? await ctx.app.buy.retryLegs(order.id, ctx.wallet).catch((e) => { if (!/Nothing to retry/.test(e.message)) throw e })
+    ? await retry(ctx, order.id, ctx.wallet).catch((e) => { if (!/Nothing to retry/.test(e.message)) throw e })
     : await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
   if (bought) await ctx.app.orders.settleOrder(bought.order.id)
 }
@@ -270,12 +270,149 @@ for (const [mode, caps] of [['sign-only', SIGN(1)], ['sign-and-send', SEND(1)]])
     })
 }
 
+// The same sweep for Retry, single buys and sales: killed at every disk write and just before and after every network call, then opened again.
+// make() gives a fresh app with the work ready, start(ctx) does it, recover(ctx) is what the person and the app do after the restart, end(ctx) checks the result.
+function killSweep(name, key, { make, start, recover, end, walletKill }) {
+  for (const where of ['write', 'before a call', 'after a call', ...(walletKill ? ['the wallet has sent'] : [])])
+    test('kill sweep, ' + name + ', ' + (where === 'the wallet has sent' ? 'killed after ' : 'at every ') + where + ': bought or sold exactly once in the end, nothing landed is lost', async () => {
+      let n = 1
+      for (; n < 400; n++) {
+        const ctx = await make()
+        let seen = 0
+        disk.set = (k, v) => {
+          if (proc.dead) return disk
+          Map.prototype.set.call(disk, k, v)
+          if (where === 'write' && k === key && ++seen === n) kill()
+          return disk
+        }
+        if (where === 'the wallet has sent') {
+          if (n === 1) walletKill(ctx)
+        } else if (where !== 'write') ctx.world.killOn(() => ++seen === n, where.split(' ')[0])
+        let done = false
+        start(ctx).then(() => (done = true), () => (done = true))
+        await until(() => proc.dead || done, 'killed or finished')
+        const dead = proc.dead
+        delete disk.set
+        ctx.world.traps.length = 0
+        if (!dead) break
+        await recover(ctx)
+        end(ctx, 'killed at ' + where + ' ' + n)
+      }
+      assert.ok(n > (where === 'the wallet has sent' ? 1 : 2) && n < 400, 'kill points tried: ' + (n - 1))
+      console.log('kill points, ' + name + ', ' + where + ': ' + (n - 1))
+    })
+}
+const releaseIntents = async (ctx, store, orders) => {
+  clock.now += 11 * MIN
+  const { resolveUnknown, isIntent } = await engine(ctx)
+  for (const o of orders) for (const l of o.legs.filter(isIntent)) await resolveUnknown(store, ctx.app.orders.chain, o.id, l.assetId, true)
+}
+
+for (const [mode, caps] of [['sign-only', SIGN(1)], ['sign-and-send', SEND(1)]])
+  killSweep('Retry of a failed leg, ' + mode, 'basket:orders', {
+    make: async () => {
+      const ctx = await setup({ habits: TWO, wallet: { caps }, worldTweaks: (w) => (w.cfg('aapl').fate = 'fail') })
+      const res = await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
+      await ctx.app.orders.settleOrder(res.order.id)
+      assert.deepEqual(legStates(), { nflx: 'confirmed', aapl: 'failed' })
+      ctx.world.cfg('aapl').fate = 'confirm'
+      return ctx
+    },
+    start: (ctx) => retry(ctx, diskOrders()[0].id, ctx.wallet).then((r) => ctx.app.orders.settleOrder(r.order.id)),
+    walletKill: mode === 'sign-and-send' ? (ctx) => (ctx.wallet.behaviour = () => ({ killAfterSend: true })) : undefined,
+    recover: finish,
+    end: (ctx, at) => {
+      assert.deepEqual([landings(ctx, 'nflx'), landings(ctx, 'aapl')], [1, 1], at)
+      assert.deepEqual(legStates(), { nflx: 'confirmed', aapl: 'confirmed' }, at)
+    },
+  })
+
+for (const pay of ['USDC', 'SOL'])
+  for (const mode of ['sign-only', 'sign-and-send']) {
+    const asset = () => (pay === 'SOL' ? WITH_SOL() : APPLE)
+    killSweep('single buy paid in ' + pay + ', ' + mode, 'shelf-buys:orders', {
+      make: async () => {
+        const ctx = await setup()
+        const owner = ctx.wallet.account.address
+        const mint = pay === 'SOL' ? (await solMarket(ctx)).mint : ctx.world.mintOf('aapl')
+        ctx.single = { owner, mint }
+        ctx.buyer =
+          mode === 'sign-only'
+            ? ctx.wallet
+            : {
+                chain: 'solana:mainnet',
+                account: ctx.wallet.account,
+                signAndSendTransaction: async ([tx]) => {
+                  const signed = await kit.signTransaction([ctx.wallet.signer.keyPair], tx)
+                  await submit(ctx.world, kit.getBase64EncodedWireTransaction(signed))
+                  if (ctx.killWalletSend) {
+                    kill()
+                    return new Promise(() => {})
+                  }
+                  return [Uint8Array.from(kit.getBase58Encoder().encode(kit.getSignatureFromTransaction(signed)))]
+                },
+              }
+        ctx.q = await (await shelf(ctx)).quoteBuy(2, pay, mint, owner, asset())
+        return ctx
+      },
+      walletKill: mode === 'sign-and-send' ? (ctx) => (ctx.killWalletSend = true) : undefined,
+      start: async (ctx) => {
+        const s = await shelf(ctx)
+        await s.confirmSignature(await s.executeBuy(ctx.buyer, ctx.single.owner, ctx.q, asset()))
+      },
+      recover: async (ctx) => {
+        ctx.killWalletSend = false
+        await restart(ctx)
+        const s = await shelf(ctx)
+        await s.resumeShelfBuys()
+        await releaseIntents(ctx, s.shelfStore, s.shelfStore.all())
+        // Nothing landed and nothing is open: the person buys again. A signed purchase was already sent by the resume above.
+        if (landings(ctx, 'aapl') === 0) await s.confirmSignature(await s.executeBuy(ctx.buyer, ctx.single.owner, await s.quoteBuy(2, pay, ctx.single.mint, ctx.single.owner, asset()), asset()))
+      },
+      end: (ctx, at) => {
+        assert.equal(landings(ctx, 'aapl'), 1, at)
+        assert.deepEqual(shelfLegs().map((l) => l.status).filter((x) => x === 'confirmed'), ['confirmed'], at + ': ' + JSON.stringify(shelfLegs().map((l) => l.status)))
+        assert.ok(shelfLegs().every((l) => l.status === 'confirmed' || l.status === 'failed'), at + ': a leg is still open')
+      },
+    })
+  }
+
+const STOCK_RAW = 200_000_000n
+const sellMods = (ctx) => Promise.all([load(ctx, 'features/sell/util/sell.ts'), load(ctx, 'features/sell/data-access/sell-orders.ts')]).then(([sell, store]) => ({ sell, store }))
+const sellRecords = () => JSON.parse(disk.get('sells:orders') ?? '[]')
+const HALF = (ctx, sell) => sell.quoteSale(ctx.wallet.account.address, ctx.world.mintOf('aapl'), { assetId: null, name: 'Apple', symbol: 'AAPLx', price: null }, { kind: 'percent', percent: 50 }, ctx.wallet)
+killSweep('sale', 'sells:orders', {
+  make: async () => {
+    const ctx = await setup({ worldTweaks: (w) => (w.hold[w.mintOf('aapl')] = STOCK_RAW) })
+    const { sell } = await sellMods(ctx)
+    ctx.q = await HALF(ctx, sell)
+    return ctx
+  },
+  start: async (ctx) => {
+    const { sell, store } = await sellMods(ctx)
+    await store.settleSell((await sell.sellToken(ctx.q, ctx.wallet)).id)
+  },
+  recover: async (ctx) => {
+    await restart(ctx)
+    const { sell, store } = await sellMods(ctx)
+    await store.resumeSells()
+    await releaseIntents(ctx, store.sellStore, store.getSells())
+    // Nothing left the wallet: the person sells again. A sale that landed is never offered a second time by the record.
+    if (ctx.world.hold[ctx.world.mintOf('aapl')] === STOCK_RAW) await store.settleSell((await sell.sellToken(await HALF(ctx, sell), ctx.wallet)).id)
+  },
+  end: (ctx, at) => {
+    assert.equal(ctx.world.hold[ctx.world.mintOf('aapl')], STOCK_RAW / 2n, at)
+    assert.equal(landings(ctx, 'aapl'), 1, at)
+    assert.deepEqual(sellRecords().flatMap((o) => o.legs.map((l) => l.status)).filter((x) => x === 'confirmed'), ['confirmed'], at)
+  },
+})
+
 // ---------- 5. recover() and the history match ----------
 
 test('recover: a sign-only leg knows its signature, so another purchase of the same stock at 96% of the size is not taken as this one', async () => {
   const { ctx, id, mint } = await expiredLeg()
   await ledger(ctx, mint, [{ sig: 'boughtInAnotherApp', slot: ctx.world.height, spent: 4_800_000, gained: 4_800_000 }])
-  const again = await ctx.app.buy.retryLegs(id, ctx.wallet).catch(() => null)
+  const again = await retry(ctx, id, ctx.wallet).catch(() => null)
   if (again) await ctx.app.orders.settleOrder(id)
   assert.notEqual(leg('aapl').signature, 'boughtInAnotherApp')
   assert.equal(landings(ctx, 'aapl'), 1)
@@ -288,7 +425,7 @@ test('recover: one leg with two possible matches does not stop the Retry of the 
   ctx.world.cfg('aapl').fate = ctx.world.cfg('nflx').fate = 'confirm'
   const { micros } = leg('aapl')
   await ledger(ctx, ctx.world.mintOf('aapl'), ['one', 'two'].map((sig) => ({ sig, slot: ctx.world.height, spent: micros, gained: micros })))
-  await ctx.app.buy.retryLegs(res.order.id, ctx.wallet)
+  await retry(ctx, res.order.id, ctx.wallet)
   await ctx.app.orders.settleOrder(res.order.id)
   assert.equal(landings(ctx, 'nflx'), 1)
 })
@@ -360,7 +497,7 @@ test('history: a node that has pruned the slots of the attempt is not read as "n
   lie('getSignaturesForAddress', (body) => void (body.result = body.result.filter((r) => r.slot >= oldest)))
   ctx.world.firstBlock = oldest
   await ctx.app.orders.resumePending()
-  const again = await ctx.app.buy.retryLegs(diskOrders()[0].id, ctx.wallet).catch(() => null)
+  const again = await retry(ctx, diskOrders()[0].id, ctx.wallet).catch(() => null)
   if (again) await ctx.app.orders.settleOrder(again.order.id)
   assert.equal(landings(ctx, 'aapl'), 1, 'bought ' + landings(ctx, 'aapl') + ' times')
 })
@@ -377,7 +514,7 @@ test('lag: behind a load balancer the height comes from a current node and the s
   ctx.world.height += 400
   await ctx.app.orders.settleOrder(res.order.id)
   const after = leg('aapl').status
-  const again = await ctx.app.buy.retryLegs(res.order.id, ctx.wallet).catch(() => null)
+  const again = await retry(ctx, res.order.id, ctx.wallet).catch(() => null)
   if (again) await ctx.app.orders.settleOrder(res.order.id)
   assert.equal(landings(ctx, 'aapl'), 1, 'recorded ' + after + ', bought ' + landings(ctx, 'aapl') + ' times')
 })
@@ -398,7 +535,7 @@ test('lag: Retry of a released leg refuses when the status answer comes from a n
     result.value = [null]
   })
   lie('getSignaturesForAddress', (body) => void (body.result = []))
-  await ctx.app.buy.retryLegs(res.order.id, ctx.wallet).catch(() => {})
+  await retry(ctx, res.order.id, ctx.wallet).catch(() => {})
   assert.equal(landings(ctx, 'aapl'), 1, 'bought ' + landings(ctx, 'aapl') + ' times')
 })
 
@@ -562,6 +699,17 @@ test('SOL buy: 4 percent from the independent SOL price is allowed and 5 minutes
   assert.ok(await executeBuy(ctx.wallet, owner, await quoteBuy(2, 'SOL', mint, owner, asset), asset))
 })
 
+test('SOL buy: a wallet one lamport short of the amount plus the network fee is refused with the exact sums before any simulation, and the exact sum is allowed', async () => {
+  const ctx = await setup()
+  const { owner, mint } = await solMarket(ctx)
+  const { quoteBuy } = await shelf(ctx)
+  ctx.world.lamports = 10_005_089
+  await assert.rejects(quoteBuy(2, 'SOL', mint, owner), /Not enough SOL: this needs 0\.01000509 SOL and your wallet holds 0\.010005089 SOL\.$/)
+  assert.equal(ctx.world.calls.filter((c) => c.name === 'simulateTransaction').length, 0)
+  ctx.world.lamports = 10_005_090
+  assert.ok(await quoteBuy(2, 'SOL', mint, owner))
+})
+
 test('SOL buy: one lamport more than the amount, the fee and the rent is refused', async () => {
   const ctx = await setup()
   const { owner, mint } = await solMarket(ctx, { drain: 1 })
@@ -670,7 +818,7 @@ test('rent: a node that says one token account costs 1 SOL, and shows 1 SOL leav
   assert.equal(q, null, 'offered with rent of ' + q?.cost.rentLamports + ' lamports')
 })
 
-test('fee rise: Retry is held to the fees and rent the person approved, like the first buy', async () => {
+test('fee rise: the review of a Retry shows the higher fees and rent instead of refusing, and Retry buys from that review', async () => {
   let owned
   const { ctx, id } = await placeholder({
     habits: ONE,
@@ -683,7 +831,13 @@ test('fee rise: Retry is held to the fees and rent the person approved, like the
   ctx.world.existing.clear()
   ctx.world.rentPerByte = 6960 * 3
   lie('simulateTransaction', ({ result }) => void (result.value.accounts[0].lamports -= RENT * 2))
-  await assert.rejects(ctx.app.buy.retryLegs(id, ctx.wallet), (e) => ctx.app.buy.isFeeRise(e))
+  const order = ctx.app.orders.getOrders().find((o) => o.id === id)
+  const reviewed = await ctx.app.buy.quoteRetry(order, order.legs.map((l) => l.assetId), ctx.wallet)
+  assert.ok(reviewed.legs[0].rentLamports > RENT * 2, 'the review shows the rent of ' + reviewed.legs[0].rentLamports + ' lamports')
+  const done = await ctx.app.buy.retryLegs(id, ctx.wallet, reviewed)
+  assert.deepEqual(done.skipped, [])
+  await ctx.app.orders.settleOrder(id)
+  assert.equal(landings(ctx, 'aapl'), 1)
 })
 
 for (const [what, cost, refused] of [
@@ -806,7 +960,7 @@ test('history: a phone clock two days fast does not hide the purchase', async ()
   clock.now += 11 * MIN
   if ((await resolve(true)) === 'released') {
     ctx.wallet.behaviour = () => 'sign'
-    await ctx.app.buy.retryLegs(diskOrders()[0].id, ctx.wallet)
+    await retry(ctx, diskOrders()[0].id, ctx.wallet)
     await ctx.app.orders.settleOrder(diskOrders()[0].id)
   }
   assert.equal(landings(ctx, 'aapl'), 1, 'saved start slot: ' + startSlot + ', bought ' + landings(ctx, 'aapl') + ' times')

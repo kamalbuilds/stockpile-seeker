@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { ataOf, clock, diskOrders, legStates, quote, refuses, setup, sigsByAsset } from './harness.mjs'
+import { ataOf, clock, diskOrders, legStates, quote, refuses, setup, sigsByAsset, retry } from './harness.mjs'
 
 const TOKEN22 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
 const ALL = { nflx: 'confirmed', aapl: 'confirmed', tsla: 'confirmed' }
@@ -39,7 +39,7 @@ test('mixed results: confirmed, rejected on chain and never landed each get thei
   // Only the failed leg is offered. The pending one is never rebought.
   ctx.world.cfg('tsla').fate = 'confirm'
   const before = sigsByAsset(ctx.world)
-  const again = await ctx.app.buy.retryLegs(res.order.id, ctx.wallet)
+  const again = await retry(ctx, res.order.id, ctx.wallet)
   await settle(ctx, again)
   assert.deepEqual(legStates(), { nflx: 'confirmed', aapl: 'sent', tsla: 'confirmed' })
   assert.deepEqual(ctx.wallet.calls.sign, [['nflx', 'aapl', 'tsla'], ['tsla']], 'the wallet was asked about the failed leg only')
@@ -129,7 +129,7 @@ test('BUG: a leg refused at buy time is recorded as a failed leg of the order, s
   assert.deepEqual(ctx.wallet.calls.sign, [['aapl', 'tsla']], 'the wallet was never asked about the skipped leg')
   assert.ok(!ctx.world.sentAssets().includes('nflx'))
   ctx.world.cfg('nflx').simErr = undefined
-  const retried = await ctx.app.buy.retryLegs(res.order.id, ctx.wallet)
+  const retried = await retry(ctx, res.order.id, ctx.wallet)
   await settle(ctx, retried)
   assert.deepEqual(legStates(), { nflx: 'confirmed', aapl: 'confirmed', tsla: 'confirmed' })
   assert.equal(ctx.world.sentAssets().filter((a) => a === 'nflx').length, 1)

@@ -4,8 +4,10 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import * as kit from '@solana/kit'
 
-import { ataOf, clock, diskOrders, legStates, quote, RENT, restart, setup, SRC, tick, until, USDC } from './harness.mjs'
+import { ataOf, clock, diskOrders, legStates, quote, RENT, restart, setup, SRC, submit, tick, until, USDC, retry } from './harness.mjs'
+import { disk } from './mmkv-double.mjs'
 
 const SIGN = (max = 10) => ({ max_transactions_per_request: max, features: ['solana:signTransactions'] })
 const SEND = (max = 10) => ({ max_transactions_per_request: max, features: ['solana:signAndSendTransaction'] })
@@ -179,12 +181,12 @@ test('retry: a leg the wallet never saw is quoted fresh and is not held to 95% o
   ctx.world.cfg('aapl').rate = 0.94
   ctx.world.shelf.aapl.reference = 106
   ctx.wallet.behaviour = () => 'sign'
-  await ctx.app.buy.retryLegs(res.order.id, ctx.wallet)
+  await retry(ctx, res.order.id, ctx.wallet)
   await ctx.app.orders.settleOrder(res.order.id)
   assert.deepEqual([landings(ctx, 'nflx'), landings(ctx, 'aapl')], [1, 1])
 })
 
-test('retry: a leg the wallet did see keeps the 95% floor against the output it was signed for', async () => {
+test('retry review: a leg the wallet did see is shown at today\'s price, 6% worse, and buys from that review', async () => {
   const ctx = await setup({ habits: ONE, worldTweaks: (w) => (w.cfg('aapl').fate = 'fail') })
   const res = await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
   await ctx.app.orders.settleOrder(res.order.id)
@@ -192,8 +194,14 @@ test('retry: a leg the wallet did see keeps the 95% floor against the output it 
   ctx.world.cfg('aapl').fate = 'confirm'
   ctx.world.cfg('aapl').rate = 0.94
   ctx.world.shelf.aapl.reference = 106
-  await assert.rejects(ctx.app.buy.retryLegs(res.order.id, ctx.wallet))
+  const was = BigInt(leg('aapl').outAmount)
+  const order = ctx.app.orders.getOrders().find((o) => o.id === res.order.id)
+  const reviewed = await ctx.app.buy.quoteRetry(order, ['aapl'], ctx.wallet)
+  assert.ok(BigInt(reviewed.legs[0].outAmount) * 100n < was * 95n, 'the review shows fewer than 95% of the shares first signed for')
   assert.equal(landings(ctx, 'aapl'), 0)
+  await ctx.app.buy.retryLegs(res.order.id, ctx.wallet, reviewed)
+  await ctx.app.orders.settleOrder(res.order.id)
+  assert.equal(landings(ctx, 'aapl'), 1)
 })
 
 // ---------- an approval that is never answered ----------
@@ -213,7 +221,7 @@ test('approval time: a sign-only wallet that answers after the time is over send
   await tick(10)
   assert.deepEqual([ctx.world.sent.length, leg('aapl').status, leg('aapl').signature], [0, 'failed', ''])
   ctx.wallet.behaviour = () => 'sign'
-  const again = await ctx.app.buy.retryLegs(res.order.id, ctx.wallet)
+  const again = await retry(ctx, res.order.id, ctx.wallet)
   await ctx.app.orders.settleOrder(again.order.id)
   assert.equal(landings(ctx, 'aapl'), 1)
 })
@@ -231,6 +239,84 @@ test('approval time: a sign-and-send wallet that never answers leaves the leg un
   assert.ok(isIntent(leg('aapl')), 'the leg is not recorded as an unsent purchase: ' + JSON.stringify(leg('aapl').status))
   answer()
   await until(() => landings(ctx, 'aapl') === 1, 'the late purchase lands')
+})
+
+
+const shelfLegs = () => JSON.parse(disk.get('shelf-buys:orders') ?? '[]').flatMap((o) => o.legs)
+const wallClock = (ctx) => {
+  clock.now += DAY
+  ctx.world.height += 200_000
+}
+
+test('approval time: a single buy with a sign-only wallet that answers after the time is over is refused, nothing is sent, and the stock can be bought at once', async () => {
+  let answer
+  const wait = new Promise((r) => (answer = r))
+  const ctx = await setup({ wallet: { behaviour: () => ({ wait }) } })
+  const { get, run } = await single(ctx)
+  let err
+  run(await get()).catch((e) => (err = e))
+  await until(() => ctx.wallet.calls.sign.length === 1, 'wallet open')
+  wallClock(ctx)
+  await until(() => err, 'the approval time ran out')
+  assert.match(err.message, /approval time ran out.*Nothing was sent/)
+  answer()
+  await tick(10)
+  assert.deepEqual([ctx.world.sent.length, landings(ctx, 'aapl'), shelfLegs().length], [0, 0, 0])
+  ctx.wallet.behaviour = () => 'sign'
+  const { confirmSignature } = await shelf(ctx)
+  assert.equal(await confirmSignature(await run(await get())), 'confirmed')
+  assert.equal(landings(ctx, 'aapl'), 1)
+})
+
+test('approval time: a single buy with a sign-and-send wallet that never answers stays unknown, holds the stock, and its late purchase is found', async () => {
+  let answer
+  const wait = new Promise((r) => (answer = r))
+  const ctx = await setup()
+  const { quoteBuy, executeBuy } = await shelf(ctx)
+  const owner = ctx.wallet.account.address
+  const wallet = {
+    chain: 'solana:mainnet',
+    account: ctx.wallet.account,
+    signAndSendTransaction: async ([tx]) => {
+      await wait
+      const signed = await kit.signTransaction([ctx.wallet.signer.keyPair], tx)
+      await submit(ctx.world, kit.getBase64EncodedWireTransaction(signed))
+      return [Uint8Array.from(kit.getBase58Encoder().encode(kit.getSignatureFromTransaction(signed)))]
+    },
+  }
+  const buy = async () => executeBuy(wallet, owner, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), owner, APPLE), APPLE)
+  let err
+  buy().catch((e) => (err = e))
+  await until(() => shelfLegs().length === 1, 'the purchase is saved before the wallet answers')
+  clock.now += DAY
+  await until(() => err, 'the approval time ran out')
+  assert.match(err.message, /approval time ran out.*Check your wallet before buying again/)
+  const { isIntent } = await engine(ctx)
+  assert.deepEqual([shelfLegs()[0].status, shelfLegs()[0].signature, isIntent(shelfLegs()[0])], ['sent', '', true])
+  await assert.rejects(buy(), /still being confirmed/)
+  answer()
+  await until(() => landings(ctx, 'aapl') === 1, 'the late purchase lands')
+})
+
+test('approval time: a sale whose wallet answers after the time is over sends nothing and sells nothing', async () => {
+  let answer
+  const wait = new Promise((r) => (answer = r))
+  const STOCK = 200_000_000n
+  const ctx = await setup({ wallet: { behaviour: () => ({ wait }) }, worldTweaks: (w) => (w.hold[w.mintOf('aapl')] = STOCK) })
+  const mint = ctx.world.mintOf('aapl')
+  const owner = ctx.wallet.account.address
+  const sell = await load(ctx, 'features/sell/util/sell.ts')
+  const q = await sell.quoteSale(owner, mint, { assetId: null, name: 'Apple', symbol: 'AAPLx', price: null }, { kind: 'percent', percent: 50 }, ctx.wallet)
+  let err
+  sell.sellToken(q, ctx.wallet).catch((e) => (err = e))
+  await until(() => ctx.wallet.calls.sign.length === 1, 'wallet open')
+  wallClock(ctx)
+  await until(() => err, 'the approval time ran out')
+  assert.match(err.message, /Nothing was signed, so nothing was sold/)
+  answer()
+  await tick(10)
+  const saved = JSON.parse(disk.get('sells:orders') ?? '[]').flatMap((o) => o.legs)
+  assert.deepEqual([ctx.world.sent.length, ctx.world.hold[mint], saved.map((l) => l.signature)], [0, STOCK, ['']])
 })
 
 // ---------- possible matches ----------

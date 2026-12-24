@@ -12,6 +12,7 @@ import { chain } from '@/features/basket/data-access/basket-orders'
 import { getSpend } from '@/features/basket/data-access/spend-store'
 import { buyBlock } from '@/features/basket/util/basket'
 import {
+  ApprovalTimeout,
   assertMainnet,
   BLOCKS_VALID,
   chainNow,
@@ -23,6 +24,7 @@ import {
   signedNothing,
   walletSupport,
   walletWords,
+  withinApproval,
 } from '@/features/basket/util/buy-basket'
 import {
   adoptSignatures,
@@ -326,9 +328,9 @@ export async function executeBuy(
       let signed: typeof tx | undefined
       try {
         announce()
-        ;[signed] = await wallet.signTransactions([tx])
+        ;[signed] = await withinApproval(wallet.signTransactions([tx]))
       } catch (e) {
-        throw new Error(walletWords(e, true))
+        throw new Error(e instanceof ApprovalTimeout ? e.message + ' Nothing was sent.' : walletWords(e, true))
       }
       if (!signed || !sameBytes(signed.messageBytes, tx.messageBytes))
         throw new Error('Your wallet changed the transaction, so nothing was sent.')
@@ -340,8 +342,9 @@ export async function executeBuy(
     let sig: Uint8Array | undefined
     try {
       announce()
-      ;[sig] = await wallet.signAndSendTransaction([tx], BigInt(q.contextSlot ?? 0))
+      ;[sig] = await withinApproval(wallet.signAndSendTransaction([tx], BigInt(q.contextSlot ?? 0)))
     } catch (e) {
+      if (e instanceof ApprovalTimeout) throw new Error(e.message + ' Check your wallet before buying again.')
       if (signedNothing(e)) releaseIntents(shelfStore, id, [q.outputMint], walletWords(e))
       throw new Error(walletWords(e))
     }

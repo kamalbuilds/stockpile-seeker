@@ -5,7 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 
-import { clock, diskOrders, legStates, quote, restart, setup, SRC, until } from './harness.mjs'
+import { clock, diskOrders, legStates, quote, restart, setup, SRC, until, retry } from './harness.mjs'
 
 const SIGN_AND_SEND = { max_transactions_per_request: 10, features: ['solana:signAndSendTransaction'] }
 const UNKNOWN = { nflx: 'sent', aapl: 'sent', tsla: 'sent' }
@@ -59,7 +59,7 @@ test('unknown leg: ten minutes, a clean empty history and the confirmation relea
   assert.match(legOf('aapl').error, /Released/)
   assert.equal(u.ctx.world.sent.length, 0, 'releasing sends nothing')
   u.ctx.wallet.behaviour = () => 'sign'
-  const done = await u.ctx.app.buy.retryLegs(u.id, u.ctx.wallet)
+  const done = await retry(u.ctx, u.id, u.ctx.wallet)
   await u.ctx.app.orders.settleOrder(done.order.id)
   assert.deepEqual(legStates(), { nflx: 'sent', aapl: 'confirmed', tsla: 'sent' }, 'the two legs nobody released stay unknown')
   assert.deepEqual(u.ctx.world.sentAssets(), ['aapl'])
@@ -83,7 +83,7 @@ test('BUG: late arrival after release: when the purchase shows up after the user
   u.ctx.world.historyHidden = false
   u.ctx.world.landed.set('lateAapl', { id: 'aapl', err: null, status: 'confirmed', slot: u.ctx.world.height })
   u.ctx.wallet.behaviour = () => 'sign'
-  await u.ctx.app.buy.retryLegs(u.id, u.ctx.wallet).catch(() => {})
+  await retry(u.ctx, u.id, u.ctx.wallet).catch(() => {})
   assert.equal(u.ctx.wallet.calls.signAndSend.length, 1, 'the wallet was not asked to buy it again')
   assert.deepEqual(u.ctx.world.sentAssets(), [])
 })

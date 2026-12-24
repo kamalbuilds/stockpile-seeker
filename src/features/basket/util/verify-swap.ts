@@ -546,10 +546,10 @@ export async function verifyBuySwap(x: SwapExpectation): Promise<VerifiedSwap> {
         if (account !== wsolAta || ++synced > 1) bad('it syncs an account that is not your wrapped SOL account')
         continue
       }
-      // Jupiter wraps through a temporary wSOL account it created itself and closes it back to the owner.
+      // Jupiter closes the owner's wrapped SOL account back to the owner: one it created, or the owner's own wSOL account when a route passes through SOL. Closing pays every lamport to the owner, and the simulation still counts them.
       if (data.length !== 1 || data[0] !== 9 || accounts.length < 3)
         bad('it has a token instruction it should not have')
-      const own = ataCreates.includes(account) || (inMint === WSOL && account === wsolAta)
+      const own = ataCreates.includes(account) || account === wsolAta
       if (!own || destination !== x.owner || authority !== x.owner)
         bad('it closes an account it did not create or pays out to someone else')
     } else if (ix.programAddress === JUPITER) {

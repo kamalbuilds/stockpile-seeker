@@ -13,7 +13,7 @@ import { Label, Leader, Mono, Receipt, Rule, Serif, Stamp, usePaper } from '@/fe
 import { buyProblem, declined, needsNewQuote } from '@/features/basket/ui/problems'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
 import { INDEX_LEG } from '@/features/basket/util/basket'
-import { BasketError, isFeeRise, retryLegs } from '@/features/basket/util/buy-basket'
+import { BasketError, isFeeRise, quoteRetry, retryLegs } from '@/features/basket/util/buy-basket'
 import { canRetry, dropOrder, inFlight, isPending } from '@/features/basket/util/order'
 import { shelfApi, type BasketLeg } from '@/features/shelf/data-access/shelf-api'
 import { formatError } from '@/features/wallet/util/format-error'
@@ -80,7 +80,8 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
       setError(null)
       setBusy(order.id)
       if (!wallet.account) await wallet.connect()
-      await retryLegs(order.id, wallet, { onWindow: (w) => setUntil(w.expiresAt) })
+      const quoted = await quoteRetry(order, legsToRetry(order).map((l) => l.assetId), wallet)
+      await retryLegs(order.id, wallet, quoted, { onWindow: (w) => setUntil(w.expiresAt) })
       setLook(null)
     } catch (e) {
       if (isFeeRise(e)) return void review(order, 'Fees changed. Check the new numbers, then approve.')
