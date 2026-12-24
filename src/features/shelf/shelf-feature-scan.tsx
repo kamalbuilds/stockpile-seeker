@@ -1,8 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useQuery } from '@tanstack/react-query'
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera'
-import { router, useIsFocused } from 'expo-router'
-import { useRef, useState } from 'react'
+import { router, useFocusEffect, useIsFocused } from 'expo-router'
+import { useCallback, useRef, useState } from 'react'
 import { ActivityIndicator, Image, Pressable, Text, TextInput, View } from 'react-native'
 
 import { shelfApi, type Company, type Lookup } from '@/features/shelf/data-access/shelf-api'
@@ -45,6 +45,17 @@ export function ShelfFeatureScan() {
     queryFn: () => shelfApi.search(q.trim()),
     queryKey: ['search', q.trim()],
   })
+
+  // A failed lookup belongs to the moment it happened: leaving the tab clears it.
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        lastCode.current = null
+        setScan((s) => (s.status === 'error' ? { status: 'idle' } : s))
+      },
+      [],
+    ),
+  )
 
   async function resolve(code: string) {
     if (lastCode.current === code && scan.status !== 'error') return
@@ -155,7 +166,7 @@ export function ShelfFeatureScan() {
           autoCapitalize="none"
           autoCorrect={false}
           onChangeText={setQ}
-          placeholder="Or type a brand: Tide, Xbox, KFC"
+          placeholder="Or type a brand"
           placeholderTextColor={p.mute}
           style={{ borderColor: p.rule, borderRadius: 10, borderWidth: 1, color: p.ink, fontFamily: MONO, fontSize: 16, minHeight: 48, paddingHorizontal: 12 }}
           value={q}
@@ -221,7 +232,7 @@ function ScanResult({ scan, onRetry, onOpen }: { scan: ScanState; onRetry: () =>
           </Mono>
         </View>
         <Pressable accessibilityLabel="Scan again" accessibilityRole="button" className="min-h-11 min-w-11 items-center justify-center" onPress={onRetry}>
-          <Ionicons color={p.mute} name="refresh" size={20} />
+          <Ionicons color={p.mute} importantForAccessibility="no" name="refresh" size={20} />
         </Pressable>
       </View>
       {saved ? (

@@ -1,5 +1,6 @@
 import * as Notifications from 'expo-notifications'
 import { AndroidImportance } from 'expo-notifications'
+import { atom } from 'nanostores'
 import { Linking, Platform } from 'react-native'
 import { createMMKV } from 'react-native-mmkv'
 
@@ -11,17 +12,21 @@ const HOUR = 17
 
 export type ReminderState = 'unasked' | 'on' | 'denied'
 
+// One shared value, so the card on Home and the card in Settings never disagree.
+export const $reminder = atom<ReminderState | null>(null)
+
 export async function reminderState(): Promise<ReminderState> {
   const perm = await Notifications.getPermissionsAsync()
-  if (!perm.granted) return perm.canAskAgain ? 'unasked' : 'denied'
-  return storage.getString(KEY) ? 'on' : 'unasked'
+  const state: ReminderState = !perm.granted ? (perm.canAskAgain ? 'unasked' : 'denied') : storage.getString(KEY) ? 'on' : 'unasked'
+  $reminder.set(state)
+  return state
 }
 
 // Called from a button the user pressed, after their first basket exists. Never at launch.
 export async function enableFridayReminder(): Promise<ReminderState> {
   let perm = await Notifications.getPermissionsAsync()
   if (!perm.granted && perm.canAskAgain) perm = await Notifications.requestPermissionsAsync()
-  if (!perm.granted) return perm.canAskAgain ? 'unasked' : 'denied'
+  if (!perm.granted) return reminderState()
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(CHANNEL, {
       importance: AndroidImportance.DEFAULT,
@@ -45,6 +50,7 @@ export async function enableFridayReminder(): Promise<ReminderState> {
     },
   })
   storage.set(KEY, id)
+  $reminder.set('on')
   return 'on'
 }
 
@@ -52,6 +58,7 @@ export async function disableFridayReminder() {
   const id = storage.getString(KEY)
   if (id) await Notifications.cancelScheduledNotificationAsync(id)
   storage.remove(KEY)
+  $reminder.set('unasked')
 }
 
 export function openNotificationSettings() {

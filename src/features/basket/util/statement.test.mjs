@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { openWeek, weekKey } from './basket.ts'
-import { checkStatementCurrency, parseStatement, periodOf, readStatement, scanStatement } from './statement.ts'
+import { checkStatementCurrency, parseStatement, periodDays, periodOf, readStatement, scanStatement } from './statement.ts'
 
 const NOW = new Date(2026, 11, 20).getTime()
 const companies = [
@@ -166,7 +166,7 @@ test('currency: an ambiguous sign or no mark at all asks, and the answer lets th
   assert.equal(checkStatementCurrency('03/12 Netflix 15.49', 'EUR').kind, 'ask')
   const text = '03/12 Netflix 15.49\n04/12 Starbucks 5.75'
   assert.equal(readStatement(text, companies, 'EUR', { now: NOW }).kind, 'ask')
-  const ok = readStatement(text, companies, 'EUR', { confirmed: true, now: NOW })
+  const ok = readStatement(text, companies, 'EUR', { chosen: 'EUR', now: NOW })
   assert.equal(ok.kind, 'ok')
   assert.deepEqual(
     ok.rows.map((r) => [r.company.id, r.amountCents]),
@@ -177,8 +177,8 @@ test('currency: an ambiguous sign or no mark at all asks, and the answer lets th
   )
 })
 
-test('currency: confirming never overrides a refusal, and a refusal returns no rows', () => {
-  const r = readStatement('Netflix USD 15.49\nStarbucks USD 5.75', companies, 'EUR', { confirmed: true, now: NOW })
+test('currency: a chosen currency never overrides a refusal, and a refusal returns no rows', () => {
+  const r = readStatement('Netflix USD 15.49\nStarbucks USD 5.75', companies, 'EUR', { chosen: 'EUR', now: NOW })
   assert.equal(r.kind, 'refused')
   assert.equal(r.rows, undefined)
   assert.equal(readStatement('Netflix EUR 15.49\nStarbucks EUR 5.75', companies, 'EUR', { now: NOW }).kind, 'ok')
@@ -187,6 +187,62 @@ test('currency: confirming never overrides a refusal, and a refusal returns no r
 test('currency: a code-like word inside a merchant is not a currency', () => {
   assert.equal(checkStatementCurrency('Try again cafe 5.75\nEurope Trip 12.00', 'EUR').kind, 'ask')
   assert.equal(checkStatementCurrency('Netflix 15.49 eur', 'EUR').kind, 'ask')
+})
+
+const INDIAN = [
+  '18/12/2026 AMAZON PAY INDIA Rs 1,299.00 Dr',
+  '18/12/2026 NETFLIX COM Rs. 649.00 Dr',
+  '19/12/2026 NIKE STORE Rs.12,34,567.00 Dr',
+  '19/12/2026 SALARY CREDIT Rs 85,000.00 Cr',
+].join('\n')
+
+test('currency: Rs, Rs. and the rupee sign read as rupees, never as an unmarked amount', () => {
+  const rows = scanStatement(INDIAN, companies, NOW).rows
+  assert.deepEqual(
+    rows.map((r) => [r.merchant, r.company?.id, r.amountCents]),
+    [
+      ['AMAZON PAY INDIA', 'amazon', 129900],
+      ['NETFLIX COM', 'netflix', 64900],
+      ['NIKE STORE', 'nike', 123456700],
+    ],
+  )
+  assert.equal(checkStatementCurrency('Netflix INR 649.00', 'INR').kind, 'ok')
+  assert.equal(checkStatementCurrency('Netflix ₹649.00', 'INR').kind, 'ok')
+  assert.equal(checkStatementCurrency('Netflix Rs.649', 'INR').kind, 'ask')
+  assert.deepEqual(checkStatementCurrency('Netflix Rs 649.00', 'INR').found, ['INR', 'PKR'])
+})
+
+test('currency: an Indian statement is never counted as euros', () => {
+  for (const text of [INDIAN, 'Netflix INR 649.00', 'Netflix ₹649.00']) {
+    const r = readStatement(text, companies, 'EUR', { chosen: 'EUR', now: NOW })
+    assert.equal(r.kind, 'refused')
+    assert.equal(r.rows, undefined)
+  }
+  assert.equal(readStatement(INDIAN, companies, 'INR', { now: NOW }).kind, 'ask')
+  const ok = readStatement(INDIAN, companies, 'INR', { chosen: 'INR', now: NOW })
+  assert.equal(ok.kind, 'ok')
+  assert.equal(ok.rows.length, 3)
+})
+
+test('currency: a code or Rs beside a conflicting sign is a mixed statement', () => {
+  assert.equal(checkStatementCurrency('Netflix Rs 649.00\nUber $12.40', 'INR').kind, 'refused')
+  assert.equal(checkStatementCurrency('Netflix INR 649.00\nUber €12.40', 'INR').kind, 'refused')
+  assert.equal(checkStatementCurrency('Netflix EUR 15.49\nUber €12.40', 'EUR').kind, 'ok')
+  assert.match(checkStatementCurrency('Netflix INR 649.00\nUber €12.40', 'INR').message, /INR and €/)
+})
+
+test('currency: when the statement does not say, only the picked currency counts and it must be the spending one', () => {
+  const text = '03/12 Netflix 15.49\n04/12 Starbucks 5.75'
+  const ask = readStatement(text, companies, 'EUR', { now: NOW })
+  assert.equal(ask.kind, 'ask')
+  assert.deepEqual(ask.found, [])
+  assert.equal(readStatement(text, companies, 'EUR', { chosen: 'EUR', now: NOW }).kind, 'ok')
+  const other = readStatement(text, companies, 'EUR', { chosen: 'INR', now: NOW })
+  assert.equal(other.kind, 'refused')
+  assert.equal(other.rows, undefined)
+  assert.match(other.message, /INR.*EUR.*never added/)
+  assert.equal(readStatement('Netflix $15.49', companies, 'SGD', { chosen: 'SGD', now: NOW }).kind, 'ok')
+  assert.equal(readStatement('Netflix $15.49', companies, 'SGD', { chosen: 'USD', now: NOW }).kind, 'refused')
 })
 
 const scan = (text) => scanStatement(text, companies, NOW)
@@ -256,4 +312,22 @@ test('periodOf bins a date into the basket open now, the next one, or too old', 
   assert.equal(when('2026-12-20'), 'next')
   assert.equal(when('2025-12-28'), 'old')
   assert.equal(when(null), 'next')
+})
+
+test('periodDays: the dates the copy states are exactly the dates periodOf bins into each basket', () => {
+  const day = (ms) => new Date(ms).getDay()
+  for (let i = 0; i < 14; i++) {
+    const now = new Date(2026, 11, 14 + i, 15).getTime()
+    const d = periodDays(now, { openWeek })
+    const when = (iso) => periodOf(iso, now, { openWeek, weekKey })
+    const [y, m, dd] = d.openFrom.split('-').map(Number)
+    const before = new Date(y, m - 1, dd - 1)
+    const beforeIso = before.getFullYear() + '-' + String(before.getMonth() + 1).padStart(2, '0') + '-' + String(before.getDate()).padStart(2, '0')
+    assert.equal(when(beforeIso), 'old', 'day before ' + d.openFrom + ' at ' + day(now))
+    assert.equal(when(d.openFrom), 'open')
+    assert.equal(when(d.openTo), 'open')
+    assert.equal(when(d.nextFrom), 'next')
+    assert.equal(new Date(...d.nextFrom.split('-').map((x, k) => (k === 1 ? Number(x) - 1 : Number(x)))).getDay(), 5)
+  }
+  assert.deepEqual(periodDays(NOW, { openWeek }), { openFrom: '2026-12-11', openTo: '2026-12-17', nextFrom: '2026-12-18' })
 })

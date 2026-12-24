@@ -187,7 +187,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
           <CountryPicker onPick={setCountry} value={spend.country} />
         </Receipt>
       ) : blocked ? (
-        <Notice title="Buying is off in your country" tone="warn">{blocked}</Notice>
+        <Notice title="Buying is off" tone="warn">{blocked}</Notice>
       ) : null}
 
       {!blocked && last.length > 0 ? (

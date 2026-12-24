@@ -524,3 +524,17 @@ test('resolvePlan: all companies refused with spend left over moves the whole bu
   )
   assert.deepEqual([r2.plan.legs.length, r2.plan.indexMicros, r2.dropped.length], [0, 0, 2])
 })
+
+test('setup notice claim: a habit too small for the budget is dropped and its share goes to the other companies, never to the index', () => {
+  const habit = (assetId, amountCents, every) => ({ id: assetId, assetId, name: assetId, amountCents, currency: CUR, every })
+  const plan = planBasket({
+    budgetMicros: 5 * M,
+    currency: CUR,
+    entries: [],
+    habits: [habit('starbucks', 900, 'week'), habit('amazon', 1800, 'week'), habit('netflix', 1400, 'month')],
+    week: WEEK,
+  })
+  assert.deepEqual(plan.legs.map((l) => l.assetId).sort(), ['amazon', 'starbucks'])
+  assert.equal(plan.indexMicros, 0)
+  assert.equal(plan.legs.reduce((s, l) => s + l.micros, 0), 5 * M)
+})

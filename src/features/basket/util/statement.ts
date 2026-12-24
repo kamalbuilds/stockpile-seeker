@@ -109,8 +109,8 @@ function parseMoney(token: string, marked: boolean): Money | null {
     t = cr[1]
   }
   let hadMark = marked
-  const lead = /^([$€£₹¥₩₽₺₫₪]|R\$|[A-Za-z]{3})(?=\d)/.exec(t)
-  if (lead && (SYMBOLS.includes(lead[1]) || lead[1] === 'R$' || CURRENCY_CODE.test(lead[1]))) {
+  const lead = /^(Rs\.?|[$€£₹¥₩₽₺₫₪]|R\$|[A-Za-z]{3})(?=\d)/i.exec(t)
+  if (lead && (SYMBOLS.includes(lead[1]) || /^(rs\.?|r\$)$/i.test(lead[1]) || CURRENCY_CODE.test(lead[1]))) {
     hadMark = true
     t = t.slice(lead[1].length)
   }
@@ -119,7 +119,7 @@ function parseMoney(token: string, marked: boolean): Money | null {
     hadMark = true
     t = t.slice(0, -trail[1].length)
   }
-  if (!/^(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d{2})?$/.test(t)) return null
+  if (!/^(?:\d{1,3}(?:[.,]\d{3})+|\d{1,2}(?:,\d{2})+,\d{3}|\d+)(?:[.,]\d{2})?$/.test(t)) return null
   const dec = /^(.*\d)[.,](\d{2})$/.exec(t)
   const whole = (dec ? dec[1] : t).replace(/[.,]/g, '')
   if (whole.length > 10 || (!dec && !hadMark)) return null
@@ -208,7 +208,7 @@ function parseLine(raw: string): Parsed | null {
   let marked = false
   for (let i = at; i < tokens.length; i++) {
     const tok = tokens[i]
-    if (SYMBOLS.includes(tok) || CURRENCY_CODE.test(tok)) {
+    if (SYMBOLS.includes(tok) || CURRENCY_CODE.test(tok) || /^rs\.?$/i.test(tok)) {
       marked = true
       continue
     }
@@ -349,6 +349,17 @@ export function periodOf(
   return week === weeks.weekKey(now) ? 'next' : 'old'
 }
 
+// The days each basket's spend covers, from the same Friday boundary periodOf uses: Fri to Thu before the open basket, then everything
+// from the Friday it opened.
+export function periodDays(now: number, weeks: { openWeek: (ms: number) => string }) {
+  const [y, m, d] = weeks.openWeek(now).split('-').map(Number)
+  const at = (shift: number) => {
+    const x = new Date(y, m - 1, d + shift)
+    return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0')
+  }
+  return { openFrom: at(-7), openTo: at(-1), nextFrom: at(0) }
+}
+
 const SYMBOL_CURRENCIES: Record<string, readonly string[]> = {
   '€': ['EUR'],
   '£': ['GBP'],
@@ -358,6 +369,7 @@ const SYMBOL_CURRENCIES: Record<string, readonly string[]> = {
   '₺': ['TRY'],
   '₫': ['VND'],
   '₪': ['ILS'],
+  Rs: ['INR', 'PKR'],
   '¥': ['JPY', 'CNY'],
   R$: ['BRL'],
   $: ['USD', 'CAD', 'AUD', 'NZD', 'SGD', 'HKD', 'MXN'],
@@ -370,11 +382,19 @@ export interface CurrencyCheck {
   message: string
 }
 
-// What currency does the pasted text show? An explicit code next to a number wins, then marks such as the euro sign. A sign
-// like "$" fits several currencies, so it asks. No mark at all asks. A statement in another currency, or one that mixes
-// two, is refused: amounts in different currencies are never added.
+const differs = (shown: string, currency: string) =>
+  'This statement is in ' +
+  shown +
+  ', your spending currency is ' +
+  currency +
+  '. Amounts in different currencies are never added together.'
+
+// What currency does the pasted text show? Every explicit code next to a number and every sign (€, ₹, Rs, R$, $ ...) is a claim,
+// and the statement is only certain when the claims agree on one currency. A sign like "$" or "Rs" fits several currencies, and
+// no mark at all fits none, so those ask. A statement in another currency, or one that mixes two, is refused: amounts in
+// different currencies are never added.
 export function checkStatementCurrency(text: string, currency: string): CurrencyCheck {
-  const codes = new Set<string>()
+  const claims = new Map<string, readonly string[]>()
   const near = new RegExp(
     '(?<![A-Za-z])(' + CODES + ')\\s?[-(]?\\d|\\d\\s?(' + CODES + ')(?![A-Za-z])|currency\\W{0,4}(' + CODES + ')\\b',
     'gi',
@@ -382,76 +402,30 @@ export function checkStatementCurrency(text: string, currency: string): Currency
   for (const m of text.matchAll(near)) {
     const hit = m[1] ?? m[2] ?? m[3]
     // Lower case codes inside words are merchants, so only an upper case code or a currency header counts.
-    if (hit === hit.toUpperCase() || m[3]) codes.add(hit.toUpperCase())
+    if (hit === hit.toUpperCase() || m[3]) claims.set(hit.toUpperCase(), [hit.toUpperCase()])
   }
-  if (codes.size > 1) {
-    return {
-      kind: 'refused',
-      found: [...codes],
-      message: 'This statement mixes ' + [...codes].join(' and ') + '. Paste one currency at a time.',
-    }
+  for (const m of text.matchAll(/((?<![A-Za-z])rs\.?|R\$|[$€£₹¥₩₽₺₫₪])\s?\d|\d\s?([€£₹¥₩₽₺₫₪])/gi)) {
+    const mark = /^rs/i.test(m[1] ?? '') ? 'Rs' : (m[1] ?? m[2])
+    claims.set(mark, SYMBOL_CURRENCIES[mark])
   }
-  if (codes.size === 1) {
-    const [code] = codes
-    return code === currency
-      ? { kind: 'ok', found: [code], message: '' }
-      : {
-          kind: 'refused',
-          found: [code],
-          message:
-            'This statement is in ' +
-            code +
-            ', your spending currency is ' +
-            currency +
-            '. Amounts in different currencies are never added together.',
-        }
-  }
-  const marks = new Map<string, readonly string[]>()
-  for (const m of text.matchAll(/(R\$|[$€£₹¥₩₽₺₫₪])\s?\d|\d\s?([€£₹¥₩₽₺₫₪])/g)) {
-    const mark = m[1] ?? m[2]
-    marks.set(mark, SYMBOL_CURRENCIES[mark])
-  }
-  if (!marks.size)
-    return {
-      kind: 'ask',
-      found: [],
-      message: 'This statement does not say which currency it is in. Is it in ' + currency + '?',
-    }
-  let fits = [...marks.values()][0]
-  for (const s of marks.values()) fits = fits.filter((c) => s.includes(c))
+  if (!claims.size)
+    return { kind: 'ask', found: [], message: 'This statement does not say which currency it is in. Pick the one it uses.' }
+  let fits = [...claims.values()][0]
+  for (const s of claims.values()) fits = fits.filter((c) => s.includes(c))
   if (!fits.length) {
     return {
       kind: 'refused',
-      found: [...new Set([...marks.values()].flat())],
-      message:
-        'This statement mixes currencies (' + [...marks.keys()].join(' and ') + '). Paste one currency at a time.',
+      found: [...new Set([...claims.values()].flat())],
+      message: 'This statement mixes ' + [...claims.keys()].join(' and ') + '. Paste one currency at a time.',
     }
   }
-  if (!fits.includes(currency)) {
-    return {
-      kind: 'refused',
-      found: [...fits],
-      message:
-        'This statement is in ' +
-        fits.join(' or ') +
-        ', your spending currency is ' +
-        currency +
-        '. Amounts in different currencies are never added together.',
-    }
-  }
+  if (!fits.includes(currency)) return { kind: 'refused', found: [...fits], message: differs(fits.join(' or '), currency) }
   return fits.length === 1
     ? { kind: 'ok', found: [...fits], message: '' }
     : {
         kind: 'ask',
         found: [...fits],
-        message:
-          'The ' +
-          [...marks.keys()].join(' and ') +
-          ' sign could be ' +
-          fits.join(', ') +
-          '. Is this statement in ' +
-          currency +
-          '?',
+        message: 'The ' + [...claims.keys()].join(' and ') + ' sign could be ' + fits.join(', ') + '. Pick the currency this statement uses.',
       }
 }
 
@@ -460,16 +434,19 @@ export type StatementRead<C extends StatementCompany> =
   | { kind: 'ask'; found: string[]; message: string }
   | { kind: 'refused'; found: string[]; message: string }
 
-// The entry point for pasted text: checks the currency first, so rows in another currency never come back. confirmed means the
-// user answered the question for an ambiguous statement; it never overrides a refusal.
+// The entry point for pasted text: checks the currency first, so rows in another currency never come back. chosen is the
+// currency the user picked for a statement that did not say. It only lets rows through when it is the spending currency, and it
+// never overrides a refusal.
 export function readStatement<C extends StatementCompany>(
   text: string,
   companies: readonly C[],
   currency: string,
-  { confirmed = false, now = Date.now() }: { confirmed?: boolean; now?: number } = {},
+  { chosen, now = Date.now() }: { chosen?: string; now?: number } = {},
 ): StatementRead<C> {
   const check = checkStatementCurrency(text, currency)
-  if (check.kind === 'refused' || (check.kind === 'ask' && !confirmed))
+  if (check.kind === 'ask' && chosen && chosen !== currency)
+    return { kind: 'refused', found: [chosen], message: differs(chosen, currency) }
+  if (check.kind === 'refused' || (check.kind === 'ask' && !chosen))
     return { kind: check.kind, found: check.found, message: check.message }
   return { kind: 'ok', ...scanStatement(text, companies, now) }
 }

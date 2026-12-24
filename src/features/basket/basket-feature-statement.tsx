@@ -1,16 +1,17 @@
 import { router } from 'expo-router'
 import { useMemo, useState } from 'react'
-import { TextInput, View } from 'react-native'
+import { Keyboard, TextInput, View } from 'react-native'
 
 import { addEntry, useSpend } from '@/features/basket/data-access/spend-store'
 import { InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
 import { useCatalog } from '@/features/basket/ui/company-picker'
+import { CurrencyPicker } from '@/features/basket/ui/currency-picker'
 import { useDraft } from '@/features/basket/ui/draft'
 import { dayLabel, shortDate, spendMoney } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, MONO, Receipt, Rule, usePaper } from '@/features/basket/ui/paper'
 import { basketOpensAt, openWeek, weekKey } from '@/features/basket/util/basket'
-import { periodOf, readStatement, SKIP_WORDS, type StatementPeriod, type StatementRead, type StatementRow } from '@/features/basket/util/statement'
+import { periodDays, periodOf, readStatement, SKIP_WORDS, type StatementPeriod, type StatementRead, type StatementRow } from '@/features/basket/util/statement'
 import type { Company } from '@/features/shelf/data-access/shelf-api'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 
@@ -54,14 +55,17 @@ export function BasketFeatureStatement() {
   const skipped = read?.kind === 'ok' ? read.skipped : []
   const periods = rows.map((r) => periodOf(r.date, now, { openWeek, weekKey }))
   const nextOpens = dayLabel(basketOpensAt(now))
+  const days = periodDays(now, { openWeek })
   const chosen = rows.flatMap((r, i) => (periods[i] !== 'old' && !left.has(i) ? [{ r, period: periods[i] }] : []))
   const total = chosen.reduce((s, c) => s + c.r.amountCents, 0)
   const countNow = chosen.filter((c) => c.period === 'open').length
-  const old = periods.filter((x) => x === 'old').length
+  const listed = (period: StatementPeriod) => periods.filter((x) => x === period).length
+  const old = listed('old')
 
-  function run(confirmed: boolean) {
+  function run(picked?: string) {
     if (!currency) return
-    const next = readStatement(text, catalog.data?.companies ?? [], currency, { confirmed, now })
+    Keyboard.dismiss()
+    const next = readStatement(text, catalog.data?.companies ?? [], currency, { chosen: picked, now })
     setRead(next)
     setShowSkipped(false)
     setLeft(
@@ -144,7 +148,7 @@ export function BasketFeatureStatement() {
         style={{ borderColor: p.rule, borderRadius: 10, borderWidth: 1, color: p.ink, fontFamily: MONO, fontSize: 14, minHeight: 140, padding: 12, textAlignVertical: 'top' }}
         value={text}
       />
-      <InkButton busy={catalog.isPending} disabled={!text.trim() || catalog.isError} label="Read statement" onPress={() => run(false)} />
+      <InkButton busy={catalog.isPending} disabled={!text.trim() || catalog.isError} label="Read statement" onPress={() => run()} />
       {catalog.isError ? <Notice title="Can't match companies right now" tone="warn">Check your connection and reopen this screen.</Notice> : null}
 
       {read?.kind === 'refused' ? <Notice title="Not added" tone="bad">{read.message}</Notice> : null}
@@ -152,7 +156,7 @@ export function BasketFeatureStatement() {
       {read?.kind === 'ask' ? (
         <View style={{ gap: 10 }}>
           <Notice title="One question" tone="warn">{read.message}</Notice>
-          <InkButton label={`Yes, it is in ${currency}`} onPress={() => run(true)} />
+          <CurrencyPicker value={null} onPick={run} />
         </View>
       ) : null}
 
@@ -163,17 +167,18 @@ export function BasketFeatureStatement() {
       {rows.length > 0 ? (
         <Notice title={`Found ${rows.length} spending line${rows.length > 1 ? 's' : ''}`} tone="ink">
           {[
-            countNow > 0 ? `${countNow} count${countNow > 1 ? '' : 's'} in the basket open now.` : null,
-            chosen.length - countNow > 0 ? `${chosen.length - countNow} count toward the basket that opens ${nextOpens}.` : null,
-            old > 0 ? `${old} ${old > 1 ? 'are' : 'is'} too old to add.` : null,
+            listed('open') > 0 ? `${listed('open')} for the basket open now.` : null,
+            listed('next') > 0 ? `${listed('next')} for the basket that opens ${nextOpens}.` : null,
+            old > 0 ? `${old} too old to add.` : null,
+            left.size > 0 ? `${left.size} left out, tap Add this on a row to include it.` : null,
           ]
             .filter(Boolean)
-            .join(' ') || 'Nothing here can be added.'}
+            .join(' ')}
         </Notice>
       ) : null}
 
-      {section('open', 'Counts in the basket open now', 'These are dated this week. Buy them on the next approval.')}
-      {section('next', `Counts toward the basket that opens ${nextOpens}`, 'Dated after this Friday, so they wait for the next basket.')}
+      {section('open', 'Counts in the basket open now', `Dated ${dateText(days.openFrom)} to ${dateText(days.openTo)}.`)}
+      {section('next', `Counts toward the basket that opens ${nextOpens}`, `Dated ${dateText(days.nextFrom)} or later. They wait for that basket.`)}
       {section('old', 'Too old, not added', 'A basket only counts the week it belongs to. These stay out.')}
 
       {skipped.length > 0 ? (

@@ -62,7 +62,7 @@ function AppTabs() {
         name="basket"
         options={{
           tabBarIcon: ({ color, focused, size }) => (
-            <Ionicons color={color as string} name={focused ? 'receipt' : 'receipt-outline'} size={size} />
+            <Ionicons importantForAccessibility="no" color={color as string} name={focused ? 'receipt' : 'receipt-outline'} size={size} />
           ),
           tabBarAccessibilityLabel: 'Basket',
           title: 'Basket',
@@ -72,7 +72,7 @@ function AppTabs() {
         name="scan"
         options={{
           tabBarIcon: ({ color, focused, size }) => (
-            <Ionicons color={color as string} name={focused ? 'scan' : 'scan-outline'} size={size} />
+            <Ionicons importantForAccessibility="no" color={color as string} name={focused ? 'scan' : 'scan-outline'} size={size} />
           ),
           tabBarAccessibilityLabel: 'Scan',
           title: 'Scan',
@@ -82,7 +82,7 @@ function AppTabs() {
         name="shelf"
         options={{
           tabBarIcon: ({ color, focused, size }) => (
-            <Ionicons color={color as string} name={focused ? 'file-tray-stacked' : 'file-tray-stacked-outline'} size={size} />
+            <Ionicons importantForAccessibility="no" color={color as string} name={focused ? 'file-tray-stacked' : 'file-tray-stacked-outline'} size={size} />
           ),
           tabBarAccessibilityLabel: 'Shelf',
           title: 'Shelf',
@@ -92,7 +92,7 @@ function AppTabs() {
         name="wallet"
         options={{
           tabBarIcon: ({ color, focused, size }) => (
-            <Ionicons color={color as string} name={focused ? 'wallet' : 'wallet-outline'} size={size} />
+            <Ionicons importantForAccessibility="no" color={color as string} name={focused ? 'wallet' : 'wallet-outline'} size={size} />
           ),
           tabBarAccessibilityLabel: 'Wallet',
           title: 'Wallet',
@@ -102,7 +102,7 @@ function AppTabs() {
         name="tools"
         options={{
           tabBarIcon: ({ color, focused, size }) => (
-            <Ionicons color={color as string} name={focused ? 'construct' : 'construct-outline'} size={size} />
+            <Ionicons importantForAccessibility="no" color={color as string} name={focused ? 'construct' : 'construct-outline'} size={size} />
           ),
           href: null,
           title: 'Tools',
@@ -112,7 +112,7 @@ function AppTabs() {
         name="settings"
         options={{
           tabBarIcon: ({ color, focused, size }) => (
-            <Ionicons color={color as string} name={focused ? 'settings' : 'settings-outline'} size={size} />
+            <Ionicons importantForAccessibility="no" color={color as string} name={focused ? 'settings' : 'settings-outline'} size={size} />
           ),
           tabBarAccessibilityLabel: 'Settings',
           title: 'Settings',

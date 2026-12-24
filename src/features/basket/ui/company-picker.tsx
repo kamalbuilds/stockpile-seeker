@@ -46,7 +46,7 @@ export function CompanyPicker({ chosen, onPick }: { chosen: string[]; onPick: (c
         autoCapitalize="none"
         autoCorrect={false}
         onChangeText={setQ}
-        placeholder="Costco, Netflix, Tide, iPhone"
+        placeholder="Type a brand"
         placeholderTextColor={p.mute}
         style={{ borderColor: p.rule, borderRadius: 10, borderWidth: 1, color: p.ink, fontFamily: MONO, fontSize: 16, minHeight: 48, paddingHorizontal: 12 }}
         value={q}

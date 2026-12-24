@@ -42,16 +42,20 @@ export function BasketFeatureSetup() {
   const dollars = spend.budgetMicros / MICROS
   const blocked = buyBlock(country)
 
-  function start() {
-    if (!country) return
+  function save(write: () => void) {
     try {
-      setCurrency(cur, { clear: true })
-      setCountry(country)
+      write()
       setError(null)
-      setStep(1)
+      return true
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save that. Try again.')
+      return false
     }
+  }
+
+  function start() {
+    if (!country) return
+    if (save(() => (setCurrency(cur, { clear: true }), setCountry(country)))) setStep(1)
   }
 
   function setDollars(n: number) {
@@ -95,6 +99,7 @@ export function BasketFeatureSetup() {
               <CurrencyPicker
                 onPick={(c) => {
                   setCur(c)
+                  save(() => setCurrency(c, { clear: true }))
                   setChangingCurrency(false)
                 }}
                 value={cur}
@@ -111,6 +116,7 @@ export function BasketFeatureSetup() {
               <CountryPicker
                 onPick={(c) => {
                   setLocalCountry(c)
+                  save(() => setCountry(c))
                   setChangingCountry(false)
                 }}
                 value={country}
@@ -122,7 +128,7 @@ export function BasketFeatureSetup() {
               </View>
             )}
           </Receipt>
-          {blocked ? <Notice title="Buying is off in your country" tone="warn">{blocked}</Notice> : null}
+          {blocked ? <Notice title="Buying is off" tone="warn">{blocked}</Notice> : null}
           {error ? <Notice title="Not saved" tone="bad">{error}</Notice> : null}
           <InkButton disabled={!country} label="Continue" onPress={start} />
         </View>
@@ -184,8 +190,8 @@ export function BasketFeatureSetup() {
             </Receipt>
           ) : null}
           {tooSmall.length > 0 ? (
-            <Notice title="Too small for this amount" tone="warn">
-              {`${tooSmall.map((id) => names.get(id) ?? id).join(', ')} would get under $1 a week, so ${tooSmall.length > 1 ? 'their' : 'its'} dollars go to the S&P 500. Raise the amount to buy ${tooSmall.length > 1 ? 'them' : 'it'} directly.`}
+            <Notice title="Left out of this basket" tone="warn">
+              {`${tooSmall.map((id) => names.get(id) ?? id).join(', ')} ${tooSmall.length > 1 ? 'are' : 'is'} left out of this basket: each stock needs at least $1, and a basket buys at most 5. ${tooSmall.length > 1 ? 'Their' : 'Its'} share goes to the other companies. Raise the amount to buy ${tooSmall.length > 1 ? 'them' : 'it'} too.`}
             </Notice>
           ) : null}
           <InkButton label="Make my first basket" onPress={finishSetup} />
