@@ -37,6 +37,8 @@ import {
   restartLegs,
   retryableLegs,
   startOrder,
+  mintMayChange,
+  TOKEN_MOVED,
   OrderError,
   type Order,
   type OrderLeg,
@@ -95,15 +97,20 @@ export const quoteStale = (at: number | undefined, maxAge = MAX_QUOTE_AGE_MS) =>
   return !(age <= maxAge && age >= -MAX_QUOTE_AHEAD_MS)
 }
 
-// Wrapped SOL the wallet already held turns into plain SOL only after the person has seen the amount and agreed.
+// Wrapped SOL the wallet already held turns into plain SOL only after the person has seen the amount and agreed, and only up to that amount: more wrapped SOL that arrived since the review needs a new review.
 export function assertUnwrapAgreed(
   unwrapsLamports: number,
   agreed: boolean | undefined,
+  approvedLamports: number,
   Refuse: new (message: string) => Error = BasketError,
 ) {
   if (unwrapsLamports > 0 && !agreed)
     throw new Refuse(
       'This purchase would turn ' + unwrapsLamports / 1e9 + ' SOL of wrapped SOL in your wallet into plain SOL. Review it and agree first.',
+    )
+  if (unwrapsLamports > approvedLamports)
+    throw new Refuse(
+      'This purchase would now turn ' + unwrapsLamports / 1e9 + ' SOL of wrapped SOL in your wallet into plain SOL, more than the ' + approvedLamports / 1e9 + ' SOL you agreed to. Review it again.',
     )
 }
 
@@ -131,8 +138,8 @@ export function assertMainnet(wallet: { chain?: string; account?: object | null 
 }
 
 const SUPPORT_TTL_MS = 5 * 60_000
-// The question what the wallet supports must be answered fast: a wallet that never answers must not hold the app.
-const SUPPORT_ANSWER_MS = 15_000
+// Opening a locked wallet takes as long as the person needs to unlock it, so the question waits a minute. A wallet that never answers still does not hold the app, and an answer that comes after the wait is kept for the next try.
+const SUPPORT_ANSWER_MS = 60_000
 const supportCache = new Map<string, { support: Support; at: number }>()
 
 // Reads what the wallet can do, again after five minutes: the user may have switched wallet app or version. Opening the wallet to ask is slow, so the answer is kept meanwhile.
@@ -142,11 +149,14 @@ export async function walletSupport(wallet: Wallet, owner: string): Promise<Supp
   assertMainnet(wallet)
   const hit = supportCache.get(owner)
   if (hit && Date.now() - hit.at < SUPPORT_TTL_MS) return hit.support
-  const got: { caps?: Capabilities } = {}
+  const got: { support?: Support } = {}
   try {
     await within(
       wallet.connectAnd(async (w) => {
-        got.caps = await (w as unknown as { getCapabilities(): Promise<Capabilities> }).getCapabilities()
+        const caps = await (w as unknown as { getCapabilities(): Promise<Capabilities> }).getCapabilities()
+        if (!caps) return
+        got.support = supportOf(caps)
+        supportCache.set(owner, { support: got.support, at: Date.now() })
       }),
       SUPPORT_ANSWER_MS,
       () => new BasketError('Your wallet did not answer. Open it and try again.'),
@@ -155,8 +165,11 @@ export async function walletSupport(wallet: Wallet, owner: string): Promise<Supp
     const plain = friendlyError(e)
     throw new BasketError(plain === message(e) ? 'Could not read what your wallet supports: ' + plain : plain)
   }
-  const caps = got.caps
-  if (!caps) throw new BasketError('Your wallet did not say what it supports, so the basket cannot start.')
+  if (!got.support) throw new BasketError('Your wallet did not say what it supports, so the basket cannot start.')
+  return got.support
+}
+
+function supportOf(caps: Capabilities): Support {
   const max = caps.max_transactions_per_request
   const maxPerRequest = typeof max === 'number' && Number.isInteger(max) && max > 0 ? max : 1
   const features = caps.features
@@ -169,9 +182,7 @@ export async function walletSupport(wallet: Wallet, owner: string): Promise<Supp
           caps.supports_sign_and_send_transactions
         ? 'signAndSend'
         : 'none'
-  const out = { mode, maxPerRequest }
-  supportCache.set(owner, { support: out, at: Date.now() })
-  return out
+  return { mode, maxPerRequest }
 }
 
 const approvalsFor = (legs: number, s: Support) => Math.ceil(legs / s.maxPerRequest)
@@ -366,6 +377,10 @@ export interface QuotedLeg extends LegSpec {
   rentLamports: number
   newAccounts: number
   unwrapsLamports: number
+  // A retry that buys today's token of the company instead of the one the first try bought: the review says so. issuer is the service's name for the new token's issuer.
+  mintChanged?: boolean
+  previousMint?: string
+  issuer?: string
 }
 
 export interface BasketCost {
@@ -597,8 +612,11 @@ export interface Skipped {
 // How long the people have to approve: every transaction in an approval carries a blockhash read just before the wallet opened.
 export interface ApprovalWindow {
   assetIds: string[]
+  // When the blockhash runs out: an approval after this is never sent.
   expiresAt: number
   secondsLeft: number
+  // When the app stops waiting for the wallet, a grace after expiresAt: an answer before this is still handled.
+  answerBy: number
 }
 
 export interface SignOptions {
@@ -622,8 +640,9 @@ export class ApprovalTimeout extends Error {
     super('The approval time ran out before your wallet answered.')
   }
 }
-export const withinApproval = <T>(answer: Promise<T>): Promise<T> =>
-  within(answer, windowSeconds(BLOCKS_VALID) * 1000 + ANSWER_GRACE_MS, () => new ApprovalTimeout())
+// From the moment the wallet opens to the moment the app stops waiting for its answer. The screens show this deadline, so what they say matches what the engine does.
+export const APPROVAL_ANSWER_MS = windowSeconds(BLOCKS_VALID) * 1000 + ANSWER_GRACE_MS
+export const withinApproval = <T>(answer: Promise<T>): Promise<T> => within(answer, APPROVAL_ANSWER_MS, () => new ApprovalTimeout())
 
 // Stops waiting for an answer after ms by the phone clock, polled every second; the late answer is dropped.
 function within<T>(answer: Promise<T>, ms: number, timeout: () => Error): Promise<T> {
@@ -724,7 +743,8 @@ const chunks = <T>(xs: T[], n: number): T[][] =>
 
 function announce(onWindow: SignOptions['onWindow'], group: BuiltLeg[]) {
   const secondsLeft = windowSeconds(BLOCKS_VALID)
-  onWindow?.({ assetIds: group.map((b) => b.spec.assetId), secondsLeft, expiresAt: Date.now() + secondsLeft * 1000 })
+  const now = Date.now()
+  onWindow?.({ assetIds: group.map((b) => b.spec.assetId), secondsLeft, expiresAt: now + secondsLeft * 1000, answerBy: now + APPROVAL_ANSWER_MS })
 }
 
 // Each returned signature is checked against the transaction it signed, so a wallet that answers in another order cannot swap two purchases.
@@ -978,7 +998,7 @@ export async function buyBasket(
     const { built, skipped } = await buildLegs(quoted.owner, quoted.legs, MIN_OUT_PERCENT, was, refs)
     if (!built.length)
       throw new BasketError('No leg could be bought right now: ' + skipped.map((s) => s.reason).join('. '))
-    assertUnwrapAgreed(Math.max(0, ...built.map((b) => b.unwrapsLamports)), quoted.unwrapOk)
+    assertUnwrapAgreed(Math.max(0, ...built.map((b) => b.unwrapsLamports)), quoted.unwrapOk, quoted.cost.unwrapsLamports)
     // Fees and rent may grow by a fifth over what was approved on the review screen, no more.
     const approved = quoted.legs
       .filter((l) => built.some((b) => b.spec.assetId === l.assetId))
@@ -1064,6 +1084,9 @@ async function retryScope(orderId: string, wallet: Wallet) {
   return { order, support, mode: support.mode, open }
 }
 
+const movedFrom = (l: OrderLeg, mint: string, s: BasketLeg | undefined) =>
+  mint === l.mint ? {} : { mintChanged: true, previousMint: l.mint, issuer: s?.issuer ?? undefined }
+
 const specOfLeg = (l: OrderLeg): LegSpec => ({
   assetId: l.assetId,
   kind: l.assetId === INDEX_LEG ? 'index' : 'company',
@@ -1090,19 +1113,20 @@ export async function quoteRetry(order: Order, ids: string[], wallet: Wallet): P
   for (const l of open) {
     const s = served.get(l.assetId)
     const multiplier = s ? validMultiplier(s.multiplier) : null
+    const moved = !!s && s.mint !== l.mint
     const why = !s
       ? 'No live quote for this company right now'
       : !s.buyable
         ? (s.reason ?? 'Not buyable right now')
-        : s.mint !== l.mint
-          ? 'The best price is now on a different token of this company'
+        : moved && !(mintMayChange(l) && s.mint && s.decimals !== null)
+          ? TOKEN_MOVED
           : s.micros !== l.micros
             ? 'The quote was for a different amount'
             : multiplier === null
               ? 'The share size of this token could not be read, so it is not offered'
               : null
     if (why !== null) refused.push({ assetId: l.assetId, reason: why })
-    else specs.push({ ...specOfLeg(l), multiplier: multiplier! })
+    else specs.push({ ...specOfLeg(l), ...(moved ? { mint: s!.mint!, decimals: s!.decimals!, symbol: s!.symbol ?? l.symbol } : {}), multiplier: multiplier! })
   }
   // The review shows today's price and cost, whatever the first attempt cost: only retryLegs holds a purchase to what the person saw here.
   const { built, skipped: unbuilt } = await buildLegs(order.owner, specs, MIN_OUT_PERCENT, new Map(), refs)
@@ -1123,6 +1147,7 @@ export async function quoteRetry(order: Order, ids: string[], wallet: Wallet): P
       rentLamports: p.rentLamports,
       newAccounts: p.newAccounts,
       unwrapsLamports: p.unwrapsLamports,
+      ...movedFrom(open.find((l) => l.assetId === p.spec.assetId)!, p.spec.mint, served.get(p.spec.assetId)),
     }
   })
   const budgetMicros = legs.reduce((s, l) => s + l.micros, 0)
@@ -1158,12 +1183,14 @@ export async function retryLegs(
     const { order, support, open } = await retryScope(orderId, wallet)
     if (quoted.owner !== order.owner) throw new BasketError('This review was made for another wallet. Review the retry again.')
     const pairs = open.flatMap((l) => {
-      const q = quoted.legs.find((x) => x.assetId === l.assetId && x.mint === l.mint && x.micros === l.micros)
+      const q = quoted.legs.find(
+        (x) => x.assetId === l.assetId && x.micros === l.micros && (x.mint === l.mint || (x.mintChanged && x.previousMint === l.mint && mintMayChange(l))),
+      )
       return q ? [{ l, q }] : []
     })
     if (!pairs.length) throw new BasketError('Nothing to retry in this basket.')
     // The share size is the one the review read from the service today, not the one the first try stored.
-    const specs = pairs.map((p) => ({ ...specOfLeg(p.l), multiplier: p.q.multiplier }))
+    const specs = pairs.map((p) => ({ ...specOfLeg(p.l), mint: p.q.mint, decimals: p.q.decimals, symbol: p.q.symbol, multiplier: p.q.multiplier }))
     if (specs.some((s) => validMultiplier(s.multiplier) === null))
       throw new BasketError('The share size of a token in this basket could not be read.')
     const { built, skipped } = await buildLegs(
@@ -1175,7 +1202,7 @@ export async function retryLegs(
     )
     if (!built.length)
       throw new BasketError('No leg could be bought right now: ' + skipped.map((s) => s.reason).join('. ') + ' Review the retry again.')
-    assertUnwrapAgreed(Math.max(0, ...built.map((b) => b.unwrapsLamports)), quoted.unwrapOk)
+    assertUnwrapAgreed(Math.max(0, ...built.map((b) => b.unwrapsLamports)), quoted.unwrapOk, quoted.cost.unwrapsLamports)
     const reviewed = built.map((b) => pairs.find((p) => p.q.assetId === b.spec.assetId)!.q)
     if (feesRoseOver(reviewed.reduce((s, q) => s + q.feeLamports + q.rentLamports, 0), lamportsFor(built)))
       throw new FeeRise('Network fees and account rent are now higher than the retry you reviewed. Review it again.')

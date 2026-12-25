@@ -8,9 +8,9 @@ import { test } from 'node:test'
 import { ataOf, clock, legStates, quote, SRC, setup, retry } from './harness.mjs'
 
 const load = (ctx, rel) => import(pathToFileURL(path.join(SRC, rel)).href + '?gen=' + ctx.app.gen)
-const walletDouble = () => {
+const walletDouble = (ctx) => {
   const calls = []
-  return { calls, chain: 'solana:mainnet', signAndSendTransaction: async (txs, slot) => (calls.push({ txs, slot }), [new Uint8Array(64).fill(7)]) }
+  return { calls, account: ctx.wallet.account, chain: 'solana:mainnet', signAndSendTransaction: async (txs, slot) => (calls.push({ txs, slot }), [new Uint8Array(64).fill(7)]) }
 }
 const OTHER = 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB'
 
@@ -31,8 +31,8 @@ test('N1 single stock: a quote that names another output token never reaches the
 test('N1 single stock: a quote object handed to the buy with a bigger amount is refused before the wallet', async () => {
   const ctx = await setup()
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
-  const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'))
-  const wallet = walletDouble()
+  const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address)
+  const wallet = walletDouble(ctx)
   await assert.rejects(executeBuy(wallet, ctx.wallet.account.address, { ...q, inAmount: '100000000' }), /not for what was asked/)
   assert.equal(wallet.calls.length, 0)
 })
@@ -68,9 +68,9 @@ for (const [label, byte] of [['version 1', 0x81], ['a legacy message', 0x01]]) {
   test('N2: ' + label + ' is refused before the wallet is asked', async () => {
     const ctx = await setup()
     const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
-    const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'))
+    const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address)
     flipVersion(byte)
-    const wallet = walletDouble()
+    const wallet = walletDouble(ctx)
     await assert.rejects(executeBuy(wallet, ctx.wallet.account.address, q), /not a version 0 transaction/)
     assert.equal(wallet.calls.length, 0)
   })
@@ -79,9 +79,9 @@ for (const [label, byte] of [['version 1', 0x81], ['a legacy message', 0x01]]) {
 test('N2: a node fee of three SOL is refused, the fee limit is 0.002 SOL', async () => {
   const ctx = await setup()
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
-  const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'))
+  const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address)
   ctx.world.extraFee = 3_000_000_000
-  const wallet = walletDouble()
+  const wallet = walletDouble(ctx)
   await assert.rejects(executeBuy(wallet, ctx.wallet.account.address, q), /over the 2000000 limit/)
   assert.equal(wallet.calls.length, 0)
 })
@@ -89,9 +89,9 @@ test('N2: a node fee of three SOL is refused, the fee limit is 0.002 SOL', async
 test('N2: a node fee that is not the signature fee plus the priority fee in the instructions is refused', async () => {
   const ctx = await setup()
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
-  const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'))
+  const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address)
   ctx.world.extraFee = 1000
-  const wallet = walletDouble()
+  const wallet = walletDouble(ctx)
   await assert.rejects(executeBuy(wallet, ctx.wallet.account.address, q), /not the fee its instructions ask for/)
   assert.equal(wallet.calls.length, 0)
 })

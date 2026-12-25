@@ -31,7 +31,8 @@ test('mixed results: confirmed, rejected on chain and never landed each get thei
   await settle(ctx, res)
   assert.deepEqual(legStates(), { nflx: 'confirmed', aapl: 'sent', tsla: 'failed' })
   const legs = Object.fromEntries(diskOrders()[0].legs.map((l) => [l.assetId, l]))
-  assert.match(legs.tsla.error, /^Rejected on chain/)
+  assert.match(legs.tsla.error, /^The network rejected this purchase\. No stock was bought, only the network fee was paid\.$/)
+  assert.ok(legs.tsla.rejection, 'the raw network code is kept in its own field')
   assert.equal(legs.aapl.status, 'sent', 'a signature the chain has not shown is pending, never failed')
   assert.equal(legs.nflx.error, null)
   await refuses(ctx, quote(ctx), /already bought or in progress/)
@@ -63,7 +64,7 @@ test('BUG: a swap that fails on chain with a program error (slippage, Custom 600
   await settle(ctx, res)
   const tsla = diskOrders()[0].legs.find((l) => l.assetId === 'tsla')
   assert.equal(tsla.status, 'failed', 'status stayed ' + tsla.status + ' with error: ' + tsla.error)
-  assert.match(tsla.error, /^Rejected on chain/)
+  assert.match(tsla.error, /^The network rejected this purchase/)
 })
 
 for (const code of [-1, -2, -3, -5, 'ERROR_WALLET_NOT_FOUND', 'ERROR_ASSOCIATION_CANCELLED']) {

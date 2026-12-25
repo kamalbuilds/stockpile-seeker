@@ -96,7 +96,7 @@ test('N1 single stock, sign-and-send wallet: Back stays unknown and holds the st
   const ctx = await setup()
   const { quoteBuy, executeBuy, shelfStore } = await load(ctx, 'features/shelf/util/buy.ts')
   const buy = async (signAndSendTransaction) =>
-    executeBuy({ chain: MAINNET, signAndSendTransaction }, ctx.wallet.account.address, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address), undefined)
+    executeBuy({ chain: MAINNET, account: ctx.wallet.account, signAndSendTransaction }, ctx.wallet.account.address, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address), undefined)
   await assert.rejects(buy(async () => { throw pressedBack() }))
   assert.equal(shelfStore.all()[0].legs[0].status, 'sent')
   await assert.rejects(buy(async () => [new Uint8Array(64).fill(7)]), /still being confirmed/)
@@ -131,7 +131,7 @@ test('N4: a purchase that lands after the release is found before a retry, not b
 test('N5: a single-stock buy of the same company is not taken as the basket purchase', async () => {
   const { ctx } = await unknownLeg()
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
-  const wallet = { chain: MAINNET, signAndSendTransaction: async (txs) => [bytes(await land(ctx, txs[0]))] }
+  const wallet = { chain: MAINNET, account: ctx.wallet.account, signAndSendTransaction: async (txs) => [bytes(await land(ctx, txs[0]))] }
   await executeBuy(wallet, ctx.wallet.account.address, await quoteBuy(5, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address))
   await ctx.app.orders.resumePending()
   assert.equal(leg('aapl').signature, '', 'the basket leg was never sent, yet it is ' + leg('aapl').status)
@@ -344,7 +344,7 @@ const fresh = async (ctx) => {
   const basket = await load(ctx, 'features/basket/util/buy-basket.ts')
   const stock = ctx.world.mintOf('aapl')
   const asked = []
-  const wallet = { chain: MAINNET, signAndSendTransaction: async () => (asked.push(1), [new Uint8Array(64).fill(7)]) }
+  const wallet = { chain: MAINNET, account: ctx.wallet.account, signAndSendTransaction: async () => (asked.push(1), [new Uint8Array(64).fill(7)]) }
   return { owner, buy, basket, stock, asked, wallet }
 }
 
@@ -483,7 +483,7 @@ test('N7: a landing that another saved order already owns is not given to the un
   const { ctx } = await unknownLeg()
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
   const micros = leg('aapl').micros
-  const wallet = { chain: MAINNET, signAndSendTransaction: async (txs) => [bytes(await land(ctx, txs[0]))] }
+  const wallet = { chain: MAINNET, account: ctx.wallet.account, signAndSendTransaction: async (txs) => [bytes(await land(ctx, txs[0]))] }
   await executeBuy(wallet, ctx.wallet.account.address, await quoteBuy(micros / 1_000_000, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address))
   await ctx.app.orders.resumePending()
   assert.equal(leg('aapl').signature, '', 'the basket leg took the single-stock purchase: ' + leg('aapl').status)

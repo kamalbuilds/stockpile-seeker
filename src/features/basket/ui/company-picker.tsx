@@ -29,7 +29,7 @@ export function CompanyPicker({ chosen, onPick }: { chosen: string[]; onPick: (c
   }, [catalog.data, q])
 
   if (catalog.isPending) return <ActivityIndicator accessibilityLabel="Loading brands" />
-  if (catalog.isError) {
+  if (catalog.isError && !catalog.data) {
     return (
       <View style={{ gap: 10 }}>
         <Mono style={{ color: p.bad, fontSize: 14 }}>{formatError(catalog.error)}</Mono>

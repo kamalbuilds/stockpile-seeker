@@ -8,7 +8,8 @@ import { buyBlock } from '@/features/basket/util/basket'
 import { useSpend } from '@/features/basket/data-access/spend-store'
 import { DamagedNotice } from '@/features/basket/ui/damaged-notice'
 import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
-import { sharesText } from '@/features/basket/ui/legs'
+import { legShares, sharesText } from '@/features/basket/ui/legs'
+import { shortDate } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Serif, usePaper } from '@/features/basket/ui/paper'
 import { buyProblem, needsNewQuote } from '@/features/basket/ui/problems'
@@ -19,20 +20,15 @@ import { isFeeRise } from '@/features/basket/util/buy-basket'
 import { isPending } from '@/features/basket/util/order'
 import type { Asset, Issuer } from '@/features/shelf/data-access/shelf-api'
 import { amountPaid, assertSolPrice, confirmSignature, executeBuy, quoteBuy, resumeShelfBuys, SOL_MINT, shelfStore, type PayWith, type Quote } from '@/features/shelf/util/buy'
-import { pinned, type Snap } from '@/features/shelf/util/buy-snap'
+import { afterFail, boughtOf, landed, lastConfirmed, pinned, type BuyState, type Snap } from '@/features/shelf/util/buy-snap'
 import { localMoney } from '@/features/shelf/util/currency'
 import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { formatError } from '@/features/wallet/util/format-error'
 
-// From review until done or cancelled a state carries the snapshot its quote was made for (see pinned).
-type BuyState =
-  | { s: 'idle' }
-  | { s: 'quoting'; snap: Snap }
-  | { s: 'quoted'; q: Quote; snap: Snap; note?: string }
-  | { s: 'signing'; q: Quote; snap: Snap; until?: number }
-  | { s: 'confirming'; snap: Snap }
-  | { s: 'done'; sig: string; status: string }
-  | { s: 'error'; title: string; message: string; again: boolean }
+const failed = (e: unknown): BuyState => {
+  const pr = buyProblem(e, 'Not bought')
+  return { again: pr.next === 'again', message: pr.text ?? formatError(e), s: 'error', title: pr.title }
+}
 
 // The saved single buys have no change feed, so the screen looks again while it is open.
 function useShelfBuys() {
@@ -44,7 +40,8 @@ function useShelfBuys() {
   return orders
 }
 
-export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: Asset; issuer: Issuer; fx: { cur: string; rate: number } | null }) {
+// issuer is null while the shelf names no best issuer. A purchase in progress keeps the one it started with, and a result stays until it is dismissed.
+export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: Asset; issuer: Issuer | null; fx: { cur: string; rate: number } | null }) {
   const p = usePaper()
   const wallet = useMobileWallet()
   const [amount, setAmount] = useState(1)
@@ -52,39 +49,41 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
   const [st, setSt] = useState<BuyState>({ s: 'idle' })
   const quote = st.s === 'quoted' || st.s === 'signing' ? st.q : null
   const [agreed, setAgreed] = useUnwrapAgreed(quote)
-  const liveSnap: Snap = { asset: liveAsset, issuer: liveIssuer }
-  // Read at the moment a review starts, so a new quote after an out of date one is for the issuer that is best now.
-  const liveRef = useRef(liveSnap)
+  const liveSnap: Snap | null = liveIssuer ? { asset: liveAsset, issuer: liveIssuer } : null
+  // The last best issuer the shelf named: what a result or a purchase keeps when a refresh names none.
+  const [last, setLast] = useState(liveSnap)
+  if (liveSnap && (liveSnap.issuer !== last?.issuer || liveSnap.asset !== last.asset)) setLast(liveSnap)
+  // Read at the moment a review starts, so a new quote after an out of date one is for the issuer that is best now. addrRef is the wallet connected now, for answers that arrive late.
+  const liveRef = useRef(last)
+  const addrRef = useRef<string | undefined>(wallet.account?.address)
   useEffect(() => {
-    liveRef.current = liveSnap
+    liveRef.current = last
+    addrRef.current = wallet.account?.address
   })
-  const { asset, issuer } = pinned(st, liveSnap)
-  useWalletChange(wallet.account?.address, () => setSt((s) => (s.s === 'error' || s.s === 'quoted' ? { s: 'idle' } : s)))
+  const view = pinned(st, liveSnap, last)
+  const asset = view?.asset ?? liveAsset
+  const issuer = view?.issuer ?? null
+  useWalletChange(wallet.account?.address, () => setSt((s) => (s.s === 'error' || s.s === 'quoted' || s.s === 'quoting' ? { s: 'idle' } : s)))
   // undefined while the SOL price is being checked, a reason when SOL is off, null when SOL can be offered.
   const [solOff, setSolOff] = useState<string | null | undefined>(undefined)
   const blocked = buyBlock(useSpend().country)
   useEffect(() => void resumeShelfBuys().catch(() => undefined), [])
-  const { solReference, servedAt, heardAt } = asset
+  const { solReference, servedAt, heardAt, heardWall } = asset
   useEffect(() => {
     let live = true
     const price = solReference?.price
     const inAmount = typeof price === 'number' && price > 0 ? String(Math.round((amount / price) * 1e9)) : '0'
-    assertSolPrice({ inAmount, inputMint: SOL_MINT, usdMicros: Math.round(amount * 1e6) }, { servedAt, heardAt, solReference }).then(
+    assertSolPrice({ inAmount, inputMint: SOL_MINT, usdMicros: Math.round(amount * 1e6) }, { servedAt, heardAt, heardWall, solReference }).then(
       () => live && setSolOff(null),
       (e) => live && setSolOff(e instanceof Error ? e.message : formatError(e)),
     )
     return () => void (live = false)
-  }, [amount, solReference, servedAt, heardAt])
+  }, [amount, solReference, servedAt, heardAt, heardWall])
   const pay: PayWith = solOff === null ? payWith : 'USDC'
-  const fail = (e: unknown) => {
-    const pr = buyProblem(e, 'Not bought')
-    setSt({ again: pr.next === 'again', message: pr.text ?? formatError(e), s: 'error', title: pr.title })
-  }
-  const decimals = issuer.decimals ?? 0
-  const shares = (outAmount: string) => sharesFromRaw(rawUiAmount(outAmount, decimals), issuer.multiplier)
   const name = displayName(asset.id, asset.name)
 
-  const mine = useShelfBuys().flatMap((o) => o.legs.filter((l) => l.mint === issuer.mint).map((l) => ({ l, o })))
+  const mine = boughtOf(useShelfBuys(), asset.issuers)
+  const past = lastConfirmed(mine)
   const live = st.s === 'signing' || st.s === 'confirming'
   // A new amount or currency now would sit next to a quote or a purchase made for the old one.
   const working = live || st.s === 'quoting'
@@ -95,15 +94,19 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
 
   async function review(note?: string) {
     const snap = liveRef.current
+    if (!snap) return
     const { asset: a, issuer: i } = snap
+    let owner: string | undefined
     try {
       setSt({ s: 'quoting', snap })
       const account = wallet.account ?? (await wallet.connect())
-      const q = await quoteBuy(amount, pay, i.mint, account.address, { decimals: i.decimals ?? 0, heardAt: a.heardAt, mint: i.mint, multiplier: i.multiplier, reference: a.reference.price, servedAt: a.servedAt, solReference: a.solReference })
+      owner = account.address
+      if (!wallet.account) addrRef.current = owner
+      const q = await quoteBuy(amount, pay, i.mint, account.address, { decimals: i.decimals ?? 0, heardAt: a.heardAt, heardWall: a.heardWall, mint: i.mint, multiplier: i.multiplier, reference: a.reference.price, servedAt: a.servedAt, solReference: a.solReference })
       if (!q.cost) throw new Error('The network fee and account rent could not be read, so this purchase is not offered.')
-      setSt({ note, q, s: 'quoted', snap })
+      setSt((s) => landed(s, owner, addrRef.current, { note, q, s: 'quoted', snap }))
     } catch (e) {
-      fail(e)
+      setSt((s) => landed(s, owner, addrRef.current, failed(e)))
     }
   }
 
@@ -116,7 +119,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
         wallet,
         account.address,
         agreed ? { ...q, unwrapOk: true } : q,
-        { decimals: i.decimals ?? 0, heardAt: a.heardAt, mint: i.mint, multiplier: i.multiplier, name: a.name, reference: a.reference.price, servedAt: a.servedAt, solReference: a.solReference, symbol: i.symbol },
+        { decimals: i.decimals ?? 0, heardAt: a.heardAt, heardWall: a.heardWall, mint: i.mint, multiplier: i.multiplier, name: a.name, reference: a.reference.price, servedAt: a.servedAt, solReference: a.solReference, symbol: i.symbol },
         (until) => setSt((s) => (s.s === 'signing' ? { ...s, until } : s)),
       )
       setSt({ s: 'confirming', snap })
@@ -124,9 +127,31 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
     } catch (e) {
       if (isFeeRise(e)) return void review(FEES_NOTE)
       if (needsNewQuote(e)) return void review('That quote was out of date. This is a new one. Check it, then approve.')
-      fail(e)
+      setSt((s) => afterFail(s, e, failed(e)))
     }
   }
+
+  const bought =
+    past.length > 0 ? (
+      <Receipt torn={false}>
+        <Label>{`You already bought ${name}`}</Label>
+        {past.map(({ l, o }) => (
+          <Leader key={o.id + l.mint} label={shortDate(o.createdAt)} sub={`${l.symbol}, issued by ${asset.issuers.find((i) => i.mint === l.mint)?.issuer ?? 'another issuer'}`} value={sharesText(legShares(l)) ?? 'shares unknown'} />
+        ))}
+      </Receipt>
+    ) : null
+  const alerts = (
+    <>
+      {damaged ? <DamagedNotice /> : null}
+      {unknown.map(({ l, o }) => (
+        <UnknownLeg key={o.id} leg={l} noun="purchase" orderId={o.id} store={shelfStore} />
+      ))}
+      {inFlight && !damaged && !live && unknown.length === 0 ? <Notice title="A purchase of this stock is being confirmed" tone="ink">It finishes on its own. You can buy again when it is done.</Notice> : null}
+    </>
+  )
+  // No best issuer and nothing under way: no buy controls, but what was bought and what is unconfirmed stays in view.
+  if (!issuer) return <View style={{ gap: 12 }}>{bought}{alerts}</View>
+  const shares = (outAmount: string) => sharesFromRaw(rawUiAmount(outAmount, issuer.decimals ?? 0), issuer.multiplier)
 
   const q = quote
   const cost = q?.cost ?? null
@@ -137,12 +162,13 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
   return (
     <View style={{ gap: 12 }}>
       <Serif accessibilityRole="header" style={{ fontSize: 22, fontWeight: '700' }}>{`Buy a little of ${name}`}</Serif>
+      {bought}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {[0.1, 1, 5, 25].map((n) => (
           <Chip key={n} disabled={working} label={n < 1 ? `$${n.toFixed(2)}` : `$${n}`} on={amount === n} onPress={() => { setAmount(n); setSt({ s: 'idle' }) }} />
         ))}
       </View>
-      <View style={{ flexDirection: 'row', gap: 8 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {(['USDC', 'SOL'] as const).map((c) => (
           <Chip key={c} disabled={working || (c === 'SOL' && solOff !== null)} label={`Pay with ${c}`} on={pay === c} onPress={() => { setPayWith(c); setSt({ s: 'idle' }) }} />
         ))}
@@ -151,11 +177,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
       {fx ? <Mono style={{ color: p.mute, fontSize: 13 }}>{`$${amount} is about ${localMoney(amount, fx)} at the USDC rate today.`}</Mono> : null}
 
       {blocked ? <Notice title="Buying is off" tone="warn">{blocked}</Notice> : null}
-      {damaged ? <DamagedNotice /> : null}
-      {unknown.map(({ l, o }) => (
-        <UnknownLeg key={o.id} leg={l} noun="purchase" orderId={o.id} store={shelfStore} />
-      ))}
-      {inFlight && !damaged && !live && unknown.length === 0 ? <Notice title="A purchase of this stock is being confirmed" tone="ink">It finishes on its own. You can buy again when it is done.</Notice> : null}
+      {alerts}
 
       {q && cost ? (
         <Receipt torn={false}>
@@ -175,7 +197,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
 
       <UnwrapConsent agreed={agreed} lamports={unwraps} onChange={setAgreed} />
       {st.s === 'quoted' && st.note ? <Notice title={st.note} tone="ink" /> : null}
-      {st.s === 'signing' && st.until ? <WindowNotice noun="purchase" onAgain={() => void review('Check the numbers again, then approve.')} until={st.until} /> : null}
+      {st.s === 'signing' && st.until ? <WindowNotice noun="purchase" until={st.until} /> : null}
       {st.s === 'confirming' ? <Notice title="Sent" tone="ink">Waiting for Solana to confirm it. It is not bought until then.</Notice> : null}
       {st.s === 'done' ? (
         <View style={{ gap: 4 }}>

@@ -5,6 +5,7 @@ import { Card } from 'heroui-native/card'
 import { Pressable, Text, View } from 'react-native'
 
 import { Label } from '@/features/basket/ui/paper'
+import { wrapMain, wrapRow, wrapSide } from '@/features/shell/ui/wrap-row'
 import { shelfApi } from '@/features/shelf/data-access/shelf-api'
 import { tokenBalances } from '@/features/shelf/data-access/wallet-balances'
 import { pct, usd } from '@/features/shelf/util/format'
@@ -74,10 +75,11 @@ export function WalletHoldings() {
         return (
           <Pressable
             key={h.mint}
-            className="flex-row items-center justify-between rounded-2xl border border-border bg-surface px-4 py-3"
+            className="rounded-2xl border border-border bg-surface px-4 py-3"
             onPress={() => router.push({ params: { id: h.assetId }, pathname: '/scan/asset/[id]' })}
+            style={wrapRow}
           >
-            <View className="flex-1">
+            <View style={wrapMain}>
               <Text className="font-semibold text-foreground">
                 {h.company} <Text className="font-normal text-muted">· {h.symbol}</Text>
               </Text>
@@ -90,7 +92,7 @@ export function WalletHoldings() {
                     : 'received by transfer, no cost basis'}
               </Text>
             </View>
-            <View className="items-end">
+            <View className="items-end" style={wrapSide}>
               <Pressable
                 accessibilityLabel={`Sell ${h.company}`}
                 accessibilityRole="button"

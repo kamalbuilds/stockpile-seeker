@@ -114,6 +114,7 @@ test('seconds left: the approval window is announced before the wallet opens, on
 const shelfWallet = (ctx, onSend) => ({
   calls: 0,
   chain: 'solana:mainnet',
+  account: ctx.wallet.account,
   async signAndSendTransaction(txs) {
     this.calls++
     return onSend(txs)

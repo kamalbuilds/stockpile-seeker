@@ -44,7 +44,7 @@ export function BasketFeatureHistory() {
               return (
                 <View key={l.assetId + l.signature} style={{ gap: 4 }}>
                   <Leader label={displayName(l.assetId, l.name)} sub={[shares, l.error ? legWords(l.error) : null].filter(Boolean).join('  ')} tone={w.tone} value={usdc(l.micros)} />
-                  <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
+                  <View style={{ alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
                     <Stamp text={w.text} tone={w.tone} />
                     {solscanUrl(l) ? <TextAction label="View on Solscan" onPress={() => void Linking.openURL(solscanUrl(l)!)} /> : null}
                   </View>
@@ -73,7 +73,7 @@ export function BasketFeatureHistory() {
                   tone={LEG_WORD[l.status].tone}
                   value={'about ' + usdc(l.micros)}
                 />
-                <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
+                <View style={{ alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
                   <Stamp text={sold ? 'SOLD' : pending ? 'CONFIRMING' : 'NOT SOLD'} tone={LEG_WORD[l.status].tone} />
                   {solscanUrl(l) ? <TextAction label="View on Solscan" onPress={() => void Linking.openURL(solscanUrl(l)!)} /> : null}
                 </View>

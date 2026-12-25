@@ -155,7 +155,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
           {error.again ? <LineButton label="Try again" onPress={() => void review(error.again as Order)} /> : null}
         </View>
       ) : null}
-      {busy !== null && busy !== 'check' && until && look ? <WindowNotice noun="purchase" onAgain={() => void review(look.order, 'Check the numbers again, then approve.')} until={until} /> : null}
+      {busy !== null && busy !== 'check' && until && look ? <WindowNotice noun="purchase" until={until} /> : null}
       {look ? <RetryReview note={look.note} quote={look.quote} /> : null}
       {look ? <UnwrapConsent agreed={agreed} lamports={look.quote.cost.unwrapsLamports} onChange={setAgreed} /> : null}
 

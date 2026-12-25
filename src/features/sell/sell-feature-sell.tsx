@@ -167,7 +167,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
 
       {!owner ? (
         <InkButton label="Connect wallet" onPress={() => void wallet.connect().catch((e) => setReview({ message: formatError(e), s: 'error' }))} />
-      ) : holding.isError ? (
+      ) : holding.isError && !h ? (
         <View style={{ gap: 8 }}>
           <Notice title="Could not read your balance" tone="bad">{formatError(holding.error)}</Notice>
           <LineButton label="Try again" onPress={() => void holding.refetch()} />
@@ -250,7 +250,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
               No reference price is available right now. The minimum you receive above is still enforced.
             </Notice>
           ) : null}
-          {review.s === 'signing' && review.until ? <WindowNotice noun="sale" onAgain={() => void quote('Check the numbers again, then approve.', review.portion)} until={review.until} /> : null}
+          {review.s === 'signing' && review.until ? <WindowNotice noun="sale" until={review.until} /> : null}
           {review.s === 'quoted' && review.note ? <Notice title={review.note} tone="ink" /> : null}
           {q && q.lamports < q.feeLamports + q.rentLamports ? (
             <Notice title="Not enough SOL for the fee" tone="bad">{`You have ${solText(q.lamports)} and the fee and rent need ${solText(q.feeLamports + q.rentLamports)}.`}</Notice>

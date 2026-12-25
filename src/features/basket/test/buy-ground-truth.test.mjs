@@ -241,15 +241,15 @@ test('retry: a simulation that bends the replacement transaction stops it before
 
 // ---------- the single-stock Buy button: shelf/util/buy.ts executeBuy ----------
 
-function walletDouble() {
+function walletDouble(ctx) {
   const calls = []
-  return { calls, chain: 'solana:mainnet', signAndSendTransaction: async (txs, slot) => (calls.push({ txs, slot }), [new Uint8Array(64).fill(7)]) }
+  return { calls, account: ctx.wallet.account, chain: 'solana:mainnet', signAndSendTransaction: async (txs, slot) => (calls.push({ txs, slot }), [new Uint8Array(64).fill(7)]) }
 }
 async function shelfBuy(ctx) {
   const mint = ctx.world.mintOf('aapl')
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
   const q = await quoteBuy(2, 'USDC', mint, ctx.wallet.account.address)
-  const wallet = walletDouble()
+  const wallet = walletDouble(ctx)
   return { wallet, run: () => executeBuy(wallet, ctx.wallet.account.address, q) }
 }
 

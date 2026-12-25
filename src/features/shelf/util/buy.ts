@@ -12,6 +12,7 @@ import { chain } from '@/features/basket/data-access/basket-orders'
 import { getSpend } from '@/features/basket/data-access/spend-store'
 import { buyBlock } from '@/features/basket/util/basket'
 import {
+  APPROVAL_ANSWER_MS,
   ApprovalTimeout,
   assertMainnet,
   BLOCKS_VALID,
@@ -81,6 +82,8 @@ export interface Quote {
   cost?: BuyCost
   // Set by the review screen once the person has seen cost.unwrapsLamports and agreed to it.
   unwrapOk?: boolean
+  // The wallet this quote was proven for. executeBuy refuses any other.
+  owner?: string
 }
 
 export interface BuyCost {
@@ -105,6 +108,8 @@ export interface BuyAsset {
   servedAt?: number
   // performance.now() when that answer arrived (the screen passes it from the asset it read).
   heardAt?: number
+  // Date.now() at the same moment: Android's performance.now() stands still while the phone sleeps, so the age is the larger of both clocks.
+  heardWall?: number
 }
 
 export interface SolReference {
@@ -117,7 +122,7 @@ const MAX_SOL_PRICE_AGE_MS = 3_600_000
 const SOL_PRICE_TOLERANCE = 0.05
 
 // The SOL a buy takes, valued at an independent SOL price, must be within 5% of the dollars asked. A missing, undated, stale (over an hour) or future-dated price refuses paying with SOL; paying with USDC never needs it.
-export async function assertSolPrice(q: Pick<Quote, 'inputMint' | 'inAmount' | 'usdMicros'>, asset: Pick<BuyAsset, 'solReference' | 'servedAt' | 'heardAt'> | undefined) {
+export async function assertSolPrice(q: Pick<Quote, 'inputMint' | 'inAmount' | 'usdMicros'>, asset: Pick<BuyAsset, 'solReference' | 'servedAt' | 'heardAt' | 'heardWall'> | undefined) {
   if (q.inputMint !== SOL_MINT) return
   const ref = asset?.solReference
   if (!ref || typeof ref.price !== 'number' || !Number.isFinite(ref.price) || !(ref.price > 0))
@@ -126,8 +131,11 @@ export async function assertSolPrice(q: Pick<Quote, 'inputMint' | 'inAmount' | '
   if (!Number.isFinite(at)) throw new Error('The independent SOL price has no date, so paying with SOL is not offered. Pay with USDC.')
   const served = asset.servedAt ?? (await chainNow().catch(() => NaN))
   if (!Number.isFinite(served)) throw new Error('Could not read the time to check the SOL price, so paying with SOL is not offered. Pay with USDC.')
-  // The service's clock when it answered, plus the time since by a clock the phone's date setting cannot move (the phone clock when the screen gave none).
-  const since = asset.servedAt === undefined ? 0 : asset.heardAt !== undefined ? performance.now() - asset.heardAt : Date.now() - served
+  // The service's clock when it answered, plus the time since: the larger of the steady clock (the phone's date setting cannot move it, sleep stops it) and the phone date (sleep does not stop it, a date set back cannot lower the steady one).
+  const since =
+    asset.servedAt === undefined
+      ? 0
+      : Math.max(asset.heardAt !== undefined ? performance.now() - asset.heardAt : 0, Date.now() - (asset.heardWall ?? served))
   const now = served + Math.max(0, since)
   if (now - at > MAX_SOL_PRICE_AGE_MS) throw new Error('The independent SOL price is more than an hour old, so paying with SOL is not offered. Pay with USDC.')
   if (at - served > MAX_FUTURE_MS) throw new Error('The independent SOL price is dated in the future, so paying with SOL is not offered. Pay with USDC.')
@@ -194,7 +202,7 @@ async function proven(owner: string, q: Quote) {
 
 // USD amount to the input token's base units: USDC is 1:1, SOL is priced off a live Jupiter USDC->SOL quote.
 // With the wallet's owner the swap is built and proven now, and its real fee and rent come back on the quote.
-export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: string, owner?: string, asset?: Pick<BuyAsset, 'mint' | 'solReference' | 'servedAt' | 'heardAt'> & Partial<Pick<BuyAsset, 'decimals' | 'multiplier' | 'reference'>>): Promise<Quote> {
+export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: string, owner?: string, asset?: Pick<BuyAsset, 'mint' | 'solReference' | 'servedAt' | 'heardAt' | 'heardWall'> & Partial<Pick<BuyAsset, 'decimals' | 'multiplier' | 'reference'>>): Promise<Quote> {
   if (asset && asset.mint !== outputMint) throw new Error(WRONG_TOKEN)
   const usdMicros = Math.round(usdAmount * 1e6)
   const at = Date.now()
@@ -204,7 +212,7 @@ export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: 
       : { ...(await quote(SOL_MINT, outputMint, BigInt((await quote(USDC_MINT, SOL_MINT, BigInt(usdMicros))).outAmount))), usdMicros, at }
   if (asset) await assertSolPrice(base, asset)
   if (asset?.decimals !== undefined) assertShareValue(base, { decimals: asset.decimals, multiplier: asset.multiplier ?? null, reference: asset.reference ?? null })
-  return owner ? { ...base, cost: (await proven(owner, base)).cost } : base
+  return owner ? { ...base, owner, cost: (await proven(owner, base)).cost } : base
 }
 
 type Wallet = ReturnType<typeof useMobileWallet>
@@ -259,11 +267,13 @@ export async function executeBuy(
   owner: string,
   q: Quote,
   asset: BuyAsset | undefined,
-  onWindow?: (untilMs: number) => void,
+  onWindow?: (untilMs: number, answerBy: number) => void,
 ): Promise<string> {
   const block = buyBlock(getSpend().country)
   if (block) throw new Error(block)
   if (asset && asset.mint !== q.outputMint) throw new Error(WRONG_TOKEN)
+  if (q.owner !== owner || wallet.account?.address !== owner)
+    throw new Error('This quote was made for another wallet than the one connected, so nothing was sent. Review it again.')
   if (busy) throw new Error('A purchase is already running.')
   busy = true
   try {
@@ -287,7 +297,7 @@ export async function executeBuy(
     await assertSolPrice(q, asset)
     if (asset) assertShareValue(q, asset)
     const { expect, cost } = await proven(owner, q)
-    assertUnwrapAgreed(cost.unwrapsLamports, q.unwrapOk, Error)
+    assertUnwrapAgreed(cost.unwrapsLamports, q.unwrapOk, q.cost?.unwrapsLamports ?? 0, Error)
     if (feesRoseOver(q.cost ? q.cost.feeLamports + q.cost.rentLamports : NaN, cost.feeLamports + cost.rentLamports))
       throw new FeeRise('Network fees and account rent are now higher than the purchase you approved. Get a new quote.')
     // The wallet is asked what it supports first: opening it can take a long time, and the time limit is read after.
@@ -305,7 +315,10 @@ export async function executeBuy(
     const tx = getTransactionDecoder().decode(getBase64Encoder().encode(expect.txBase64))
     const id = `shelf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     const now = Date.now()
-    const announce = () => onWindow?.(Date.now() + windowSeconds(BLOCKS_VALID) * 1000)
+    const announce = () => {
+      const t = Date.now()
+      onWindow?.(t + windowSeconds(BLOCKS_VALID) * 1000, t + APPROVAL_ANSWER_MS)
+    }
     const open = (signed?: typeof tx) =>
       startOrder(shelfStore, {
         id,
@@ -389,6 +402,6 @@ export async function confirmSignature(signature: string): Promise<string> {
   const done = await settle(shelfStore, chain, order.id)
   const leg = done?.legs.find((l) => l.signature === signature)
   if (leg?.status === 'confirmed') return 'confirmed'
-  if (leg?.status === 'failed') throw new Error('Swap failed onchain: ' + (leg.error ?? 'no reason given'))
+  if (leg?.status === 'failed') throw new Error(leg.error ?? 'The purchase failed.')
   throw new Error('Not confirmed yet. Check the explorer link before buying again.')
 }

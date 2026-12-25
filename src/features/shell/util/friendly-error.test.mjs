@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { friendlyError, NO_WALLET } from './friendly-error.ts'
+import { friendlyError, NO_WALLET, READ_FAILED } from './friendly-error.ts'
 
 const TECH = /exception|java\.|android\.|https?:\/\/|\.vercel\.app|Error:|undefined|\bnull\b|0x[0-9a-f]+/i
 
@@ -44,6 +44,13 @@ test('a wallet timeout, a refused transaction and a refused connection become pl
     ['-1/authorization request failed', 'Your wallet did not allow the connection. Nothing was sent.'],
   ]
   for (const [raw, plain] of cases) assert.equal(friendlyError(new Error(raw)), plain, raw)
+})
+
+test('a failed read of the network never says a transaction was refused', () => {
+  const raw = new Error('Solana error #8100002; Decode this error by running `npx @solana/errors decode -- 8100002 "c3RhdHVzQ29kZT00Mjk="`')
+  assert.equal(friendlyError(raw, true), READ_FAILED)
+  assert.doesNotMatch(READ_FAILED, /accept|refus|reject/i)
+  assert.equal(friendlyError(raw), 'The network did not accept this transaction.')
 })
 
 test('no wallet installed is named plainly', () => {

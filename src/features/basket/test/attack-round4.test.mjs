@@ -312,8 +312,8 @@ test('retry: a service that answers for another amount than the leg was bought f
   assert.equal(landings(ctx, 'aapl'), 0)
 })
 
-test('retry: a stock whose best price moved to another token of the same company is not valued with that token share size', async () => {
-  const { ctx, review } = await failedLeg()
+test('retry: a stock whose best price moved to another token of the same company is not valued with that token share size, when the wallet sent the first try itself', async () => {
+  const { ctx, review } = await failedLeg({ wallet: { caps: SEND() } })
   const real = globalThis.fetch
   globalThis.fetch = async (url, init) => {
     const res = await real(url, init)
@@ -389,6 +389,17 @@ test('wrapped SOL, sale: the sale is refused until the review says the unwrap wa
   await assert.rejects(sell.sellToken(q, ctx.wallet), /agree first/)
   assert.equal(ctx.wallet.calls.sign.length, before)
   assert.ok(await sell.sellToken({ ...q, unwrapOk: true }, ctx.wallet))
+})
+
+test('wrapped SOL, sale: agreeing to the amount the review showed does not agree to more, and the sale is refused before the wallet opens', async () => {
+  const ctx = await setup({ habits: ONE, worldTweaks: holding })
+  await wrapped(ctx)
+  const q = await KINDS.sale(ctx)
+  assert.equal(q.unwrapsLamports, 1_000_000_000)
+  const sell = await seller(ctx)
+  const before = ctx.wallet.calls.sign.length
+  await assert.rejects(sell.sellToken({ ...q, unwrapOk: true, unwrapsLamports: 400_000_000 }, ctx.wallet), /more than the .* SOL you agreed to/)
+  assert.equal(ctx.wallet.calls.sign.length, before)
 })
 
 // ---------- DEVICE-3: explorer link, saved words ----------
@@ -715,14 +726,17 @@ test('SOL price: exactly one hour old and five minutes ahead pass, one milliseco
   for (const bad of ['10500100', '9499900']) await assert.rejects(assertSolPrice(q(bad), at(0)), /5% apart/)
 })
 
-test('SOL price: its age counts from when the answer arrived by a clock the date setting cannot move, whatever the phone clock says', async () => {
+test('SOL price: its age is the larger of the two clocks, so a date moved back never makes an old price young and a date moved ahead does not hide an old one', async () => {
   const ctx = await setup()
   const { assertSolPrice } = await shelf(ctx)
   const q = { inputMint: WSOL, inAmount: '10000000', usdMicros: 2_000_000 }
   const page = { solReference: { price: 200, source: 'coingecko', at: new Date(clock.now - MIN).toISOString() }, servedAt: clock.now }
   await assertSolPrice(q, { ...page, heardAt: performance.now() })
-  clock.now += 5 * HOUR
+  clock.now -= 5 * HOUR
   await assertSolPrice(q, { ...page, heardAt: performance.now() })
+  clock.now += 10 * HOUR
+  await assert.rejects(assertSolPrice(q, { ...page, heardAt: performance.now() }), /more than an hour old/)
+  clock.now -= 5 * HOUR
   await assert.rejects(assertSolPrice(q, { ...page, heardAt: performance.now() - 5 * HOUR }), /more than an hour old/)
 })
 

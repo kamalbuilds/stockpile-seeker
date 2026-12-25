@@ -141,7 +141,7 @@ function WalletFeatureActivityList({ account }: { account: Account }) {
                 return (
                   <View key={transaction.signature} style={{ gap: 6 }}>
                     {i > 0 ? <Rule /> : null}
-                    <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12, justifyContent: 'space-between' }}>
+                    <View style={{ alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between' }}>
                       <Pressable
                         accessibilityHint="Opens this transaction in a block explorer."
                         accessibilityLabel={`Open transaction ${ellipsify(transaction.signature)}`}

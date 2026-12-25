@@ -37,6 +37,12 @@ export interface OrderLeg {
   seen?: boolean
   // The wallet sent this transaction and may have replaced its blockhash, so the saved expiry proves nothing and the leg never expires by itself.
   walletSent?: boolean
+  // A wallet that sends for itself ever had an earlier try of this leg: its tries can land late, so the leg keeps its token for good.
+  handed?: boolean
+  // The tokens this leg bought before a retry moved it to another issuer's token of the company. The earlier tries are in prevSignatures.
+  prevMints?: string[]
+  // The network's own code when the purchase was rejected on chain; `error` holds the sentence.
+  rejection?: string
   attempt: number
   prevSignatures: string[]
   error: string | null
@@ -116,6 +122,16 @@ export const trackStore = (store: OrderStore) => void tracked.add(store)
 
 export const isPending = (l: OrderLeg) => l.status === 'signed' || l.status === 'sent'
 export const canRetry = (l: OrderLeg) => l.status === 'failed' || l.status === 'expired'
+// A retry may move a leg to today's token of its company only when no earlier try of it can still land: the chain rejected it, or its time ran out for a wallet that only signs. A try a wallet sent itself, one nobody can place, or one the person released could still land late.
+export const TOKEN_MOVED = "The best price is now on a different token of this company, so it is not retried here. Try again later, or buy it from the company's page."
+export const mintMayChange = (l: OrderLeg) =>
+  !!l.signature &&
+  !l.walletSent &&
+  !l.handed &&
+  !l.released &&
+  !l.declined?.length &&
+  !l.candidates?.length &&
+  (l.status === 'failed' ? l.seen === true : l.status === 'expired')
 // Still open: being confirmed, or waiting for the person to choose among possible matches.
 export const inFlight = (l: OrderLeg) => isPending(l) || !!l.candidates?.length
 const holds = (l: OrderLeg) => inFlight(l) || l.status === 'confirmed'
@@ -161,7 +177,10 @@ export function judge(leg: OrderLeg, obs: Observation, now: number): OrderLeg {
           ...leg,
           status: 'failed',
           misses: 0,
-          error: 'Rejected on chain: ' + encodeErr(st.err).slice(0, 120),
+          error: leg.side === 'sell'
+            ? 'The network rejected this sale. Nothing was sold, only the network fee was paid.'
+            : 'The network rejected this purchase. No stock was bought, only the network fee was paid.',
+          rejection: encodeErr(st.err).slice(0, 120),
           seen: true,
           updatedAt: now,
         }
@@ -419,18 +438,24 @@ export async function resume(store: OrderStore, chain: Chain, opts: SettleOption
 export const reachedWallet = (l: OrderLeg) => !!(l.signature || l.tx || l.prevSignatures.length)
 const REREAD_MAX_AGE_MS = 7 * 86_400_000
 
-// A transaction already given to a leg, or offered to another leg as a possible match, is never offered again. The asking leg's own offers stay open to it.
+// A transaction already given to a leg, or offered to another leg as a possible match, is never offered again. The asking leg's own offers stay open to it. "None of these" binds only the leg that said it: the same transaction may be another leg's purchase.
 const knownSignatures = (store: OrderStore, own?: { orderId: string; assetId: string }) =>
   new Set(
     [store, ...tracked].flatMap((s) =>
       s.all().flatMap((o) =>
-        o.legs.flatMap((l) => [
-          l.signature,
-          ...l.prevSignatures,
-          ...(l.declined ?? []),
-          ...(own && o.id === own.orderId && l.assetId === own.assetId ? [] : (l.candidates ?? [])),
-        ]),
+        o.legs.flatMap((l) => {
+          const mine = !!own && o.id === own.orderId && l.assetId === own.assetId
+          return [l.signature, ...l.prevSignatures, ...(mine ? (l.declined ?? []) : (l.candidates ?? []))]
+        }),
       ),
+    ),
+  )
+
+// One transaction is one purchase: another leg that already holds it as its own signature keeps it.
+const heldElsewhere = (store: OrderStore, own: { orderId: string; assetId: string }, signature: string) =>
+  [store, ...tracked].some((s) =>
+    s.all().some((o) =>
+      o.legs.some((l) => !(o.id === own.orderId && l.assetId === own.assetId) && (l.signature === signature || l.prevSignatures.includes(signature))),
     ),
   )
 
@@ -499,6 +524,7 @@ async function recover(store: OrderStore, chain: Chain, orderId: string, leg: Or
 export function pickMatch(store: OrderStore, orderId: string, assetId: string, signature: string, clock: Clock = realClock) {
   const leg = find(store, orderId)?.legs.find((l) => l.assetId === assetId)
   if (!leg?.candidates?.includes(signature)) throw new OrderError('That is not one of the possible matches')
+  if (heldElsewhere(store, { orderId, assetId }, signature)) throw new OrderError('Another purchase already has that transaction')
   patchLeg(store, orderId, assetId, leg.signature, (l) => ({
     ...l,
     signature,
@@ -709,10 +735,14 @@ export function restartLegs(store: OrderStore, orderId: string, fresh: OrderLeg[
       throw new OrderError(old.name + ' is already bought or in progress this week')
     if (f.signature && (f.signature === old.signature || old.prevSignatures.includes(f.signature)))
       throw new OrderError('Retry needs a new signature')
+    if (f.mint !== old.mint && !mintMayChange(old))
+      throw new OrderError(TOKEN_MOVED)
     seen.add(f.assetId)
     legs[i] = {
       ...f,
       attempt: old.attempt + 1,
+      handed: old.handed || old.walletSent,
+      prevMints: f.mint === old.mint ? old.prevMints : [...(old.prevMints ?? []), old.mint],
       prevSignatures: [...old.prevSignatures, old.signature].filter(Boolean),
       declined: old.declined,
       released: old.released,

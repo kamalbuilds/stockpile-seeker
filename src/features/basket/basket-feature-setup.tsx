@@ -4,6 +4,7 @@ import { View } from 'react-native'
 
 import { removeHabit, setBudget, setCountry, setCurrency, useSpend } from '@/features/basket/data-access/spend-store'
 import { AddSpend } from '@/features/basket/ui/add-spend'
+import { AmountStepper } from '@/features/basket/ui/amount-stepper'
 import { Chip, InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
 import { CountryPicker, deviceCountry } from '@/features/basket/ui/country-picker'
 import { countryName } from '@/features/basket/ui/countries'
@@ -171,11 +172,7 @@ export function BasketFeatureSetup() {
             <Chip label="Other" on={custom || !PRESETS.includes(dollars)} onPress={() => setCustom(true)} />
           </View>
           {custom || !PRESETS.includes(dollars) ? (
-            <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
-              <LineButton disabled={dollars <= 1} label="Less" onPress={() => setDollars(dollars - 1)} />
-              <Mono accessibilityLabel={`${dollars} dollars a week`} style={{ flex: 1, fontSize: 28, fontWeight: '800', textAlign: 'center' }}>${dollars}</Mono>
-              <LineButton disabled={dollars >= 100} label="More" onPress={() => setDollars(dollars + 1)} />
-            </View>
+            <AmountStepper dollars={dollars} onChange={setDollars} />
           ) : null}
           <Mono style={{ color: p.mute, fontSize: 13 }}>Between $1 and $100 in USDC. You approve every basket yourself.</Mono>
 

@@ -17,6 +17,7 @@ import {
   lockedAssets,
   onChain,
   OrderError,
+  pickMatch,
   RELEASE_AFTER_MS,
   resolveUnknown,
   restartLegs,
@@ -408,7 +409,7 @@ test('judge: confirmed and failed are final, processed counts as sent, an on-cha
   )
   assert.match(
     judge(leg('a', 's1', 150), { status: { err: { x: 1 }, confirmation: 'confirmed' }, blockHeight: 1 }, 1).error,
-    /Rejected on chain/,
+    /^The network rejected this purchase\. No stock was bought, only the network fee was paid\.$/,
   )
   for (const s of ['signed', 'sent', 'confirmed']) assert.equal(canRetry({ ...leg('a', 's', 1), status: s }), false, s)
   for (const s of ['failed', 'expired']) assert.equal(canRetry({ ...leg('a', 's', 1), status: s }), true, s)
@@ -439,7 +440,8 @@ test('A1: an on-chain error full of BigInt is recorded as failed, not lost', () 
   const err = { InstructionError: [3n, { Custom: 6001n }] }
   const next = judge(l, { status: { err, confirmation: 'confirmed' }, blockHeight: 1 }, 1)
   assert.equal(next.status, 'failed')
-  assert.match(next.error, /Rejected on chain.*6001/)
+  assert.match(next.error, /^The network rejected this purchase/)
+  assert.match(next.rejection, /6001/)
   assert.equal(encodeErr(err), '{"InstructionError":["3",{"Custom":"6001"}]}')
 })
 
@@ -590,6 +592,75 @@ test('unknown leg: matches the person declined are never offered again, also aft
   const l = store.all()[0].legs[0]
   assert.deepEqual([l.declined, l.released], [['x1', 'x2'], true])
   assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', false, w.clock), 'waiting')
+})
+
+test('retry: a leg that failed on chain, or expired on a wallet that only signs, may take the token the company has today, and keeps its earlier mint and signature on record', async () => {
+  const w = world()
+  const store = memStore()
+  w.failChain.add('sB')
+  w.dropSend.add('sC')
+  startOrder(store, order('o1', [leg('a', 'sA', 150), leg('b', 'sB', 150), leg('c', 'sC', 150)]))
+  await broadcast(store, w.chain, 'o1', w.clock)
+  w.height = 400
+  await settle(store, w.chain, 'o1', fast(w))
+  assert.deepEqual(statusOf(store, 'o1'), { a: 'confirmed', b: 'failed', c: 'expired' })
+  restartLegs(store, 'o1', [{ ...leg('b', 'nB', 600), mint: 'Mnew' }, { ...leg('c', 'nC', 600), mint: 'Mnew' }])
+  const [, b, c] = store.all()[0].legs
+  assert.deepEqual([b.mint, b.prevMints, b.prevSignatures, !!b.handed], ['Mnew', ['Mb'], ['sB'], false])
+  assert.deepEqual([c.mint, c.prevMints, c.prevSignatures], ['Mnew', ['Mc'], ['sC']])
+})
+
+test('retry: a leg the wallet sent itself never takes another token after it failed on chain, and the same token still retries', async () => {
+  const w = world()
+  const store = memStore()
+  w.failChain.add('sA')
+  startOrder(store, order('o1', [leg('a', 'sA', 150)]))
+  await broadcast(store, w.chain, 'o1', w.clock)
+  await settle(store, w.chain, 'o1', fast(w, 5000))
+  assert.equal(statusOf(store, 'o1').a, 'failed')
+  const saved = store.all()[0]
+  store.save({ ...saved, legs: [{ ...saved.legs[0], walletSent: true }] })
+  assert.throws(() => restartLegs(store, 'o1', [{ ...leg('a', 'nA', 600), mint: 'Mnew' }]), /different token/)
+  assert.deepEqual(store.all()[0].legs[0].prevMints ?? [], [])
+  restartLegs(store, 'o1', [leg('a', 'nA', 600)])
+  assert.deepEqual([store.all()[0].legs[0].mint, store.all()[0].legs[0].handed], ['Ma', true])
+})
+
+test('retry: a released sign-and-send leg that may still land is bought again only on the same token', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(store, order('o1', [unknownLeg(0)]))
+  w.t = RELEASE_AFTER_MS
+  assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', true, w.clock), 'released')
+  assert.throws(() => restartLegs(store, 'o1', [{ ...unknownLeg(w.t), mint: 'Mnew' }]), /different token/)
+  restartLegs(store, 'o1', [unknownLeg(w.t)])
+  assert.equal(store.all()[0].legs[0].mint, 'Ma')
+})
+
+test('unknown leg: a purchase this leg declined is still offered to another leg, and one another leg already holds is never taken by two', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(store, order('o1', [unknownLeg(0)], '2026-12-18'))
+  w.hist = ['x1', 'x2']
+  assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', false, w.clock), 'ambiguous')
+  declineMatches(store, 'o1', 'a', w.clock)
+  startOrder(store, order('o2', [{ ...unknownLeg(0), assetId: 'b', mint: 'Mb' }], '2026-12-25'))
+  w.hist = ['x1']
+  assert.equal(await resolveUnknown(store, w.chain, 'o2', 'b', false, w.clock), 'adopted')
+  assert.equal(store.all().find((o) => o.id === 'o2').legs[0].signature, 'x1')
+  assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', false, w.clock), 'waiting', 'the leg that declined it is not offered it again')
+})
+
+test('unknown leg: a possible match that another leg took meanwhile cannot be chosen', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(store, order('o1', [unknownLeg(0)], '2026-12-18'))
+  w.hist = ['x1', 'x2']
+  assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', false, w.clock), 'ambiguous')
+  startOrder(store, order('o2', [leg('b', 'x1', 150)], '2026-12-25'))
+  assert.throws(() => pickMatch(store, 'o1', 'a', 'x1'), /Another purchase already has that transaction/)
+  pickMatch(store, 'o1', 'a', 'x2')
+  assert.equal(store.all()[0].legs[0].signature, 'x2')
 })
 
 test('unknown leg: a leg with possible matches whose own signature then shows on chain keeps no matches', async () => {

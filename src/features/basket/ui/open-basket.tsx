@@ -178,7 +178,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   }
 
   const reviewing = review.s === 'quoted' || review.s === 'signing'
-  const offline = preview.isError
+  const offline = preview.isError && !preview.data
   const leftOut = quoted ? quoted.dropped : (preview.data?.dropped ?? []).map((d) => ({ ...d, name: nameOf(d.assetId) }))
 
   return (
@@ -274,7 +274,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
       )}
 
       {review.s === 'quoted' && review.note ? <Notice title={review.note} tone="ink" /> : null}
-      {review.s === 'signing' && review.until ? <WindowNotice noun="purchase" onAgain={() => void quote('Check the numbers again, then approve.')} until={review.until} /> : null}
+      {review.s === 'signing' && review.until ? <WindowNotice noun="purchase" until={review.until} /> : null}
       {review.s === 'error' ? (
         <View style={{ gap: 8 }}>
           <Notice title={review.title} tone="bad">{review.message}</Notice>

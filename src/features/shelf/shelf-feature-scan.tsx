@@ -16,6 +16,7 @@ import { Discover } from '@/features/shelf/ui/discover'
 import { addToShelf } from '@/features/shelf/data-access/shelf-store'
 import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
+import { wrapMain, wrapRow, wrapSide } from '@/features/shell/ui/wrap-row'
 import { formatError } from '@/features/wallet/util/format-error'
 
 // Real retail barcodes, resolved live through Open Food Facts like a camera scan.
@@ -174,16 +175,17 @@ export function ShelfFeatureScan() {
         {search.data?.results.map((c) => (
           <Pressable
             key={c.id}
-            className="flex-row items-center justify-between rounded-2xl border border-border bg-surface px-4 py-3"
+            className="rounded-2xl border border-border bg-surface px-4 py-3"
             onPress={() => void openCompany(c)}
+            style={wrapRow}
           >
-            <View className="flex-1">
+            <View style={wrapMain}>
               <Text className="text-base font-semibold text-foreground">{c.name}</Text>
               <Text className="text-xs text-muted" numberOfLines={1}>
                 {c.brands.slice(0, 5).join(' · ')}
               </Text>
             </View>
-            <Text className="text-xs text-muted">{c.onSolana ? c.issuers.join(' · ') : 'Not on Solana yet'}</Text>
+            <Text className="text-xs text-muted" style={wrapSide}>{c.onSolana ? c.issuers.join(' · ') : 'Not on Solana yet'}</Text>
           </Pressable>
         ))}
       </View>

@@ -1,5 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useQuery } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
 import { Button } from 'heroui-native/button'
 import { Card } from 'heroui-native/card'
 import { Chip } from 'heroui-native/chip'
@@ -9,6 +10,8 @@ import { shelfApi, type Asset, type Issuer } from '@/features/shelf/data-access/
 import { addToShelf, useShelf } from '@/features/shelf/data-access/shelf-store'
 import { closeLabel, compactUsd, pct, usd } from '@/features/shelf/util/format'
 import { sharePremium, sharePrice } from '@/features/shelf/util/shares'
+import { wrapMain, wrapRow, wrapSide } from '@/features/shell/ui/wrap-row'
+import { inOrder, steady, type Steady } from '@/features/shelf/util/steady-best'
 import { BuyPanel } from '@/features/shelf/ui/buy-panel'
 import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
 import { ExchangeCompare, Holders, LiveTape, SmartMoney, SolanaChart, TokenFacts } from '@/features/shelf/ui/insights'
@@ -24,11 +27,15 @@ export function ShelfFeatureAsset({ id }: { id: string }) {
   const { width } = useWindowDimensions()
   const p = usePaper()
   const cur = deviceCurrency()
-  const target = asset.data
-    ? (asset.data.issuers.find((i) => i.mint === asset.data.best) ??
-      asset.data.issuers.find((i) => sharePrice(i) && i.pool) ??
-      null)
-    : null
+  // One issuer for the whole page: the server's best flips on a refresh, the page only follows it when it matters (see steady).
+  const [held, setHeld] = useState<Steady | null>(null)
+  const next = asset.data ? steady(held, asset.data) : null
+  if (next && next !== held) setHeld(next)
+  const a = useMemo(
+    () => (asset.data && next ? { ...asset.data, best: next.best, issuers: inOrder(next, asset.data.issuers) } : undefined),
+    [asset.data, next],
+  )
+  const target = a ? (a.issuers.find((i) => i.mint === a.best) ?? a.issuers.find((i) => sharePrice(i) && i.pool) ?? null) : null
   const insights = useQuery({
     enabled: !!target,
     queryFn: () => shelfApi.insights(id, target!.mint, target!.pool, cur),
@@ -37,13 +44,14 @@ export function ShelfFeatureAsset({ id }: { id: string }) {
   })
   const fx = insights.data?.fx.ok ? insights.data.fx.data : null
 
-  if (asset.isPending)
-    return (
-      <ShellUiPage centered>
-        <ActivityIndicator />
-      </ShellUiPage>
-    )
-  if (asset.isError) {
+  // A refresh that fails keeps the data it had: the error page is only for a page that never loaded, so a purchase on screen is never taken away.
+  if (!a) {
+    if (asset.isPending)
+      return (
+        <ShellUiPage centered>
+          <ActivityIndicator />
+        </ShellUiPage>
+      )
     return (
       <ShellUiPage centered>
         <Text className="text-center text-muted">{formatError(asset.error)}</Text>
@@ -53,7 +61,6 @@ export function ShelfFeatureAsset({ id }: { id: string }) {
       </ShellUiPage>
     )
   }
-  const a = asset.data
   const best = a.issuers.find((i) => i.mint === a.best) ?? null
   const up = (a.reference.change24hPct ?? 0) >= 0
 
@@ -97,7 +104,7 @@ export function ShelfFeatureAsset({ id }: { id: string }) {
         ))}
       </View>
 
-      {best ? <BuyPanel asset={a} fx={fx} issuer={best} /> : null}
+      <BuyPanel asset={a} fx={fx} issuer={best} />
       <TokenFacts insights={insights.data} />
       <ShelfButton asset={a} />
       <CoinGeckoAttribution />
@@ -176,10 +183,8 @@ function IssuerRow({ issuer: i, isBest, minLiquidity }: { issuer: Issuer; isBest
         ? 'Jupiter route'
         : 'No route'
   return (
-    <View
-      className={`flex-row items-center gap-3 rounded-2xl px-4 py-3 ${isBest ? 'bg-success/10' : 'border border-border bg-surface'}`}
-    >
-      <View className="flex-1">
+    <View className={`rounded-2xl px-4 py-3 ${isBest ? 'bg-success/10' : 'border border-border bg-surface'}`} style={wrapRow}>
+      <View style={wrapMain}>
         <Text className="font-semibold text-foreground">
           {i.symbol} <Text className="font-normal text-muted">· {i.issuer}</Text>
         </Text>
@@ -187,7 +192,7 @@ function IssuerRow({ issuer: i, isBest, minLiquidity }: { issuer: Issuer; isBest
           {compactUsd(i.liquidityUsd)} liquidity · {compactUsd(i.volume24hUsd)} 24h vol · {status}
         </Text>
       </View>
-      <View className="items-end">
+      <View className="items-end" style={wrapSide}>
         <Text className="font-semibold text-foreground">{usd(price)}</Text>
         {premium != null ? (
           <Text className={premium > 0.5 ? 'text-xs text-danger' : 'text-xs text-muted'}>{pct(premium)}</Text>

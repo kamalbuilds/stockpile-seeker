@@ -76,3 +76,10 @@ test('anything else keeps the caller title and a plain sentence', () => {
   const p = buyProblem(new Error('Jupiter has no route for this token right now'), 'Not bought')
   assert.deepEqual(p, { next: 'none', text: null, title: 'Not bought' })
 })
+
+test('a purchase the chain rejected shows the saved sentence, fee included, and old technical text stays generic', () => {
+  const saved = 'The network rejected this purchase. No stock was bought, only the network fee was paid.'
+  assert.equal(legWords(saved), saved)
+  assert.notEqual(legWords('{"InstructionError":[2,{"Custom":6001}]}'), '{"InstructionError":[2,{"Custom":6001}]}')
+  assert.doesNotMatch(legWords('{"InstructionError":[2,{"Custom":6001}]}'), /InstructionError/)
+})

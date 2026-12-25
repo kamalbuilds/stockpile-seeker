@@ -12,6 +12,7 @@ import { pct, timeAgo, usd } from '@/features/shelf/util/format'
 import { WalletHoldings } from '@/features/shelf/ui/wallet-holdings'
 import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
+import { wrapMain, wrapRow, wrapSide } from '@/features/shell/ui/wrap-row'
 
 const STAKE = 5
 
@@ -70,7 +71,7 @@ export function ShelfFeatureShelf() {
         return (
           <Pressable
             key={i.key}
-            className="flex-row items-center gap-3 rounded-2xl border border-border bg-surface p-3"
+            className="rounded-2xl border border-border bg-surface p-3"
             onLongPress={() =>
               Alert.alert('Remove from shelf?', i.product ?? i.company, [
                 { text: 'Cancel' },
@@ -78,6 +79,7 @@ export function ShelfFeatureShelf() {
               ])
             }
             onPress={() => router.push({ params: { id: i.assetId }, pathname: '/scan/asset/[id]' })}
+            style={wrapRow}
           >
             {i.image ? (
               <Image source={{ uri: i.image }} style={{ width: 44, height: 44, borderRadius: 10 }} />
@@ -86,7 +88,7 @@ export function ShelfFeatureShelf() {
                 <Text className="font-bold text-muted">{i.symbol.slice(0, 2)}</Text>
               </View>
             )}
-            <View className="flex-1">
+            <View style={wrapMain}>
               <Text className="font-semibold text-foreground" numberOfLines={1}>
                 {i.product ?? i.company}
               </Text>
@@ -94,7 +96,7 @@ export function ShelfFeatureShelf() {
                 {i.company} · {i.symbol} · scanned {timeAgo(i.scannedAt)}
               </Text>
             </View>
-            <View className="items-end">
+            <View className="items-end" style={wrapSide}>
               <Text className="font-semibold text-foreground">{usd(p)}</Text>
               <Text className={(change ?? 0) >= 0 ? 'text-xs text-success' : 'text-xs text-danger'}>
                 {pct(change)}

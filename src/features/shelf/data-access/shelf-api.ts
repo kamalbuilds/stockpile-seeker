@@ -37,6 +37,8 @@ export interface Asset {
   servedAt?: number
   // performance.now() when the answer arrived: a clock the phone's date setting cannot move, so the age of the price is counted from it.
   heardAt?: number
+  // Date.now() at the same moment: the clock above can stop while the phone sleeps, so the larger of the two ages counts.
+  heardWall?: number
 }
 
 export type Part<T> = { ok: true; data: T } | { ok: false; error: string }
@@ -188,7 +190,7 @@ async function get<T>(path: string): Promise<T> {
     throw new Error('Baskets are not available in your country. You can still view and sell holdings.')
   if (!res.ok) throw Object.assign(new Error(body?.error || 'The Stockpile service did not answer'), { status: res.status })
   const servedAt = Date.parse(res.headers.get('date') ?? '')
-  return (body && Number.isFinite(servedAt) ? { ...body, servedAt, heardAt: performance.now() } : body) as T
+  return (body && Number.isFinite(servedAt) ? { ...body, servedAt, heardAt: performance.now(), heardWall: Date.now() } : body) as T
 }
 
 export const shelfApi = {

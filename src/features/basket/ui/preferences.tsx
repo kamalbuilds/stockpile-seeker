@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Alert, View } from 'react-native'
+import { Alert } from 'react-native'
 
 import { setBudget, setCountry, setCurrency, useSpend } from '@/features/basket/data-access/spend-store'
-import { LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
+import { AmountStepper } from '@/features/basket/ui/amount-stepper'
+import { Notice, TextAction } from '@/features/basket/ui/buttons'
 import { countryName } from '@/features/basket/ui/countries'
 import { CountryPicker } from '@/features/basket/ui/country-picker'
 import { CurrencyPicker } from '@/features/basket/ui/currency-picker'
@@ -41,11 +42,7 @@ export function Preferences() {
     <>
       <Receipt>
         <Label>Weekly amount</Label>
-        <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
-          <LineButton disabled={dollars <= 1} label="Less" onPress={() => setDollars(dollars - 1)} />
-          <Mono accessibilityLabel={`${dollars} dollars a week`} style={{ flex: 1, fontSize: 28, fontWeight: '800', textAlign: 'center' }}>${dollars}</Mono>
-          <LineButton disabled={dollars >= 100} label="More" onPress={() => setDollars(dollars + 1)} />
-        </View>
+        <AmountStepper dollars={dollars} onChange={setDollars} />
         <Mono style={{ color: p.mute, fontSize: 12 }}>USDC, split across your companies each Friday.</Mono>
       </Receipt>
 

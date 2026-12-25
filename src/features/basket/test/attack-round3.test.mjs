@@ -830,7 +830,7 @@ for (const [what, wrapped] of [['no wrapped SOL', undefined], ['1 wrapped SOL th
     const ctx = await setup()
     const { owner, mint } = await solMarket(ctx, { wrapped })
     const { quoteBuy, executeBuy } = await shelf(ctx)
-    const wallet = { chain: 'solana:mainnet', signAndSendTransaction: async ([tx]) => (await land(ctx, tx), kill(), new Promise(() => {})) }
+    const wallet = { chain: 'solana:mainnet', account: ctx.wallet.account, signAndSendTransaction: async ([tx]) => (await land(ctx, tx), kill(), new Promise(() => {})) }
     const q = await quoteBuy(2, 'SOL', mint, owner)
     assert.equal(q.cost.unwrapsLamports, wrapped === undefined ? 0 : Number(wrapped), 'the quote says how much wrapped SOL it would unwrap')
     executeBuy(wallet, owner, { ...q, unwrapOk: wrapped !== undefined }, WITH_SOL()).catch(() => {})
@@ -845,7 +845,7 @@ test('SOL buy: a purchase sixteen times bigger is not taken as this 10 cent purc
   const { owner, mint } = await solMarket(ctx)
   const { quoteBuy, executeBuy } = await shelf(ctx)
   let open = false
-  const wallet = { chain: 'solana:mainnet', signAndSendTransaction: () => ((open = true), new Promise(() => {})) }
+  const wallet = { chain: 'solana:mainnet', account: ctx.wallet.account, signAndSendTransaction: () => ((open = true), new Promise(() => {})) }
   executeBuy(wallet, owner, await quoteBuy(0.1, 'SOL', mint, owner), WITH_SOL()).catch(() => {})
   await until(() => open, 'wallet open')
   await restart(ctx)
@@ -871,7 +871,7 @@ for (const [extra, found] of [
       const { owner, mint } = await solMarket(ctx)
       const { quoteBuy, executeBuy } = await shelf(ctx)
       let open = false
-      const wallet = { chain: 'solana:mainnet', signAndSendTransaction: () => ((open = true), new Promise(() => {})) }
+      const wallet = { chain: 'solana:mainnet', account: ctx.wallet.account, signAndSendTransaction: () => ((open = true), new Promise(() => {})) }
       const q = await quoteBuy(0.1, 'SOL', mint, owner)
       executeBuy(wallet, owner, q, WITH_SOL()).catch(() => {})
       await until(() => open, 'wallet open')

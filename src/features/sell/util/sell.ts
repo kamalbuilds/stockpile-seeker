@@ -7,7 +7,7 @@ import {
 } from '@solana/kit'
 
 import { chain } from '@/features/basket/data-access/basket-orders'
-import { assertUnwrapAgreed, FEES_ROSE, feesRoseOver, legOf, quoteStale, signAndRecord, walletSupport, type BuiltLeg, type LegSpec, type Wallet } from '@/features/basket/util/buy-basket'
+import { APPROVAL_ANSWER_MS, assertUnwrapAgreed, FEES_ROSE, feesRoseOver, legOf, quoteStale, signAndRecord, walletSupport, type BuiltLeg, type LegSpec, type Wallet } from '@/features/basket/util/buy-basket'
 import { broadcast, releaseIntents, retryableLegs, startOrder, type Order } from '@/features/basket/util/order'
 import {
   ataAddress,
@@ -189,7 +189,7 @@ async function prepare(owner: string, mint: string, rawIn: bigint): Promise<Prep
 }
 
 // One fresh confirmed blockhash on the sale, read right before the wallet opens. Returns the sale with its real expiry and tells the screen when the approval window closes.
-async function freshen(prep: Prepared, onWindow?: (untilMs: number) => void): Promise<Prepared> {
+async function freshen(prep: Prepared, onWindow?: (untilMs: number, answerBy: number) => void): Promise<Prepared> {
   const [bh, height] = await Promise.all([
     mainnetRpc.getLatestBlockhash({ commitment: 'confirmed' }).send({ abortSignal: stop() }),
     mainnetRpc.getBlockHeight({ commitment: 'confirmed' }).send({ abortSignal: stop() }),
@@ -197,7 +197,8 @@ async function freshen(prep: Prepared, onWindow?: (untilMs: number) => void): Pr
   const limit = Number(bh.value.lastValidBlockHeight)
   const left = limit - Number(height)
   if (!(left > 0)) throw new SellError('Solana gave a blockhash that is already used up. Try again.')
-  onWindow?.(Date.now() + windowSeconds(left) * 1000)
+  const now = Date.now()
+  onWindow?.(now + windowSeconds(left) * 1000, now + APPROVAL_ANSWER_MS)
   const txBase64 = withBlockhash(prep.txBase64, bh.value.blockhash)
   return { ...prep, txBase64, lastValidBlockHeight: limit, startSlot: Number(bh.context.slot), want: { ...prep.want, txBase64 } }
 }
@@ -340,7 +341,7 @@ export async function quoteSale(owner: string, mint: string, ref: Reference, por
 let busy = false
 
 // Rebuilds the sale fresh, asks the wallet, writes the signed sale to disk, then sends it. A refusal by the verifier or the wallet leaves nothing behind.
-export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (untilMs: number) => void): Promise<Order> {
+export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (untilMs: number, answerBy: number) => void): Promise<Order> {
   if (busy) throw new SellError('A sale is already running.')
   busy = true
   try {
@@ -359,7 +360,7 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
         const prep = await prepare(quoted.owner, quoted.mint, quoted.rawIn)
         if (prep.outAmount * 100n < quoted.outAmount * MIN_OUT_PERCENT)
           throw new SellError('The price moved since you looked. Review the sale again.')
-        assertUnwrapAgreed(prep.unwrapsLamports, quoted.unwrapOk, SellError)
+        assertUnwrapAgreed(prep.unwrapsLamports, quoted.unwrapOk, quoted.unwrapsLamports, SellError)
         if (feesRoseOver(quoted.feeLamports + quoted.rentLamports, prep.feeLamports + prep.rentLamports))
           throw new SaleFeeRise('Network fees and account rent are now higher than the sale you approved. Review the sale again.')
         assertCanPay(await solBalance(quoted.owner), prep.feeLamports + prep.rentLamports)

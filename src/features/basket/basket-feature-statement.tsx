@@ -148,8 +148,8 @@ export function BasketFeatureStatement() {
         style={{ borderColor: p.rule, borderRadius: 10, borderWidth: 1, color: p.ink, fontFamily: MONO, fontSize: 14, minHeight: 140, padding: 12, textAlignVertical: 'top' }}
         value={text}
       />
-      <InkButton busy={catalog.isPending} disabled={!text.trim() || catalog.isError} label="Read statement" onPress={() => run()} />
-      {catalog.isError ? <Notice title="Can't match companies right now" tone="warn">Check your connection and reopen this screen.</Notice> : null}
+      <InkButton busy={catalog.isPending} disabled={!text.trim() || (catalog.isError && !catalog.data)} label="Read statement" onPress={() => run()} />
+      {catalog.isError && !catalog.data ? <Notice title="Can't match companies right now" tone="warn">Check your connection and reopen this screen.</Notice> : null}
 
       {read?.kind === 'refused' ? <Notice title="Not added" tone="bad">{read.message}</Notice> : null}
 

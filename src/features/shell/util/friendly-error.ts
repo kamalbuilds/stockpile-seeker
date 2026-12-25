@@ -4,6 +4,7 @@ export const CLOSED_WALLET = 'You closed the wallet before approving. Nothing wa
 export const GENERIC = 'Something went wrong. Try again.'
 export const WALLET_SLOW = 'Your wallet did not answer in time.'
 export const NETWORK_REFUSED = 'The network did not accept this transaction.'
+export const READ_FAILED = 'Could not read the network right now. It is checked again.'
 export const CONNECTION_REFUSED = 'Your wallet did not allow the connection. Nothing was sent.'
 
 const SLOW = /TimeoutException|Timed out waiting for response/i
@@ -21,13 +22,14 @@ function messageOf(e: unknown): string {
 }
 
 // The one place raw failures become words a person can act on. Our own sentences pass; hosts, codes and exception names never do.
-export function friendlyError(e: unknown): string {
+// read: the failure came from asking the network a question, not from sending a transaction, so no transaction was refused.
+export function friendlyError(e: unknown, read = false): string {
   const status = e && typeof e === 'object' ? (e as { status?: unknown }).status : undefined
   if (status === 429) return 'Too many tries. Wait a minute, then try again.'
   if (typeof status === 'number' && (status === 404 || status >= 500)) return 'That could not load right now. Try again in a minute.'
   const text = messageOf(e).trim()
   if (SLOW.test(text)) return WALLET_SLOW
-  if (REFUSED.test(text)) return NETWORK_REFUSED
+  if (REFUSED.test(text)) return read ? READ_FAILED : NETWORK_REFUSED
   if (DENIED.test(text)) return CONNECTION_REFUSED
   if (OFFLINE.test(text)) return NO_CONNECTION
   if (CLOSED.test(text)) return CLOSED_WALLET
