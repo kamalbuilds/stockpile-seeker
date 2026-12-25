@@ -20,7 +20,7 @@ import { isFeeRise } from '@/features/basket/util/buy-basket'
 import { isPending } from '@/features/basket/util/order'
 import type { Asset, Issuer } from '@/features/shelf/data-access/shelf-api'
 import { amountPaid, assertSolPrice, confirmSignature, executeBuy, quoteBuy, resumeShelfBuys, SOL_MINT, shelfStore, type PayWith, type Quote } from '@/features/shelf/util/buy'
-import { afterFail, boughtOf, landed, lastConfirmed, pinned, type BuyState, type Snap } from '@/features/shelf/util/buy-snap'
+import { afterFail, afterWalletChange, boughtOf, landed, lastConfirmed, pinned, type BuyState, type Snap } from '@/features/shelf/util/buy-snap'
 import { localMoney } from '@/features/shelf/util/currency'
 import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { formatError } from '@/features/wallet/util/format-error'
@@ -56,6 +56,8 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
   // Read at the moment a review starts, so a new quote after an out of date one is for the issuer that is best now. addrRef is the wallet connected now, for answers that arrive late.
   const liveRef = useRef(last)
   const addrRef = useRef<string | undefined>(wallet.account?.address)
+  // The number of the latest review asked for: an older answer that arrives after a newer request is dropped.
+  const askedRef = useRef(0)
   useEffect(() => {
     liveRef.current = last
     addrRef.current = wallet.account?.address
@@ -63,7 +65,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
   const view = pinned(st, liveSnap, last)
   const asset = view?.asset ?? liveAsset
   const issuer = view?.issuer ?? null
-  useWalletChange(wallet.account?.address, () => setSt((s) => (s.s === 'error' || s.s === 'quoted' || s.s === 'quoting' ? { s: 'idle' } : s)))
+  useWalletChange(wallet.account?.address, (from) => setSt((s) => afterWalletChange(s, from)))
   // undefined while the SOL price is being checked, a reason when SOL is off, null when SOL can be offered.
   const [solOff, setSolOff] = useState<string | null | undefined>(undefined)
   const blocked = buyBlock(useSpend().country)
@@ -82,7 +84,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
   const pay: PayWith = solOff === null ? payWith : 'USDC'
   const name = displayName(asset.id, asset.name)
 
-  const mine = boughtOf(useShelfBuys(), asset.issuers)
+  const mine = boughtOf(useShelfBuys(), asset.issuers, wallet.account?.address)
   const past = lastConfirmed(mine)
   const live = st.s === 'signing' || st.s === 'confirming'
   // A new amount or currency now would sit next to a quote or a purchase made for the old one.
@@ -97,6 +99,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
     if (!snap) return
     const { asset: a, issuer: i } = snap
     let owner: string | undefined
+    const asked = ++askedRef.current
     try {
       setSt({ s: 'quoting', snap })
       const account = wallet.account ?? (await wallet.connect())
@@ -104,9 +107,9 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
       if (!wallet.account) addrRef.current = owner
       const q = await quoteBuy(amount, pay, i.mint, account.address, { decimals: i.decimals ?? 0, heardAt: a.heardAt, heardWall: a.heardWall, mint: i.mint, multiplier: i.multiplier, reference: a.reference.price, servedAt: a.servedAt, solReference: a.solReference })
       if (!q.cost) throw new Error('The network fee and account rent could not be read, so this purchase is not offered.')
-      setSt((s) => landed(s, owner, addrRef.current, { note, q, s: 'quoted', snap }))
+      setSt((s) => landed(s, owner, addrRef.current, { note, q, s: 'quoted', snap }, asked, askedRef.current))
     } catch (e) {
-      setSt((s) => landed(s, owner, addrRef.current, failed(e)))
+      setSt((s) => landed(s, owner, addrRef.current, failed(e), asked, askedRef.current))
     }
   }
 

@@ -22,14 +22,14 @@ function messageOf(e: unknown): string {
 }
 
 // The one place raw failures become words a person can act on. Our own sentences pass; hosts, codes and exception names never do.
-// read: the failure came from asking the network a question, not from sending a transaction, so no transaction was refused.
-export function friendlyError(e: unknown, read = false): string {
+// sending: the failure came from handing a transaction to the network. Any other Solana error is a failed question (a busy node, a bad read), and no transaction was refused.
+export function friendlyError(e: unknown, sending = false): string {
   const status = e && typeof e === 'object' ? (e as { status?: unknown }).status : undefined
   if (status === 429) return 'Too many tries. Wait a minute, then try again.'
   if (typeof status === 'number' && (status === 404 || status >= 500)) return 'That could not load right now. Try again in a minute.'
   const text = messageOf(e).trim()
   if (SLOW.test(text)) return WALLET_SLOW
-  if (REFUSED.test(text)) return read ? READ_FAILED : NETWORK_REFUSED
+  if (REFUSED.test(text)) return sending ? NETWORK_REFUSED : READ_FAILED
   if (DENIED.test(text)) return CONNECTION_REFUSED
   if (OFFLINE.test(text)) return NO_CONNECTION
   if (CLOSED.test(text)) return CLOSED_WALLET

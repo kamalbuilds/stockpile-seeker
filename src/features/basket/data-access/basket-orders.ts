@@ -162,13 +162,13 @@ const rawChain: Chain = {
 }
 
 // A failure that is saved on a leg is saved in plain words: no exception name, error code or link ever reaches a stored order.
-const plain = (e: unknown, read = false): never => {
-  throw new Error(friendlyError(e, read))
+const plain = (e: unknown, sending = false): never => {
+  throw new Error(friendlyError(e, sending))
 }
 export const chain: Chain = {
   ...rawChain,
-  send: (txBase64) => rawChain.send(txBase64).catch(plain),
-  observe: (signature, since) => rawChain.observe(signature, since).catch((e) => plain(e, true)),
+  send: (txBase64) => rawChain.send(txBase64).catch((e) => plain(e, true)),
+  observe: (signature, since) => rawChain.observe(signature, since).catch(plain),
 }
 
 trackStore(orderStore)

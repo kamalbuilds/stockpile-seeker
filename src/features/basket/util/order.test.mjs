@@ -637,7 +637,7 @@ test('retry: a released sign-and-send leg that may still land is bought again on
   assert.equal(store.all()[0].legs[0].mint, 'Ma')
 })
 
-test('unknown leg: a purchase this leg declined is still offered to another leg, and one another leg already holds is never taken by two', async () => {
+test('unknown leg: a purchase this leg declined is offered, never adopted, for another leg, and one another leg already holds is never taken by two', async () => {
   const w = world()
   const store = memStore()
   startOrder(store, order('o1', [unknownLeg(0)], '2026-12-18'))
@@ -646,7 +646,10 @@ test('unknown leg: a purchase this leg declined is still offered to another leg,
   declineMatches(store, 'o1', 'a', w.clock)
   startOrder(store, order('o2', [{ ...unknownLeg(0), assetId: 'b', mint: 'Mb' }], '2026-12-25'))
   w.hist = ['x1']
-  assert.equal(await resolveUnknown(store, w.chain, 'o2', 'b', false, w.clock), 'adopted')
+  assert.equal(await resolveUnknown(store, w.chain, 'o2', 'b', false, w.clock), 'ambiguous')
+  assert.deepEqual(store.all().find((o) => o.id === 'o2').legs[0].candidates, ['x1'])
+  assert.equal(store.all().find((o) => o.id === 'o2').legs[0].signature, '')
+  pickMatch(store, 'o2', 'b', 'x1')
   assert.equal(store.all().find((o) => o.id === 'o2').legs[0].signature, 'x1')
   assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', false, w.clock), 'waiting', 'the leg that declined it is not offered it again')
 })

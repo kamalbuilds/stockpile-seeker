@@ -138,7 +138,7 @@ export function assertMainnet(wallet: { chain?: string; account?: object | null 
 }
 
 const SUPPORT_TTL_MS = 5 * 60_000
-// Opening a locked wallet takes as long as the person needs to unlock it, so the question waits a minute. A wallet that never answers still does not hold the app, and an answer that comes after the wait is kept for the next try.
+// Opening a locked wallet takes as long as the person needs to unlock it, so the question waits a minute. A wallet that never answers still does not hold the app, and an answer that comes after the wait is kept for the next try, unless a newer answer for the same address is already kept.
 const SUPPORT_ANSWER_MS = 60_000
 const supportCache = new Map<string, { support: Support; at: number }>()
 
@@ -150,13 +150,15 @@ export async function walletSupport(wallet: Wallet, owner: string): Promise<Supp
   const hit = supportCache.get(owner)
   if (hit && Date.now() - hit.at < SUPPORT_TTL_MS) return hit.support
   const got: { support?: Support } = {}
+  const asked = Date.now()
   try {
     await within(
       wallet.connectAnd(async (w) => {
         const caps = await (w as unknown as { getCapabilities(): Promise<Capabilities> }).getCapabilities()
         if (!caps) return
         got.support = supportOf(caps)
-        supportCache.set(owner, { support: got.support, at: Date.now() })
+        // An answer that comes after a newer one for the same address (another wallet app, asked since) is only this call's own.
+        if ((supportCache.get(owner)?.at ?? -Infinity) < asked) supportCache.set(owner, { support: got.support, at: Date.now() })
       }),
       SUPPORT_ANSWER_MS,
       () => new BasketError('Your wallet did not answer. Open it and try again.'),

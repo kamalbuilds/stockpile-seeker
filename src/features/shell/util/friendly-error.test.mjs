@@ -40,17 +40,17 @@ test('closing the wallet says nothing was sent', () => {
 test('a wallet timeout, a refused transaction and a refused connection become plain sentences with no code', () => {
   const cases = [
     ['java.util.concurrent.TimeoutException: Timed out waiting for response with id=2', 'Your wallet did not answer in time.'],
-    ['Solana error #-32002; Decode this error by running `npx @solana/errors decode -- -32002 "Ab12"`', 'The network did not accept this transaction.'],
     ['-1/authorization request failed', 'Your wallet did not allow the connection. Nothing was sent.'],
   ]
   for (const [raw, plain] of cases) assert.equal(friendlyError(new Error(raw)), plain, raw)
+  assert.equal(friendlyError(new Error('Solana error #-32002; Decode this error by running `npx @solana/errors decode -- -32002 "Ab12"`'), true), 'The network did not accept this transaction.')
 })
 
 test('a failed read of the network never says a transaction was refused', () => {
   const raw = new Error('Solana error #8100002; Decode this error by running `npx @solana/errors decode -- 8100002 "c3RhdHVzQ29kZT00Mjk="`')
-  assert.equal(friendlyError(raw, true), READ_FAILED)
+  assert.equal(friendlyError(raw), READ_FAILED)
   assert.doesNotMatch(READ_FAILED, /accept|refus|reject/i)
-  assert.equal(friendlyError(raw), 'The network did not accept this transaction.')
+  assert.equal(friendlyError(raw, true), 'The network did not accept this transaction.')
 })
 
 test('no wallet installed is named plainly', () => {

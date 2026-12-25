@@ -1,5 +1,8 @@
 export type LegStatus = 'signed' | 'sent' | 'confirmed' | 'failed' | 'expired'
 
+export type Tried = Pick<OrderLeg, 'signature' | 'mint' | 'symbol' | 'decimals' | 'multiplier' | 'outAmount'>
+const triedAs = (l: OrderLeg, signature: string): Tried => ({ signature, mint: l.mint, symbol: l.symbol, decimals: l.decimals, multiplier: l.multiplier, outAmount: l.outAmount })
+
 export interface OrderLeg {
   assetId: string
   name: string
@@ -41,6 +44,8 @@ export interface OrderLeg {
   handed?: boolean
   // The tokens this leg bought before a retry moved it to another issuer's token of the company. The earlier tries are in prevSignatures.
   prevMints?: string[]
+  // What each earlier try was a try of, when a retry moved the leg to another token: a try that lands late is named and valued as the token it bought. Saved orders without it hold every try on the leg's own token.
+  prevTries?: Tried[]
   // The network's own code when the purchase was rejected on chain; `error` holds the sentence.
   rejection?: string
   attempt: number
@@ -122,16 +127,15 @@ export const trackStore = (store: OrderStore) => void tracked.add(store)
 
 export const isPending = (l: OrderLeg) => l.status === 'signed' || l.status === 'sent'
 export const canRetry = (l: OrderLeg) => l.status === 'failed' || l.status === 'expired'
-// A retry may move a leg to today's token of its company only when no earlier try of it can still land: the chain rejected it, or its time ran out for a wallet that only signs. A try a wallet sent itself, one nobody can place, or one the person released could still land late.
+// A retry may move a leg to today's token of its company only when no earlier try of it can still land: the chain rejected it, its time ran out for a wallet that only signs, or the wallet never signed anything (the person declined it or it timed out unanswered). A try a wallet sent itself, one nobody can place, or one the person released could still land late.
 export const TOKEN_MOVED = "The best price is now on a different token of this company, so it is not retried here. Try again later, or buy it from the company's page."
 export const mintMayChange = (l: OrderLeg) =>
-  !!l.signature &&
   !l.walletSent &&
   !l.handed &&
   !l.released &&
   !l.declined?.length &&
   !l.candidates?.length &&
-  (l.status === 'failed' ? l.seen === true : l.status === 'expired')
+  (l.signature ? (l.status === 'failed' ? l.seen === true : l.status === 'expired') : l.status === 'failed')
 // Still open: being confirmed, or waiting for the person to choose among possible matches.
 export const inFlight = (l: OrderLeg) => isPending(l) || !!l.candidates?.length
 const holds = (l: OrderLeg) => inFlight(l) || l.status === 'confirmed'
@@ -462,12 +466,18 @@ const heldElsewhere = (store: OrderStore, own: { orderId: string; assetId: strin
 const MATCHES = 'Your wallet shows a transaction that may be this purchase. Choose it, or say none of them.'
 
 // What the wallet's history showed that no leg has yet: one clean match is the leg's own, anything more (or anything that could not be read) is the person's to decide.
+// A transaction another leg's person called "not mine" is never a clean match, whatever else the history shows: it is offered, not adopted.
+const declinedElsewhere = (store: OrderStore, own: { orderId: string; assetId: string }, signature: string) =>
+  [store, ...tracked].some((s) =>
+    s.all().some((o) => o.legs.some((l) => !(o.id === own.orderId && l.assetId === own.assetId) && l.declined?.includes(signature))),
+  )
+
 const unclaimed = (store: OrderStore, own: { orderId: string; assetId: string }, seen: History) => {
   const known = knownSignatures(store, own)
   const fresh = (xs: string[]) => [...new Set(xs)].filter((s) => s && !known.has(s))
   const hits = fresh(seen.found)
   const unreadable = fresh(seen.unreadable)
-  return { hits, candidates: [...hits, ...unreadable], clear: hits.length === 1 && !unreadable.length }
+  return { hits, candidates: [...hits, ...unreadable], clear: hits.length === 1 && !unreadable.length && !declinedElsewhere(store, own, hits[0]) }
 }
 
 // Reads every signature ever recorded for the leg, then (for a leg the wallet sent) the wallet's history since the attempt began. A purchase found is adopted as the leg's own. Several possible matches, or one that could not be read, are kept on the leg for the person. A signature the node cannot answer for, or an unreadable history, throws: it is never "nothing found".
@@ -491,11 +501,8 @@ async function recover(store: OrderStore, chain: Chain, orderId: string, leg: Or
   }
   const { hits, candidates, clear } = unclaimed(store, { orderId, assetId: leg.assetId }, seen)
   if (leg.status === 'confirmed') {
-    if (landed.some((l) => l.signature !== leg.signature))
-      patchLeg(store, orderId, leg.assetId, leg.signature, (l) => ({
-        ...l,
-        error: 'An earlier attempt of this purchase also landed. Check your wallet.',
-      }))
+    const others = landed.filter((l) => l.signature !== leg.signature).map((l) => l.signature)
+    if (others.length) patchLeg(store, orderId, leg.assetId, leg.signature, (l) => ({ ...l, error: alsoLanded(l, others) }))
     return
   }
   if (!landed.length && candidates.length && !clear) {
@@ -506,18 +513,33 @@ async function recover(store: OrderStore, chain: Chain, orderId: string, leg: Or
   }
   const found = landed[0]?.signature ?? hits[0]
   if (!found) return
-  patchLeg(store, orderId, leg.assetId, leg.signature, (l) => ({
-    ...l,
-    signature: found,
-    prevSignatures: [...new Set([...l.prevSignatures, l.signature].filter((s) => s && s !== found))],
-    candidates: undefined,
-    status: landed[0]?.confirmed ? 'confirmed' : 'sent',
-    tx: landed[0] ? l.tx : '',
-    walletSent: l.walletSent || !landed[0],
-    misses: 0,
-    error: null,
-    updatedAt: clock.now(),
-  }))
+  patchLeg(store, orderId, leg.assetId, leg.signature, (l) => {
+    // A late landing of an earlier try is the purchase: the leg becomes the token it bought, and the try it was on becomes an earlier one.
+    const bought = l.prevTries?.find((t) => t.signature === found)
+    const next: OrderLeg = {
+      ...l,
+      ...bought,
+      signature: found,
+      prevSignatures: [...new Set([...l.prevSignatures, l.signature].filter((s) => s && s !== found))],
+      prevTries: bought && [...l.prevTries!.filter((t) => t !== bought), ...(l.signature ? [triedAs(l, l.signature)] : [])],
+      prevMints: bought && [...new Set([...(l.prevMints ?? []), l.mint])].filter((m) => m !== bought.mint),
+      candidates: undefined,
+      status: landed[0]?.confirmed ? 'confirmed' : 'sent',
+      tx: landed[0] ? l.tx : '',
+      walletSent: l.walletSent || !landed[0],
+      misses: 0,
+      error: null,
+      updatedAt: clock.now(),
+    }
+    const others = landed.slice(1).map((x) => x.signature)
+    return others.length ? { ...next, error: alsoLanded(next, others) } : next
+  })
+}
+
+// Another try of the same purchase landed as well: the person is told, and told which token it was when that is not the one on the receipt.
+const alsoLanded = (leg: OrderLeg, signatures: string[]) => {
+  const symbols = [...new Set(signatures.map((s) => leg.prevTries?.find((t) => t.signature === s)).filter((t) => t && t.mint !== leg.mint).map((t) => t!.symbol))]
+  return 'An earlier attempt of this purchase also landed' + (symbols.length ? ' (' + symbols.join(', ') + ')' : '') + '. Check your wallet.'
 }
 
 // The person chose one of the possible matches: it becomes the leg's own and the chain says how it ended.
@@ -743,6 +765,7 @@ export function restartLegs(store: OrderStore, orderId: string, fresh: OrderLeg[
       attempt: old.attempt + 1,
       handed: old.handed || old.walletSent,
       prevMints: f.mint === old.mint ? old.prevMints : [...(old.prevMints ?? []), old.mint],
+      prevTries: f.mint === old.mint ? old.prevTries : [...(old.prevTries ?? []), ...[old.signature, ...old.prevSignatures].filter((s) => s && !old.prevTries?.some((t) => t.signature === s)).map((s) => triedAs(old, s))],
       prevSignatures: [...old.prevSignatures, old.signature].filter(Boolean),
       declined: old.declined,
       released: old.released,
