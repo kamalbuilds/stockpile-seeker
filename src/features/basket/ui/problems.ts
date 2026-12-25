@@ -30,6 +30,8 @@ export function buyProblem(e: unknown, title: string, someBought = false): Probl
     return { next: 'requote', text: 'Prices move, so a quote only lasts two minutes. A new one is being fetched.', title: 'That quote is out of date' }
   if (/network is behind/i.test(m))
     return { next: 'again', text: 'Solana is a little behind right now. Nothing was checked or signed, and nothing was bought. Try again in a moment.', title: 'The network is behind' }
+  if (/^This swap would fail on chain right now/.test(m))
+    return { next: 'again', text: 'Solana says this purchase would fail at the current quote, so it was stopped. Nothing was signed and nothing was bought. Try again for a new quote.', title: 'Not bought, the quote no longer works' }
   if (/^Nothing was signed in your wallet/.test(m) && someBought)
     return { next: 'none', text: 'You did not approve the rest in your wallet, so nothing more was bought.', title: 'Nothing more was bought' }
   if (/^Nothing was signed in your wallet/.test(m))

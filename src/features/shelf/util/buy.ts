@@ -50,6 +50,7 @@ import {
   assertQuoteMatches,
   checkGroundTruth,
   routeMintsOf,
+  SimulationFailed,
   SWAP_SLIPPAGE_BPS,
   verifyBuySwap,
   withBlockhash,
@@ -204,15 +205,22 @@ async function proven(owner: string, q: Quote) {
 // With the wallet's owner the swap is built and proven now, and its real fee and rent come back on the quote.
 export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: string, owner?: string, asset?: Pick<BuyAsset, 'mint' | 'solReference' | 'servedAt' | 'heardAt' | 'heardWall'> & Partial<Pick<BuyAsset, 'decimals' | 'multiplier' | 'reference'>>): Promise<Quote> {
   if (asset && asset.mint !== outputMint) throw new Error(WRONG_TOKEN)
-  const usdMicros = Math.round(usdAmount * 1e6)
-  const at = Date.now()
-  const base =
-    payWith === 'USDC'
-      ? { ...(await quote(USDC_MINT, outputMint, BigInt(usdMicros))), usdMicros, at }
-      : { ...(await quote(SOL_MINT, outputMint, BigInt((await quote(USDC_MINT, SOL_MINT, BigInt(usdMicros))).outAmount))), usdMicros, at }
-  if (asset) await assertSolPrice(base, asset)
-  if (asset?.decimals !== undefined) assertShareValue(base, { decimals: asset.decimals, multiplier: asset.multiplier ?? null, reference: asset.reference ?? null })
-  return owner ? { ...base, owner, cost: (await proven(owner, base)).cost } : base
+  const once = async (): Promise<Quote> => {
+    const usdMicros = Math.round(usdAmount * 1e6)
+    const at = Date.now()
+    const base =
+      payWith === 'USDC'
+        ? { ...(await quote(USDC_MINT, outputMint, BigInt(usdMicros))), usdMicros, at }
+        : { ...(await quote(SOL_MINT, outputMint, BigInt((await quote(USDC_MINT, SOL_MINT, BigInt(usdMicros))).outAmount))), usdMicros, at }
+    if (asset) await assertSolPrice(base, asset)
+    if (asset?.decimals !== undefined) assertShareValue(base, { decimals: asset.decimals, multiplier: asset.multiplier ?? null, reference: asset.reference ?? null })
+    return owner ? { ...base, owner, cost: (await proven(owner, base)).cost } : base
+  }
+  // A pool that moved between the quote and the check fails the simulation, about 1 SOL buy in 20. One whole new quote settles most of them. Nothing has been shown or signed yet.
+  return once().catch((e) => {
+    if (e instanceof SimulationFailed) return once()
+    throw e
+  })
 }
 
 type Wallet = ReturnType<typeof useMobileWallet>

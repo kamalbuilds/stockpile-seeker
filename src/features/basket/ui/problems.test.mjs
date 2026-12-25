@@ -3,13 +3,19 @@ import { test } from 'node:test'
 
 await import('../test/harness.mjs')
 const { buyProblem, legWords } = await import('./problems.ts')
-const { NetworkBehind, NotEnough } = await import('../util/verify-swap.ts')
+const { NetworkBehind, NotEnough, SimulationFailed } = await import('../util/verify-swap.ts')
 
 test('a node that is behind says nothing was bought and offers another try', () => {
   const p = buyProblem(new NetworkBehind(), 'Not bought')
   assert.equal(p.next, 'again')
   assert.match(p.title, /behind/i)
   assert.match(p.text, /nothing was bought/i)
+})
+
+test('a swap that would fail at this quote says nothing was bought and offers another try', () => {
+  const p = buyProblem(new SimulationFailed('x'), 'Not bought')
+  assert.equal(p.next, 'again')
+  assert.match(p.text, /nothing was bought/)
 })
 
 test('not enough of a coin keeps both numbers and names what is short', () => {
