@@ -15,6 +15,7 @@ export default function ShelfLayout() {
           title: 'My shelf',
         }}
       />
+      <Stack.Screen name="sell/[mint]" options={{ title: 'Sell' }} />
     </Stack>
   )
 }

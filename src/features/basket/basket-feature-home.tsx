@@ -6,6 +6,7 @@ import { BasketFeatureSetup } from '@/features/basket/basket-feature-setup'
 import { resumePending, useOrders } from '@/features/basket/data-access/basket-orders'
 import { useSpend } from '@/features/basket/data-access/spend-store'
 import { LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
+import { marketClosed } from '@/features/basket/ui/market'
 import { dayLabel } from '@/features/basket/ui/money'
 import { Mono, Serif, usePaper } from '@/features/basket/ui/paper'
 import { OpenBasket } from '@/features/basket/ui/open-basket'
@@ -45,6 +46,12 @@ function Basket({ currency }: { currency: string }) {
         <Mono style={{ color: p.mute, fontSize: 12, letterSpacing: 1.6, textTransform: 'uppercase' }}>{dayLabel(now)}</Mono>
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700' }}>Buy a little of what you spend on</Serif>
       </View>
+
+      {marketClosed(now) ? (
+        <Notice title="Wall Street is closed. Solana is open." tone="warn">
+          Tokenized shares can price differently from the real share until the market opens.
+        </Notice>
+      ) : null}
 
       {mine.length > 0 && !signing ? (
         <OrderReceipt onDropped={() => setDropped(true)} orders={mine} />

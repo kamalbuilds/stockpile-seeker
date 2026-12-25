@@ -5,6 +5,7 @@ import * as Notifications from 'expo-notifications'
 import { router } from 'expo-router'
 import { Tabs } from 'expo-router/js-tabs'
 import { useEffect } from 'react'
+import { useWindowDimensions } from 'react-native'
 import { MONO } from '@/features/basket/ui/paper'
 import { resumePending } from '@/features/basket/data-access/basket-orders'
 import { AppProviders } from '@/features/core/data-access/app-providers'
@@ -22,8 +23,14 @@ export default function Layout() {
   )
 }
 
+const TABS = 5
+const LONGEST_LABEL = 'Settings'.length
+
 function AppTabs() {
   const { backgroundColor, mutedColor, ruleColor, tintColor } = useTheme()
+  const { width } = useWindowDimensions()
+  // Each tab keeps 5 dp of padding either side, and a mono letter is about 0.6 of its size wide.
+  const labelSize = Math.max(9, Math.min(11, Math.floor((width / TABS - 10) / (LONGEST_LABEL * 0.6))))
 
   useEffect(() => {
     // Each runs alone: one failing store never stops the others from resuming.
@@ -51,7 +58,7 @@ function AppTabs() {
         tabBarAllowFontScaling: false,
         tabBarHideOnKeyboard: true,
         tabBarInactiveTintColor: mutedColor,
-        tabBarLabelStyle: { fontFamily: MONO, fontSize: 11, fontWeight: '700' },
+        tabBarLabelStyle: { fontFamily: MONO, fontSize: labelSize, fontWeight: '700' },
         tabBarStyle: {
           backgroundColor,
           borderTopColor: ruleColor,
@@ -118,7 +125,6 @@ function AppTabs() {
           title: 'Settings',
         }}
       />
-      <Tabs.Screen name="sell" options={{ href: null }} />
       <Tabs.Screen name="index" options={{ href: null }} />
     </Tabs>
   )

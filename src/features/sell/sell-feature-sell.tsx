@@ -10,7 +10,7 @@ import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
 import { marketClosed } from '@/features/basket/ui/market'
 import { dayLabel, toCents, usdc } from '@/features/basket/ui/money'
 import { Label, Leader, Mono, Receipt, Serif, Stamp, usePaper, type Tone } from '@/features/basket/ui/paper'
-import { legShares, sharesText } from '@/features/basket/ui/legs'
+import { legShares, sharesText, solscanUrl } from '@/features/basket/ui/legs'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
 import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
@@ -61,7 +61,7 @@ function Sale({ order }: { order: Order }) {
       {!unknown && (leg.status === 'sent' || leg.status === 'signed') ? (
         <Mono style={{ color: p.mute, fontSize: 13, lineHeight: 19 }}>Sent to Solana. This page updates when it lands, even if you close the app.</Mono>
       ) : null}
-      {leg.signature ? <TextAction label="View on Solscan" onPress={() => void Linking.openURL('https://solscan.io/tx/' + leg.signature)} /> : null}
+      {solscanUrl(leg) ? <TextAction label="View on Solscan" onPress={() => void Linking.openURL(solscanUrl(leg)!)} /> : null}
     </Receipt>
   )
 }
@@ -149,13 +149,9 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
       <View style={{ gap: 4 }}>
         <Mono style={{ color: p.mute, fontSize: 12, letterSpacing: 1.6, textTransform: 'uppercase' }}>Sell for USDC</Mono>
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700' }}>{`Sell ${name}`}</Serif>
-        {h ? (
+        {h && h.balance !== 0n ? (
           <Mono style={{ color: p.mute, fontSize: 13 }}>
-            {held !== null
-              ? `You hold ${sharesText(held)}${heldWorth !== null ? `, about ${usdc(heldWorth * 1e6)}` : ''}.`
-              : h.balance === 0n
-                ? 'You hold none of this token in this wallet.'
-                : 'You hold this token.'}
+            {held !== null ? `You hold ${sharesText(held)}${heldWorth !== null ? `, about ${usdc(heldWorth * 1e6)}` : ''}.` : 'You hold this token.'}
           </Mono>
         ) : null}
       </View>
@@ -177,7 +173,11 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
         mine.some((o) => isUnknown(o.legs[0])) ? null : (
           <Notice title="A sale of this token is in progress" tone="warn">It finishes on its own. Close the app if you like, it picks up again when you open it.</Notice>
         )
-      ) : h && h.balance === 0n ? null : (
+      ) : h && h.balance === 0n ? (
+        <Notice title="Nothing to sell" tone="ink">
+          {`This wallet holds none of ${name}. If you bought it with another wallet, connect that one. Otherwise there is nothing here to sell.`}
+        </Notice>
+      ) : (
         <View style={{ gap: 14 }}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {([25, 50, 100] as const).map((c) => (

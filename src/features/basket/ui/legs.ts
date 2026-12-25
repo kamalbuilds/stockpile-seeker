@@ -15,6 +15,11 @@ export function legShares(l: Pick<OrderLeg, 'multiplier' | 'outAmount' | 'decima
   return (Number(l.outAmount) / 10 ** l.decimals) * l.multiplier
 }
 
+// A purchase that expired or failed was never seen on the chain, so a link would open "not found". Only bought and still-confirming legs get one.
+export function solscanUrl(l: Pick<OrderLeg, 'status' | 'signature'>): string | null {
+  return l.signature && (l.status === 'confirmed' || l.status === 'sent' || l.status === 'signed') ? 'https://solscan.io/tx/' + l.signature : null
+}
+
 export function sharesText(n: number | null) {
   return n === null ? null : `${n.toLocaleString(undefined, { maximumFractionDigits: n < 1 ? 5 : 3 })} shares`
 }

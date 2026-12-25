@@ -62,6 +62,22 @@ test('every in-app link points at a real route', () => {
   for (const [f, url] of links) assert.ok(patterns.some((p) => p.test(url)), path.relative(SRC, f) + ' links to ' + url)
 })
 
+// Expo Router sends a focused `href: null` tab back to the first tab, so nothing may link into one.
+test('no in-app link lands in a hidden tab', () => {
+  const hidden = layout
+    .split('<Tabs.Screen')
+    .slice(1)
+    .filter((block) => /href:\s*null/.test(block))
+    .map((block) => block.match(/name="([^"]+)"/)[1])
+  const linked = new Set()
+  for (const f of walk(SRC).filter((f) => /\.tsx?$/.test(f) && !f.includes('.test.'))) {
+    const text = fs.readFileSync(f, 'utf8')
+    for (const m of text.matchAll(/pathname: '\/([^'/]+)|router\.(?:push|replace|navigate)\('\/([^'/]+)|href="\/([^"/]+)/g)) linked.add(m[1] ?? m[2] ?? m[3])
+  }
+  assert.ok(linked.has('shelf'), 'link scan found nothing')
+  for (const h of hidden) assert.ok(!linked.has(h), 'a link lands in the hidden tab "' + h + '", which redirects to the basket')
+})
+
 test('typed and pasted text is kept in storage so an activity recreate cannot lose it', () => {
   const inputs = [
     'features/basket/basket-feature-statement.tsx',

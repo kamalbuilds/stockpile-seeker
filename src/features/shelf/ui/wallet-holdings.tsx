@@ -95,7 +95,7 @@ export function WalletHoldings() {
                 accessibilityLabel={`Sell ${h.company}`}
                 accessibilityRole="button"
                 className="min-h-12 justify-center px-2"
-                onPress={() => router.push({ params: { id: h.assetId, mint: h.mint }, pathname: '/sell/[mint]' })}
+                onPress={() => router.push({ params: { id: h.assetId, mint: h.mint }, pathname: '/shelf/sell/[mint]' })}
               >
                 <Text className="font-semibold text-foreground underline">Sell</Text>
               </Pressable>

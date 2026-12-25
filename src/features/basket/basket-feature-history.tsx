@@ -1,19 +1,15 @@
 import { router } from 'expo-router'
 import { Linking, View } from 'react-native'
 
-import { useOrders, type Order } from '@/features/basket/data-access/basket-orders'
+import { useOrders } from '@/features/basket/data-access/basket-orders'
 import { Notice, InkButton, TextAction } from '@/features/basket/ui/buttons'
-import { LEG_WORD, legShares, sharesText } from '@/features/basket/ui/legs'
+import { LEG_WORD, legShares, sharesText, solscanUrl } from '@/features/basket/ui/legs'
 import { dayLabel, usdc } from '@/features/basket/ui/money'
+import { fridayLabel } from '@/features/basket/ui/week-label'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Serif, Stamp, usePaper } from '@/features/basket/ui/paper'
 import { useSells } from '@/features/sell/data-access/sell-orders'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
-
-function weekTitle(order: Order) {
-  const [y, m, d] = order.week.split('-').map(Number)
-  return dayLabel(new Date(y, m - 1, d).getTime())
-}
 
 export function BasketFeatureHistory() {
   const p = usePaper()
@@ -37,7 +33,7 @@ export function BasketFeatureHistory() {
         const paid = bought.reduce((s, l) => s + l.micros, 0)
         return (
           <Receipt key={o.id}>
-            <Label>Friday {weekTitle(o)}</Label>
+            <Label>{fridayLabel(o.week)}</Label>
             <Mono style={{ fontSize: 13, color: p.mute }}>
               {bought.length} of {o.legs.length} bought, {usdc(paid)} of {usdc(o.legs.reduce((s, l) => s + l.micros, 0))}
             </Mono>
@@ -49,7 +45,7 @@ export function BasketFeatureHistory() {
                   <Leader label={displayName(l.assetId, l.name)} sub={[shares, l.error].filter(Boolean).join('  ')} tone={w.tone} value={usdc(l.micros)} />
                   <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
                     <Stamp text={w.text} tone={w.tone} />
-                    {l.signature ? <TextAction label="View on Solscan" onPress={() => void Linking.openURL('https://solscan.io/tx/' + l.signature)} /> : null}
+                    {solscanUrl(l) ? <TextAction label="View on Solscan" onPress={() => void Linking.openURL(solscanUrl(l)!)} /> : null}
                   </View>
                 </View>
               )
@@ -78,7 +74,7 @@ export function BasketFeatureHistory() {
                 />
                 <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
                   <Stamp text={sold ? 'SOLD' : pending ? 'CONFIRMING' : 'NOT SOLD'} tone={LEG_WORD[l.status].tone} />
-                  {l.signature ? <TextAction label="View on Solscan" onPress={() => void Linking.openURL('https://solscan.io/tx/' + l.signature)} /> : null}
+                  {solscanUrl(l) ? <TextAction label="View on Solscan" onPress={() => void Linking.openURL(solscanUrl(l)!)} /> : null}
                 </View>
               </View>
             )

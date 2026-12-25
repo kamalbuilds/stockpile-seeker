@@ -6,12 +6,13 @@ import { orderStore, resumePending, type Order } from '@/features/basket/data-ac
 import { useSpend } from '@/features/basket/data-access/spend-store'
 import { WindowNotice } from '@/features/basket/ui/approval-window'
 import { InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
-import { LEG_WORD, legShares, sharesText } from '@/features/basket/ui/legs'
+import { LEG_WORD, legShares, sharesText, solscanUrl } from '@/features/basket/ui/legs'
 import { usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, Stamp, usePaper } from '@/features/basket/ui/paper'
 import { buyProblem, declined, legWords, needsNewQuote } from '@/features/basket/ui/problems'
 import { RetryReview, shortOf } from '@/features/basket/ui/retry-review'
+import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
 import { BasketError, isFeeRise, quoteRetry, retryLegs, type QuotedRetry } from '@/features/basket/util/buy-basket'
 import { canRetry, dropOrder, inFlight, isPending } from '@/features/basket/util/order'
@@ -34,6 +35,11 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
   const [look, setLook] = useState<Look | null>(null)
   const never = useSpend().never
   const [until, setUntil] = useState<number | null>(null)
+  // "Not the wallet this basket was made for" and a retry priced for the old wallet must go when the wallet does.
+  useWalletChange(wallet.account?.address, () => {
+    setError(null)
+    setLook(null)
+  })
   const rows = orders.flatMap((o) => o.legs.map((l) => ({ l, o })))
   const bought = rows.filter((r) => r.l.status === 'confirmed')
   const pending = rows.filter((r) => isPending(r.l))
@@ -122,7 +128,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
               <Leader label={displayName(l.assetId, l.name)} sub={[shares, l.error ? legWords(l.error) : null].filter(Boolean).join('. ')} tone={w.tone} value={usdc(l.micros)} />
               <View style={{ alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
                 <Stamp text={w.text} tone={w.tone} />
-                {l.signature ? <TextAction label={'View ' + displayName(l.assetId, l.name) + ' on Solscan'} onPress={() => void Linking.openURL('https://solscan.io/tx/' + l.signature)} /> : null}
+                {solscanUrl(l) ? <TextAction label={'View ' + displayName(l.assetId, l.name) + ' on Solscan'} onPress={() => void Linking.openURL(solscanUrl(l)!)} /> : null}
               </View>
             </View>
           )

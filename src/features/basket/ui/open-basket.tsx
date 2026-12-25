@@ -12,11 +12,11 @@ import { useCatalog } from '@/features/basket/ui/company-picker'
 import { CountryPicker } from '@/features/basket/ui/country-picker'
 import { DamagedNotice } from '@/features/basket/ui/damaged-notice'
 import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
-import { marketClosed } from '@/features/basket/ui/market'
 import { dayLabel, reasonFor, spendMoney, usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, usePaper } from '@/features/basket/ui/paper'
 import { buyProblem, needsNewQuote } from '@/features/basket/ui/problems'
+import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { BasketError, buyBasket, isFeeRise, quoteBasket, type QuotedBasket } from '@/features/basket/util/buy-basket'
 import {
   basketOpensAt,
@@ -79,6 +79,8 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   const blocked = buyBlock(spend.country)
   const damaged = orderStore.damaged?.() ?? false
   const skipped = spend.skippedWeeks.includes(week)
+  // A refusal or a review was about the old wallet. A sale already with the wallet is left alone.
+  useWalletChange(wallet.account?.address, () => setReview((r) => (r.s === 'error' || r.s === 'quoted' ? { s: 'idle' } : r)))
 
   const names = useMemo(() => {
     const m = new Map<string, string>()
@@ -174,17 +176,11 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
 
   const reviewing = review.s === 'quoted' || review.s === 'signing'
   const quoted = review.s === 'quoted' ? review.q : review.s === 'signing' ? review.q : null
-  const closed = marketClosed(now)
   const offline = preview.isError
+  const leftOut = quoted ? quoted.dropped : (preview.data?.dropped ?? []).map((d) => ({ ...d, name: nameOf(d.assetId) }))
 
   return (
     <View style={{ gap: 14 }}>
-      {closed ? (
-        <Notice title="The stock market is closed" tone="warn">
-          Tokenized shares can price differently from the real share until it opens.
-        </Notice>
-      ) : null}
-
       {damaged ? <DamagedNotice /> : null}
 
       {blocked && !spend.country ? (
@@ -246,11 +242,11 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
               />
             </View>
           ) : null}
-          {preview.data && preview.data.dropped.length > 0 ? (
+          {leftOut.length > 0 ? (
             <View style={{ gap: 6 }}>
               <Rule />
               <Label>Left out</Label>
-              {(quoted?.dropped ?? preview.data.dropped.map((d) => ({ ...d, name: nameOf(d.assetId) }))).map((d) => (
+              {leftOut.map((d) => (
                 <Leader key={d.assetId} label={d.name} sub={d.reason} tone="warn" value="not bought" />
               ))}
             </View>

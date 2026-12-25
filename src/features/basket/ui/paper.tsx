@@ -88,7 +88,7 @@ export function Leader({
   const p = usePaper()
   return (
     <View accessible accessibilityLabel={`${label}, ${value}${sub ? ', ' + sub : ''}`} style={{ gap: 2 }}>
-      <View style={{ alignItems: 'flex-end', flexDirection: 'row', gap: 6 }}>
+      <View style={{ alignItems: 'flex-end', flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         <Mono style={{ flexShrink: 1, fontSize: 15, fontWeight: strong ? '700' : '400' }}>{label}</Mono>
         <View style={{ borderBottomColor: p.rule, borderBottomWidth: 2, borderStyle: 'dotted', flex: 1, marginBottom: 5, minWidth: 8 }} />
         <Mono style={{ color: p.tone(tone), fontSize: 15, fontWeight: strong ? '700' : '400' }}>{value}</Mono>

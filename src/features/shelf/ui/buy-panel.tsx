@@ -12,6 +12,7 @@ import { sharesText } from '@/features/basket/ui/legs'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Serif, usePaper } from '@/features/basket/ui/paper'
 import { buyProblem, needsNewQuote } from '@/features/basket/ui/problems'
+import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
 import { isFeeRise } from '@/features/basket/util/buy-basket'
 import { isPending } from '@/features/basket/util/order'
@@ -47,6 +48,7 @@ export function BuyPanel({ asset, issuer, fx }: { asset: Asset; issuer: Issuer; 
   const [payWith, setPayWith] = useState<PayWith>('USDC')
   const [st, setSt] = useState<BuyState>({ s: 'idle' })
   const [agreed, setAgreed] = useState(false)
+  useWalletChange(wallet.account?.address, () => setSt((s) => (s.s === 'error' || s.s === 'quoted' ? { s: 'idle' } : s)))
   // undefined while the SOL price is being checked, a reason when SOL is off, null when SOL can be offered.
   const [solOff, setSolOff] = useState<string | null | undefined>(undefined)
   const blocked = buyBlock(useSpend().country)

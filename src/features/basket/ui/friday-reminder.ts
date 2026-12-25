@@ -4,11 +4,14 @@ import { atom } from 'nanostores'
 import { Linking, Platform } from 'react-native'
 import { createMMKV } from 'react-native-mmkv'
 
+import { openWeek } from '@/features/basket/util/basket'
+import { fridayReminderTimes } from '@/features/basket/ui/reminder-plan'
+
 const storage = createMMKV({ id: 'basket-reminder' })
-const KEY = 'scheduledId'
+const KEY = 'scheduledIds'
+const OLD_WEEKLY_KEY = 'scheduledId'
 const CHANNEL = 'friday'
-const FRIDAY = 6
-const HOUR = 17
+const AHEAD = 8
 
 export type ReminderState = 'unasked' | 'on' | 'denied'
 
@@ -17,13 +20,13 @@ export const $reminder = atom<ReminderState | null>(null)
 
 export async function reminderState(): Promise<ReminderState> {
   const perm = await Notifications.getPermissionsAsync()
-  const state: ReminderState = !perm.granted ? (perm.canAskAgain ? 'unasked' : 'denied') : storage.getString(KEY) ? 'on' : 'unasked'
+  const state: ReminderState = !perm.granted ? (perm.canAskAgain ? 'unasked' : 'denied') : storage.getString(KEY) || storage.getString(OLD_WEEKLY_KEY) ? 'on' : 'unasked'
   $reminder.set(state)
   return state
 }
 
 // Called from a button the user pressed, after their first basket exists. Never at launch.
-export async function enableFridayReminder(): Promise<ReminderState> {
+export async function enableFridayReminder(madeWeeks: ReadonlySet<string>): Promise<ReminderState> {
   let perm = await Notifications.getPermissionsAsync()
   if (!perm.granted && perm.canAskAgain) perm = await Notifications.requestPermissionsAsync()
   if (!perm.granted) return reminderState()
@@ -33,31 +36,52 @@ export async function enableFridayReminder(): Promise<ReminderState> {
       name: 'Friday basket',
     })
   }
-  const old = storage.getString(KEY)
-  if (old) await Notifications.cancelScheduledNotificationAsync(old)
-  const id = await Notifications.scheduleNotificationAsync({
-    content: {
-      body: 'This week\'s basket is ready. One approval buys a little stock in what you spent on.',
-      data: { url: '/basket' },
-      title: 'Your Friday basket is open',
-    },
-    trigger: {
-      channelId: CHANNEL,
-      hour: HOUR,
-      minute: 0,
-      type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
-      weekday: FRIDAY,
-    },
-  })
-  storage.set(KEY, id)
+  await scheduleFridayReminders(madeWeeks)
   $reminder.set('on')
   return 'on'
 }
 
+async function cancelScheduled() {
+  const ids: string[] = JSON.parse(storage.getString(KEY) ?? '[]')
+  const old = storage.getString(OLD_WEEKLY_KEY)
+  if (old) ids.push(old)
+  await Promise.all(ids.map((id) => Notifications.cancelScheduledNotificationAsync(id)))
+  storage.remove(OLD_WEEKLY_KEY)
+}
+
+// A weekly repeat cannot skip a week, so the next Fridays are booked one by one and booked again whenever the app opens or a basket is made.
+let queue: Promise<unknown> = Promise.resolve()
+function serial(run: () => Promise<void>): Promise<void> {
+  const next = queue.then(run, run)
+  queue = next.catch(() => undefined)
+  return next
+}
+
+export function scheduleFridayReminders(madeWeeks: ReadonlySet<string>): Promise<void> {
+  return serial(async () => {
+    await cancelScheduled()
+    const ids: string[] = []
+    for (const at of fridayReminderTimes(Date.now(), madeWeeks, openWeek, AHEAD)) {
+      ids.push(
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            body: 'This week\'s basket is ready. One approval buys a little stock in what you spent on.',
+            data: { url: '/basket' },
+            title: 'Your Friday basket is open',
+          },
+          trigger: { channelId: CHANNEL, date: at, type: Notifications.SchedulableTriggerInputTypes.DATE },
+        }),
+      )
+    }
+    storage.set(KEY, JSON.stringify(ids))
+  })
+}
+
 export async function disableFridayReminder() {
-  const id = storage.getString(KEY)
-  if (id) await Notifications.cancelScheduledNotificationAsync(id)
-  storage.remove(KEY)
+  await serial(async () => {
+    await cancelScheduled()
+    storage.remove(KEY)
+  })
   $reminder.set('unasked')
 }
 
