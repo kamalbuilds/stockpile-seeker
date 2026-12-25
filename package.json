@@ -35,6 +35,7 @@
     "@expo/metro-runtime": "~58.0.15",
     "@expo/vector-icons": "^15.0.2",
     "@nanostores/react": "^1.1.0",
+    "@noble/curves": "^2.5.0",
     "@solana-mobile/skr-domain": "^1.1.1",
     "@solana-mobile/skr-genesis-token": "^1.0.1",
     "@solana-program/memo": "^0.15.0",

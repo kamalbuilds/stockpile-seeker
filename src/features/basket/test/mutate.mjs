@@ -1,6 +1,7 @@
 // Proves the flow tests can fail. Each mutation breaks one source line in memory (see BASKET_MUTATION in harness.mjs), runs the flow tests
 // and requires the named tests to go red. Nothing on disk is touched. Run: node src/features/basket/test/mutate.mjs [name-filter]
 import { spawnSync } from 'node:child_process'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -9,12 +10,15 @@ const repo = path.resolve(here, '../../../..')
 const FILES = [
   'src/features/basket/test/buy-*.test.mjs',
   'src/features/basket/test/attack-round3.test.mjs',
+  'src/features/basket/test/attack-round4.test.mjs',
+  'src/features/sell/util/*.test.mjs',
   'src/features/basket/test/ruling8-engine.test.mjs',
   'src/features/basket/test/spend-orders.test.mjs',
   'src/features/basket/test/ruling5-shelf.test.mjs',
   'src/features/basket/test/unknown-leg.test.mjs',
   'src/features/basket/test/retry-review.test.mjs',
   'src/features/basket/util/*.test.mjs',
+  'src/features/shell/util/*.test.mjs',
 ]
 const HOOK = path.join(here, 'mutation-hook.mjs')
 
@@ -25,8 +29,8 @@ const OB = 'data-access/basket-orders.ts'
 const MUTATIONS = [
   { name: 'buy accepts 90% of the quoted shares', file: B, from: 'const MIN_OUT_PERCENT = 98n', to: 'const MIN_OUT_PERCENT = 90n', red: ['price moved between quote and buy'] },
   { name: 'impact limit is exclusive', file: B, from: 'if (impact > MAX_IMPACT_PCT)', to: 'if (impact >= MAX_IMPACT_PCT)', red: ['price impact'] },
-  { name: 'quote of exactly 120s is stale', file: B, from: 'Date.now() - quoted.at > MAX_QUOTE_AGE_MS', to: 'Date.now() - quoted.at >= MAX_QUOTE_AGE_MS', red: ['exactly 120 seconds old'] },
-  { name: 'quote of 121s is fresh', file: B, from: 'Date.now() - quoted.at > MAX_QUOTE_AGE_MS', to: 'Date.now() - quoted.at > MAX_QUOTE_AGE_MS * 2', red: ['gates:'] },
+  { name: "a quote of exactly the age limit is stale",file: "util/buy-basket.ts",from: "return !(age <= maxAge && age >= -MAX_QUOTE_AHEAD_MS)",to: "return !(age < maxAge && age >= -MAX_QUOTE_AHEAD_MS)",red: ["exactly 120 seconds old","a review 120 seconds old buys","121 seconds old"] },
+  { name: "a quote of twice the age limit is fresh",file: "util/buy-basket.ts",from: "return !(age <= maxAge && age >= -MAX_QUOTE_AHEAD_MS)",to: "return !(age <= maxAge * 2 && age >= -MAX_QUOTE_AHEAD_MS)",red: ["gates:"] },
   { name: 'exact USDC is refused', file: B, from: 'if (have.usdcMicros < micros)', to: 'if (have.usdcMicros <= micros)', red: ['low USDC', 'retry needs USDC only'] },
   { name: 'short USDC is allowed', file: B, from: 'if (have.usdcMicros < micros)', to: 'if (have.usdcMicros < micros - 1)', red: ['low USDC', 'retry needs USDC for the sum'] },
   { name: 'exact SOL is refused', file: B, from: 'if (have.lamports < lamports)', to: 'if (have.lamports <= lamports)', red: ['low SOL', 'retry needs SOL only'] },
@@ -102,13 +106,12 @@ const MUTATIONS = [
   { name: 'country is not upper-cased', file: 'data-access/spend-store.ts', from: 'code.trim().toUpperCase()', to: 'code.trim()', red: ['country is two letters', 'every change is on disk'] },
   { name: "single buy: impact over 1% passes", file: "shelf/util/buy.ts", from: "if (!(impact <= MAX_IMPACT_PCT))", to: "if (false)", red: ["price impact of 1.01%"] },
   { name: "single buy: impact of exactly 1% is refused", file: "shelf/util/buy.ts", from: "if (!(impact <= MAX_IMPACT_PCT))", to: "if (!(impact < MAX_IMPACT_PCT))", red: ["price impact of 1.01%"] },
-  { name: "single buy: a stale quote is bought", file: "shelf/util/buy.ts", from: "if (!(Date.now() - (q.at ?? NaN) <= MAX_QUOTE_AGE_MS)) throw", to: "if (false) throw", red: ["121 seconds old"] },
-  { name: "single buy: a quote with no time is bought", file: "shelf/util/buy.ts", from: "(q.at ?? NaN)", to: "(q.at ?? Date.now())", red: ["121 seconds old"] },
-  { name: "single buy: a quote of exactly 120s is stale", file: "shelf/util/buy.ts", from: "Date.now() - (q.at ?? NaN) <= MAX_QUOTE_AGE_MS", to: "Date.now() - (q.at ?? NaN) < MAX_QUOTE_AGE_MS", red: ["121 seconds old"] },
+  { name: "single buy: a stale quote is bought",file: "shelf/util/buy.ts",from: "if (quoteStale(q.at)) throw",to: "if (false) throw",red: ["121 seconds old"] },
+  { name: "a quote with no time is fresh",file: "util/buy-basket.ts",from: "const age = Date.now() - (at ?? NaN)",to: "const age = Date.now() - (at ?? Date.now())",red: ["121 seconds old"] },
   { name: "lag: the first -32016 is final", file: V, from: "if (n >= LAG_RETRIES) throw new NetworkBehind()", to: "if (n >= 0) throw new NetworkBehind()", red: ["answers -32016 twice"] },
   { name: "lag: a node that is behind is asked without end", file: V, from: "if (n >= LAG_RETRIES) throw new NetworkBehind()", to: "if (n >= LAG_RETRIES + 5) throw new NetworkBehind()", red: ["always behind is asked 4 times"] },
   { name: "lag: the lag is not named", file: V, from: "if (n >= LAG_RETRIES) throw new NetworkBehind()", to: "if (n >= LAG_RETRIES) throw e", red: ["always behind is asked 4 times"] },
-  { name: "funds are not checked", file: V, from: "    assertFunds(x, v, before.value.map((a) => (a === null ? null : fromJson(a as never))))\n", to: "", red: ["short wallet: 1 USDC","no SOL for the network fee"] },
+  { name: "funds are not checked",file: "util/verify-swap.ts",from: "    assertFunds(x, v, before.value.map((a) => (a === null ? null : fromJson(a as never))), BigInt(floor!) * BigInt(opened))\n",to: "",red: ["short wallet: 1 USDC","no SOL for the network fee"] },
   { name: "exact USDC is refused", file: V, from: "if (held < v.inAmount)", to: "if (held <= v.inAmount)", red: ["no SOL for the network fee"] },
   { name: "USDC one micro short is allowed", file: V, from: "if (held < v.inAmount)", to: "if (held + 1n < v.inAmount)", red: ["short wallet: 1.999999 USDC"] },
   { name: "exact SOL for the fee is refused", file: V, from: "if (sol < fee) throw new NotEnough(", to: "if (sol <= fee) throw new NotEnough(", red: ["no SOL for the network fee"] },
@@ -126,7 +129,7 @@ const MUTATIONS = [
   { name: "possible matches ignore transactions that cannot be read", file: O, from: "candidates: [...hits, ...unreadable], clear: hits.length === 1 && !unreadable.length", to: "candidates: hits, clear: hits.length === 1", red: ["version 2 transaction the node cannot read"] },
   { name: "possible matches do not hold the week", file: O, from: "isPending(l) || !!l.candidates?.length", to: "isPending(l)", red: ["a released leg that finds two matches"] },
   { name: "a signature that was not offered can be picked", file: O, from: "if (!leg?.candidates?.includes(signature)) throw", to: "if (!leg) throw", red: ["\"none of these\" remembers"] },
-  { name: "declined matches are offered again", file: O, from: "prevSignatures: [...l.prevSignatures, ...(l.candidates ?? [])],", to: "prevSignatures: l.prevSignatures,", red: ["\"none of these\" remembers"] },
+  { name: "declined matches are offered again",file: "util/order.ts",from: "declined: [...(l.declined ?? []), ...(l.candidates ?? [])],",to: "declined: l.declined,",red: ["\"none of these\" remembers"] },
   { name: 'a single buy waits for a sign-only wallet for ever', file: 'util/buy.ts', from: ';[signed] = await withinApproval(wallet.signTransactions([tx]))', to: ';[signed] = await wallet.signTransactions([tx])', red: ['a single buy with a sign-only wallet that answers after'] },
   { name: 'a single buy waits for a sign-and-send wallet for ever', file: 'util/buy.ts', from: ';[sig] = await withinApproval(wallet.signAndSendTransaction([tx], BigInt(q.contextSlot ?? 0)))', to: ';[sig] = await wallet.signAndSendTransaction([tx], BigInt(q.contextSlot ?? 0))', red: ['a single buy with a sign-and-send wallet that never answers'] },
   { name: 'a single buy that timed out frees the stock for a second buy', file: 'util/buy.ts', from: "if (e instanceof ApprovalTimeout) throw new Error(e.message + ' Check your wallet before buying again.')", to: "if (e instanceof ApprovalTimeout) { releaseIntents(shelfStore, id, [q.outputMint], e.message); throw new Error(e.message + ' Check your wallet before buying again.') }", red: ['a single buy with a sign-and-send wallet that never answers'] },
@@ -134,19 +137,72 @@ const MUTATIONS = [
   { name: 'after a restart a signed leg is never sent again', file: O, edits: [{ from: "      await broadcast(store, chain, o.id, clock)\n      await Promise.all(\n        o.legs.filter(isIntent)", to: "      await Promise.all(\n        o.legs.filter(isIntent)" }, { from: 'if (round % 5 === 0) await push(', to: 'if (false) await push(' }], red: ['kill sweep, single buy paid in USDC, sign-only', 'kill sweep, single buy paid in SOL, sign-only', 'kill sweep, sale', 'kill sweep, Retry of a failed leg, sign-only'] },
   { name: 'a purchase found in the wallet history is not adopted', file: O, from: "  if (clear) {\n    if (isIntent(leg)) adoptSignatures", to: "  if (false) {\n    if (isIntent(leg)) adoptSignatures", red: ['kill sweep, single buy paid in USDC, sign-and-send', 'kill sweep, single buy paid in SOL, sign-and-send', 'kill sweep, Retry of a failed leg, sign-and-send'] },
   { name: 'a single buy is saved only after the wallet has answered', file: 'util/buy.ts', edits: [{ from: "    open()\n    let sig: Uint8Array | undefined", to: "    let sig: Uint8Array | undefined" }, { from: "    const signature = sig ? getBase58Decoder()", to: "    open()\n    const signature = sig ? getBase58Decoder()" }], red: ['kill sweep, single buy paid in USDC, sign-and-send', 'kill sweep, single buy paid in SOL, sign-and-send'] },
-  { name: 'a SOL buy short by one lamport is allowed', file: V, from: 'if (sol < v.inAmount + fee)', to: 'if (sol + 1n < v.inAmount + fee)', red: ['a wallet one lamport short of the amount plus the network fee'] },
-  { name: 'a SOL buy with exactly the sum is refused', file: V, from: 'if (sol < v.inAmount + fee)', to: 'if (sol <= v.inAmount + fee)', red: ['a wallet one lamport short of the amount plus the network fee'] },
-  { name: 'a SOL buy forgets the network fee', file: V, from: 'if (sol < v.inAmount + fee)', to: 'if (sol < v.inAmount)', red: ['a wallet one lamport short of the amount plus the network fee'] },
+  { name: 'a SOL buy short by one lamport is allowed', file: V, from: 'if (sol < v.inAmount + fee)', to: 'if (sol + 1n < v.inAmount + fee)', red: ['a wallet one lamport short of the amount, the network fee'] },
+  { name: 'a SOL buy with exactly the sum is refused', file: V, from: 'if (sol < v.inAmount + fee)', to: 'if (sol <= v.inAmount + fee)', red: ['a wallet one lamport short of the amount, the network fee'] },
+  { name: 'a SOL buy forgets the network fee', file: V, from: 'if (sol < v.inAmount + fee)', to: 'if (sol < v.inAmount)', red: ['a wallet one lamport short of the amount, the network fee'] },
   { name: 'retry review: a review of another basket buys', file: B, from: 'if (!quoted || quoted.orderId !== orderId) throw', to: 'if (!quoted) throw', red: ['no review, a review of another basket'] },
-  { name: 'retry review: a stale review buys', file: B, from: "if (!(Date.now() - quoted.at <= MAX_QUOTE_AGE_MS)) throw new BasketError('This review", to: "if (false) throw new BasketError('This review", red: ['a review 120 seconds old buys'] },
-  { name: 'retry review: a review of exactly 120 seconds is stale', file: B, from: 'Date.now() - quoted.at <= MAX_QUOTE_AGE_MS)) throw new BasketError(\'This review', to: 'Date.now() - quoted.at < MAX_QUOTE_AGE_MS)) throw new BasketError(\'This review', red: ['a review 120 seconds old buys'] },
+  { name: "retry review: a stale review buys",file: "util/buy-basket.ts",from: "if (quoteStale(quoted.at)) throw new BasketError('This review",to: "if (false) throw new BasketError('This review",red: ["a review 120 seconds old buys"] },
   { name: 'retry review: shares are held only to the old retry floor', file: B, from: "      MIN_OUT_PERCENT,\n      new Map(pairs.map", to: "      95n,\n      new Map(pairs.map", red: ['shares at 98% of the review'] },
   { name: 'retry review: shares are not held to the review at all', file: B, from: "new Map(pairs.map((p) => [p.q.assetId, p.q.outAmount]))", to: "new Map(pairs.map((p) => [p.q.assetId, '0']))", red: ['shares at 98% of the review'] },
   { name: 'retry review: a rise in fees over the review is not checked', file: B, from: 'if (feesRoseOver(reviewed.reduce(', to: 'if (false && feesRoseOver(reviewed.reduce(', red: ['fees plus rent a fifth above the review'] },
   { name: 'retry review: the review rent is left out of the fee check', file: B, from: 's + q.feeLamports + q.rentLamports, 0)', to: 's + q.feeLamports, 0)', red: ['fees plus rent a fifth above the review'] },
   { name: 'retry review: a leg that was not reviewed is bought with another leg review', file: B, from: 'return q ? [{ l, q }] : []', to: 'return [{ l, q: q ?? quoted.legs[0] }]', red: ['a leg that was not in the review is not bought'] },
-  { name: 'retry review: the review refuses a price that moved since the first attempt', file: B, from: "MIN_OUT_PERCENT, new Map(), refs)\n  if (!built.length)", to: "MIN_OUT_PERCENT, new Map(open.map((l) => [l.assetId, l.outAmount])), refs)\n  if (!built.length)", red: ['retry review shows today'] },
+  { name: "retry review: the review refuses a price that moved since the first attempt",file: "util/buy-basket.ts",from: "MIN_OUT_PERCENT, new Map(), refs)\n  const skipped = [...refused, ...unbuilt]",to: "MIN_OUT_PERCENT, new Map(open.map((l) => [l.assetId, l.outAmount])), refs)\n  const skipped = [...refused, ...unbuilt]",red: ["retry review shows today"] },
   { name: 'retry review: the review refuses fees that rose since the first attempt', file: B, from: "  const legs: QuotedLeg[] = built.map((p) => {\n    const shares = sharesFromRaw(rawUiAmount(p.outAmount, p.spec.decimals), p.spec.multiplier)\n    if (shares === null) throw new BasketError('The share size of ' + p.spec.name", to: "  if (feesRoseOver(open.reduce((s, l) => s + (l.feeLamports ?? NaN) + (l.rentLamports ?? NaN), 0), lamportsFor(built))) throw new FeeRise('x')\n  const legs: QuotedLeg[] = built.map((p) => {\n    const shares = sharesFromRaw(rawUiAmount(p.outAmount, p.spec.decimals), p.spec.multiplier)\n    if (shares === null) throw new BasketError('The share size of ' + p.spec.name", red: ['the review of a Retry shows the higher fees'] },
+  {"name":"r9: a route that empties a stake account passes","file":"util/verify-swap.ts","from":"if (at.length && (!q ||","to":"if (false && at.length && (!q ||","red":["balances: a route that empties a stake account the wallet controls is","balances: a route that hands the withdraw authority of a stake account"]},
+  {"name":"r9: control of an owned account may move","file":"util/verify-swap.ts","from":"at.some((o) => !sameBytes(q.data, ownerBytes, o, o + 32, 0))","to":"false","red":["balances: a route that hands the withdraw authority of a stake account"]},
+  {"name":"r9: rent of new accounts is not part of the funds check","file":"util/verify-swap.ts","from":"BigInt(floor!) * BigInt(opened))","to":"0n)","red":["SOL buy: a wallet one lamport short of the amount, the network fee and","ordinary: dollars but only 0.001 SOL: the refusal says SOL is short an","retry needs SOL only for the retried leg: fee and rent of one account"]},
+  {"name":"r9: declined matches are not remembered across orders","file":"util/order.ts","edits":[{"from":"          ...(l.declined ?? []),\n","to":""}],"red":["matches: after \"none of these\" and a release, Retry is offered: a decl","matches: \"none of these\" on a single buy lets the person buy that stoc","possible matches: \"none of these\" remembers them, they are never offer"]},
+  {"name":"r9: a judged leg keeps its possible matches","file":"util/order.ts","from":"({ ...judge(l, obs, clock.now()), candidates: undefined })","to":"({ ...judge(l, obs, clock.now()) })","red":["unknown leg: a leg with possible matches whose own signature then show"]},
+  {"name":"r9: a released leg can be dropped","file":"util/order.ts","from":"!l.prevSignatures.length && !l.released &&","to":"!l.prevSignatures.length &&","red":["drop: a leg the wallet was handed and that was then released stays on"]},
+  {"name":"r9: a retry forgets a release","file":"util/order.ts","edits":[{"from":"      released: old.released,\n","to":""}],"red":["drop: a leg the wallet was handed and that was then released stays on","unknown leg: matches the person declined are never offered again, also"]},
+  {"name":"r9: a retry forgets declined matches","file":"util/order.ts","edits":[{"from":"      declined: old.declined,\n","to":""}],"red":["unknown leg: matches the person declined are never offered again, also"]},
+  {"name":"r9: a retry forgets the start slot of the first try","file":"util/order.ts","from":"startSlot: old.startSlot ?? f.startSlot,","to":"startSlot: f.startSlot,","red":["retry: the start slot of the first try is kept, so a purchase that lan"]},
+  {"name":"r9: a fee rise of any size under the floor is a rise","file":"util/buy-basket.ts","from":"(now * 5 > approved * 6 && now - approved > FEE_RISE_FLOOR_LAMPORTS)","to":"now * 5 > approved * 6","red":["ordinary: someone who already holds the stock is not stopped because t"]},
+  {"name":"r9: an unreadable fee passes the rise check","file":"util/buy-basket.ts","from":"!Number.isFinite(now) || (now * 5","to":"(now * 5","red":["fees: a fee that cannot be read, or one that was never approved, count"]},
+  {"name":"r9: a wrapped SOL close needs no agreement","file":"util/buy-basket.ts","from":"if (unwrapsLamports > 0 && !agreed)","to":"if (false)","red":["SOL buy: 1 wrapped SOL the wallet already held is not unwrapped withou","wrapped SOL, basket: the buy is refused until the review says the unwr","wrapped SOL, retry: the retry is refused until the review says the unw"]},
+  {"name":"r9: a basket buys without the unwrap agreed","file":"util/buy-basket.ts","from":"join('. '))\n    assertUnwrapAgreed(Math.max(0, ...built.map((b) => b.unwrapsLamports)), quoted.unwrapOk)\n","to":"join('. '))\n","red":["wrapped SOL, basket: the buy is refused until the review says the unwr"]},
+  {"name":"r9: a retry buys without the unwrap agreed","file":"util/buy-basket.ts","from":"Review the retry again.')\n    assertUnwrapAgreed(Math.max(0, ...built.map((b) => b.unwrapsLamports)), quoted.unwrapOk)\n","to":"Review the retry again.')\n","red":["wrapped SOL, retry: the retry is refused until the review says the unw"]},
+  {"name":"r9: a sale runs without the unwrap agreed","file":"util/sell.ts","from":"        assertUnwrapAgreed(prep.unwrapsLamports, quoted.unwrapOk, SellError)\n","to":"","red":["wrapped SOL, sale: the sale is refused until the review says the unwra"]},
+  {"name":"r9: a single buy runs without the unwrap agreed","file":"util/buy.ts","from":"    assertUnwrapAgreed(cost.unwrapsLamports, q.unwrapOk, Error)\n","to":"","red":["SOL buy: 1 wrapped SOL the wallet already held is not unwrapped withou"]},
+  {"name":"r9: a basket does not report the unwrap","file":"util/buy-basket.ts","from":"unwrapsLamports: Number(truth.unwrapped),","to":"unwrapsLamports: 0,","red":["wrapped SOL, basket: the quote says that 1 wrapped SOL will be turned","wrapped SOL, basket: the buy is refused until the review says the unwr","wrapped SOL, retry: the retry is refused until the review says the unw"]},
+  {"name":"r9: a sale does not report the unwrap","file":"util/sell.ts","from":"unwrapsLamports: Number(unwrapped),","to":"unwrapsLamports: 0,","red":["wrapped SOL, sale: the quote says that 1 wrapped SOL will be turned in","wrapped SOL, sale: the sale is refused until the review says the unwra"]},
+  {"name":"r9: a single buy does not report the unwrap","file":"util/buy.ts","from":"unwrapsLamports: Number(truth.unwrapped)","to":"unwrapsLamports: 0","red":["SOL buy: 1 wrapped SOL the wallet already held is not unwrapped withou","SOL buy: sent by the wallet, app killed, wallet with 1 wrapped SOL tha","wrapped SOL, single buy: the quote says that 1 wrapped SOL will be tur"]},
+  {"name":"r9: a sale locks every wallet on the phone","file":"util/sell-math.ts","from":"(owner === undefined || o.owner === owner) && ","to":"","red":["locks: one wallet with an unfinished sale does not stop another wallet","a sale in flight locks only the wallet that made it"]},
+  {"name":"r9: a sale check ignores whose sale it is","file":"util/sell.ts","from":"hasPendingSale(getSells(), mint, owner)","to":"hasPendingSale(getSells(), mint)","red":["locks: one wallet with an unfinished sale does not stop another wallet"]},
+  {"name":"r9: a sale forgets its start slot","file":"util/sell.ts","from":"          startSlot: prep.startSlot,\n","to":"","red":["sale: an expired sale is not sold again when the node has dropped the"]},
+  {"name":"r9: the wallet is asked what it supports without end","file":"util/buy-basket.ts","from":"const SUPPORT_ANSWER_MS = 15_000","to":"const SUPPORT_ANSWER_MS = 1e12","red":["approval time: a wallet that never answers the question what it suppor"]},
+  {"name":"r9: a single buy reads the blockhash before the wallet is opened for support","file":"util/buy.ts","edits":[{"from":"    const signOnly = typeof wallet.signTransactions === 'function' && (await walletSupport(wallet, owner)).mode === 'sign'\n","to":""},{"from":"    const latest = read.value\n","to":"    const latest = read.value\n    const signOnly = typeof wallet.signTransactions === 'function' && (await walletSupport(wallet, owner)).mode === 'sign'\n"}],"red":["approval time: a single buy reads its time limit after the wallet was"]},
+  {"name":"r9: a late signature is not noticed before sending a single buy","file":"util/buy.ts","from":"        expireLate(shelfStore, id, Number(await","to":"        void (shelfStore, id, Number(await","red":["explorer link: on the saved order, a bought leg is on chain, a leg the","approval time: a single buy signed after its limit is recorded expired"]},
+  {"name":"r9: a late single buy is sent anyway","file":"util/buy.ts","from":"if (shelfStore.all().find((o) => o.id === id)?.legs[0].status === 'expired')","to":"if (false)","red":["explorer link: on the saved order, a bought leg is on chain, a leg the","approval time: a single buy signed after its limit is recorded expired"]},
+  {"name":"r9: a review stamped far ahead is fresh","file":"util/buy-basket.ts","from":"return !(age <= maxAge && age >= -MAX_QUOTE_AHEAD_MS)","to":"return !(age <= maxAge)","red":["quote age: a retry review stamped an hour ahead of the phone clock, be","quote age: a basket review stamped an hour ahead of the phone clock, b","quote age: a single buy review stamped an hour ahead of the phone cloc"]},
+  {"name":"r9: the SOL price age counts by the phone date","file":"util/buy.ts","from":"asset.heardAt !== undefined ? performance.now() - asset.heardAt : Date.now() - served","to":"Date.now() - served","red":["SOL price: its age counts from when the answer arrived by a clock the"]},
+  {"name":"r9: a retry review uses the share size of the first try","file":"util/buy-basket.ts","from":"else specs.push({ ...specOfLeg(l), multiplier: multiplier! })","to":"else specs.push({ ...specOfLeg(l) })","red":["retry: a stock that split ten for one since the first try can still be"]},
+  {"name":"r9: a retry buys with the share size of the first try","file":"util/buy-basket.ts","from":"({ ...specOfLeg(p.l), multiplier: p.q.multiplier }))","to":"({ ...specOfLeg(p.l) }))","red":["retry: a stock that split ten for one since the first try can still be"]},
+  {"name":"r9: a retry review offers a leg the service says is not buyable","file":"util/buy-basket.ts","from":": !s.buyable\n        ? (s.reason","to":": false\n        ? (s.reason","red":["retry: a stock our service says cannot be bought (selling it back lose"]},
+  {"name":"r9: a retry review offers a different amount","file":"util/buy-basket.ts","from":": s.micros !== l.micros\n          ? 'The quote was for a different amount'","to":": false\n          ? 'The quote was for a different amount'","red":["retry: a service that answers for another amount than the leg was boug"]},
+  {"name":"r9: a retry review loses the round trip loss","file":"util/buy-basket.ts","from":"roundTripPct: served.get(p.spec.assetId)?.roundTripPct ?? null,","to":"roundTripPct: null,","red":["round trip loss the service reports today"]},
+  {"name":"r9: a SOL buy with a lot extra is taken as this one","file":"data-access/basket-orders.ts","from":"const MAX_SOL_EXTRA_LAMPORTS = 10_000_000n","to":"const MAX_SOL_EXTRA_LAMPORTS = 10_000_000_000n","red":["SOL buy: a purchase of the right size that spends 10000001 lamports on","SOL buy: a purchase of the right size that spends 1000000000 lamports"]},
+  {"name":"r9: a SOL buy with the usual extra is not found","file":"data-access/basket-orders.ts","from":"inMint === WSOL ? inAmount + MAX_SOL_EXTRA_LAMPORTS : inAmount","to":"inAmount","red":["kill sweep, single buy paid in SOL, sign-and-send, at every write: bou","kill sweep, single buy paid in SOL, sign-and-send, killed after the wa","SOL buy: sent by the wallet, app killed, wallet with no wrapped SOL: t"]},
+  {"name":"r9: the basket repeat takes any wallet","file":"util/order.ts","from":"(owner === undefined || o.owner === owner) && o.legs.some((l) => l.status === 'confirmed')","to":"o.legs.some((l) => l.status === 'confirmed')","red":["lastBasket with an owner repeats only that wallet's newest basket"]},
+  {"name":"r9: a quote does not read the share value of the stock","file":"util/buy.ts","from":"  if (asset?.decimals !== undefined) assertShareValue(base, { decimals: asset.decimals, multiplier: asset.multiplier ?? null, reference: asset.reference ?? null })\n","to":"","red":["SOL buy: a real-sized buy of a 140 dollar stock with a multiplier is b"]},
+  {"name":"r9: a buy does not read the share value again before the wallet is asked","file":"util/buy.ts","from":"    if (asset) assertShareValue(q, asset)\n","to":"","red":["reference: a single buy 6% above our own price is refused before the w"]},
+  {"name":"r9: the share value ignores the share multiplier","file":"util/buy.ts","from":"rawUiAmount(q.outAmount, asset.decimals), asset.multiplier)","to":"rawUiAmount(q.outAmount, asset.decimals), 1)","red":["a real-sized buy of a 140 dollar stock with a multiplier"]},
+  {"name":"r9: the share value reads the wrong decimals","file":"util/buy.ts","from":"rawUiAmount(q.outAmount, asset.decimals), asset.multiplier)","to":"rawUiAmount(q.outAmount, 6), asset.multiplier)","red":["SOL buy: a real-sized buy of a 140 dollar stock with a multiplier is b","reference: a single buy 6% above our own price is refused before the w"]},
+  {"name":"r9: a basket does not check the owner signature","file":"util/buy-basket.ts","from":"          assertSignedByOwner(wallet.account?.address, signed[i])\n","to":"","red":["signature: a basket whose owner signature is junk is not saved as sign","signature: a basket whose owner signature is other is not saved as sig","signature: a basket whose owner signature is none is not saved as sign"]},
+  {"name":"r9: a single buy does not check the owner signature","file":"util/buy.ts","from":"      assertSignedByOwner(wallet.account?.address, signed)\n","to":"","red":["signature: a single buy whose owner signature is junk is not saved and"]},
+  {"name":"r9: any signature at all passes the owner check","file":"util/buy-basket.ts","from":"ok = !!sig && ed25519.verify(sig, Uint8Array.from(tx.messageBytes), Uint8Array.from(getAddressEncoder().encode(address(owner as string))))","to":"ok = !!sig","red":["signature: a basket whose owner signature is junk is not saved as sign","signature: a basket whose owner signature is other is not saved as sig","signature: a single buy whose owner signature is junk is not saved and"]},
+  {"name":"r9: a slow wallet text is saved raw","file":"util/friendly-error.ts","from":"  if (SLOW.test(text)) return WALLET_SLOW\n","to":"","red":["saved words: a send that fails with slow text is saved on the leg as o","saved words: a status check that fails with raw wallet text is saved a","a wallet timeout, a refused transaction and a refused connection becom"]},
+  {"name":"r9: a refused transaction text is saved raw","file":"util/friendly-error.ts","from":"  if (REFUSED.test(text)) return NETWORK_REFUSED\n","to":"","red":["saved words: a send that fails with solana text is saved on the leg as","a wallet timeout, a refused transaction and a refused connection becom"]},
+  {"name":"r9: a refused wallet connection text is saved raw","file":"util/friendly-error.ts","from":"  if (DENIED.test(text)) return CONNECTION_REFUSED\n","to":"","red":["wallet words: a wallet that refuses the connection says so in one sent","a wallet timeout, a refused transaction and a refused connection becom"]},
+  {"name":"r9: a failed send is saved with the raw text","file":"data-access/basket-orders.ts","from":"send: (txBase64) => rawChain.send(txBase64).catch(plain),","to":"send: (txBase64) => rawChain.send(txBase64),","red":["saved words: a send that fails with solana text is saved on the leg as","saved words: a send that fails with slow text is saved on the leg as o"]},
+  {"name":"r9: a failed status check is saved with the raw text","file":"data-access/basket-orders.ts","from":"observe: (signature, since) => rawChain.observe(signature, since).catch(plain),","to":"observe: (signature, since) => rawChain.observe(signature, since),","red":["saved words: a status check that fails with raw wallet text is saved a"]},
+  {"name":"r9: leaving the wallet by timeout is not known as leaving","file":"util/buy-basket.ts","from":", 'CancellationException', 'TimeoutException', 'Timed out waiting for response']","to":"]","red":["wallet words: a wallet that signs and does not send, closed or timed o"]},
+  {"name":"r9: a wallet that stopped is shown with its raw text","file":"util/buy-basket.ts","from":"(plain === message(e) ? ': ' + plain :","to":"(true ? ': ' + message(e) :","red":["wallet words: a wallet that signs and sends and stops with raw text sa"]},
+  {"name":"r9: a wallet that will not connect is shown with its raw text","file":"util/buy-basket.ts","from":"throw new BasketError(plain === message(e) ? 'Could not read what your wallet supports: ' + plain : plain)","to":"throw new BasketError('Could not read what your wallet supports: ' + message(e))","red":["wallet words: a wallet that refuses the connection says so in one sent"]},
+  {"name":"r9: a leg the chain rejected has no sign of being seen","file":"util/order.ts","from":"          seen: true,\n          updatedAt: now,\n        }","to":"          updatedAt: now,\n        }","red":["explorer link: only a leg a node has reported on has a page; one that"]},
+  {"name":"r9: a leg a node reported as processed has no sign of being seen","file":"util/order.ts","from":"return { ...leg, status: 'sent', misses: 0, seen: true, updatedAt: now }","to":"return { ...leg, status: 'sent', misses: 0, updatedAt: now }","red":["explorer link: only a leg a node has reported on has a page; one that"]},
+  {"name":"r9: every leg with a signature has an explorer page","file":"util/order.ts","from":"!!l.signature && (l.status === 'confirmed' || l.seen === true)","to":"!!l.signature","red":["explorer link: on the saved order, a bought leg is on chain, a leg the","explorer link: only a leg a node has reported on has a page; one that"]},
 ]
 
 function run(mutation) {
@@ -158,11 +214,23 @@ function run(mutation) {
   return { red, out }
 }
 
+if (globalThis.process.argv[2] === '--check') {
+  const sources = readdirSync(path.join(repo, 'src'), { recursive: true }).filter((f) => /\.tsx?$/.test(f)).map((f) => path.join(repo, 'src', f))
+  let off = 0
+  for (const m of MUTATIONS) {
+    const hit = sources.filter((f) => f.endsWith('/' + m.file))
+    const wrong = hit.flatMap((f) => (m.edits ?? [m]).filter(({ from }) => readFileSync(f, 'utf8').split(from).length !== 2).map(() => f))
+    if (!hit.length || wrong.length) { console.log('OFF  ' + m.name + '  ' + (hit.length ? wrong.join(' ') : 'no file ' + m.file)); off++ }
+  }
+  console.log(MUTATIONS.length + ' mutations, ' + off + ' off the source')
+  globalThis.process.exit(off ? 1 : 0)
+}
 const filter = globalThis.process.argv[2]
 const base = run(null)
 console.log('baseline: ' + base.red.size + ' red (known bugs and gaps)')
 let bad = 0
-for (const m of MUTATIONS.filter((x) => !filter || x.name.includes(filter))) {
+const [shard, shards] = (globalThis.process.env.MUTATE_SHARD ?? '0/1').split('/').map(Number)
+for (const m of MUTATIONS.filter((x, i) => (!filter || x.name.includes(filter)) && i % shards === shard)) {
   const { red, out } = run(m)
   if (/MUTATION-NO-MATCH/.test(out) || !out.includes('MUTATION-APPLIED')) {
     console.log('NOT APPLIED  ' + m.name)

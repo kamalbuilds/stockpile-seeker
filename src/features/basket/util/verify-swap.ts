@@ -603,6 +603,15 @@ const sameBytes = (a: Uint8Array, b: ArrayLike<number>, from: number, to: number
 }
 const allZero = (d: Uint8Array, from: number, to: number) => d.slice(from, to).every((b) => b === 0)
 
+// Where the wallet's address sits in an account's data: a stake, vote, mint or multisig account names the wallet as its authority there.
+function authorityAt(s: Snap | null | undefined, ownerBytes: Uint8Array): number[] {
+  const at: number[] = []
+  if (s)
+    for (let i = 0; i + 32 <= s.data.length; i++)
+      if (s.data[i] === ownerBytes[0] && sameBytes(s.data, ownerBytes, i, i + 32, 0)) at.push(i)
+  return at
+}
+
 // A token account that belongs to the owner, or null for anything else (missing, not a token account, someone else's).
 const ownedToken = (s: Snap | null, ownerBytes: Uint8Array) =>
   s && (s.owner === TOKEN || s.owner === TOKEN_2022) && s.data.length >= 165 && sameBytes(s.data, ownerBytes, 32, 64, 0)
@@ -648,6 +657,11 @@ export function assertGroundTruth(g: GroundTruth): { received: bigint; rent: big
     }
     const pt = ownedToken(p!, ownerBytes)
     const qt = ownedToken(q!, ownerBytes)
+    if (p && !pt) {
+      const at = authorityAt(p, ownerBytes)
+      if (at.length && (!q || q.owner !== p.owner || q.lamports < p.lamports || at.some((o) => !sameBytes(q.data, ownerBytes, o, o + 32, 0))))
+        bad('it takes SOL or control from an account your wallet controls: ' + key)
+    }
     if (!pt && !qt) continue
     const mint = (pt ?? qt)!.mint
     if (pt) {
@@ -708,7 +722,7 @@ const safeJson = (v: unknown) => JSON.stringify(v, (_, x) => (typeof x === 'bigi
 const shown = (raw: bigint, decimals: number) => String(Number(raw) / 10 ** decimals)
 
 // Before anything is simulated: the wallet must hold the dollars (or SOL) the swap spends and the SOL for the network fee.
-function assertFunds(x: { owner: string; inMint?: string }, v: VerifiedSwap, pre: (Snap | null)[]) {
+function assertFunds(x: { owner: string; inMint?: string }, v: VerifiedSwap, pre: (Snap | null)[], rentFloor: bigint) {
   const ownerBytes = enc.encode(address(x.owner)) as Uint8Array
   const inMint = x.inMint ?? USDC
   if (inMint !== USDC && inMint !== WSOL) return
@@ -719,7 +733,7 @@ function assertFunds(x: { owner: string; inMint?: string }, v: VerifiedSwap, pre
     const t = ownedToken(s, ownerBytes)
     if (t && t.mint === inMint) held += t.amount
   })
-  const fee = BASE_FEE_LAMPORTS + BigInt(v.priorityLamports)
+  const fee = BASE_FEE_LAMPORTS + BigInt(v.priorityLamports) + rentFloor
   if (inMint === WSOL) {
     if (sol < v.inAmount + fee)
       throw new NotEnough(`Not enough SOL: this needs ${shown(v.inAmount + fee, 9)} SOL and your wallet holds ${shown(sol, 9)} SOL.`)
@@ -727,7 +741,7 @@ function assertFunds(x: { owner: string; inMint?: string }, v: VerifiedSwap, pre
   }
   if (held < v.inAmount)
     throw new NotEnough(`Not enough USDC: this needs ${shown(v.inAmount, 6)} USDC and your wallet holds ${shown(held, 6)} USDC.`)
-  if (sol < fee) throw new NotEnough(`Not enough SOL for the network fee: this needs ${shown(fee, 9)} SOL and your wallet holds ${shown(sol, 9)} SOL.`)
+  if (sol < fee) throw new NotEnough(`Not enough SOL for the network fee and new accounts: this needs ${shown(fee, 9)} SOL and your wallet holds ${shown(sol, 9)} SOL.`)
 }
 
 // Simulates the exact bytes about to be signed and checks the owner's balances before and after.
@@ -749,7 +763,12 @@ export async function checkGroundTruth(
     const ownerBytes = enc.encode(address(x.owner)) as Uint8Array
     const mine = before.value.map((a, i) => a === null || keys[i] === x.owner || !!ownedToken(fromJson(a as never), ownerBytes))
     const watched = (rows: typeof before.value) => safeJson(rows.filter((_, i) => mine[i]))
-    assertFunds(x, v, before.value.map((a) => (a === null ? null : fromJson(a as never))))
+    const opened = v.ataCreates.filter((a) => before.value[keys.indexOf(a)] === null).length
+    const floor = opened
+      ? await x.rpc.getMinimumBalanceForRentExemption(165n).send({ abortSignal: abortSignal() }).catch(() => null)
+      : 0n
+    if (floor === null || BigInt(floor) < 0n) bad('the rent for a new account could not be read')
+    assertFunds(x, v, before.value.map((a) => (a === null ? null : fromJson(a as never))), BigInt(floor!) * BigInt(opened))
     const simulate = () =>
       x.rpc
         .simulateTransaction(x.txBase64 as Base64EncodedWireTransaction, {
@@ -841,5 +860,5 @@ export function assertNearReference(pricePerShare: number, reference: number | n
     throw new SwapVerifyError('The price of this swap could not be worked out, so nothing was sent.')
   const gap = (pricePerShare / reference! - 1) * 100
   if (pricePerShare * 100 > reference! * (100 + MAX_REFERENCE_GAP_PCT))
-    throw new SwapVerifyError('The quote is ' + gap.toFixed(1) + '% above the reference price, so nothing was sent.')
+    throw new SwapVerifyError('The quote is ' + gap.toFixed(1) + '% above the reference price ($' + pricePerShare.toFixed(2) + ' a share against $' + reference!.toFixed(2) + '), so nothing was sent.')
 }

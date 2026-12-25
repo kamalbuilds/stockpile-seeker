@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import {
   adoptSignatures,
+  declineMatches,
   broadcast,
   releaseIntents,
   canRetry,
@@ -14,6 +15,7 @@ import {
   EXPIRY_GAP_MS,
   lastBasket,
   lockedAssets,
+  onChain,
   OrderError,
   RELEASE_AFTER_MS,
   resolveUnknown,
@@ -372,6 +374,23 @@ test('releasing intents frees a declined leg for retry and never touches a leg t
   assert.equal(store.all()[0].legs[0].status, 'sent')
 })
 
+test('explorer link: only a leg a node has reported on has a page; one that expired unseen, or was never sent, has none', () => {
+  const miss = { status: null, blockHeight: 200, searched: true }
+  let never = leg('a', 's1', 150)
+  for (let i = 0; i < 5; i++) never = judge(never, miss, 1000 + i * EXPIRY_GAP_MS)
+  assert.equal(never.status, 'expired')
+  assert.equal(onChain(never), false)
+  const seenOnce = judge(leg('b', 's2', 150), { status: { err: null, confirmation: 'processed' }, blockHeight: 1 }, 1)
+  let dropped = seenOnce
+  for (let i = 0; i < 5; i++) dropped = judge(dropped, miss, 1000 + i * EXPIRY_GAP_MS)
+  assert.equal(dropped.status, 'expired')
+  assert.equal(onChain(dropped), true)
+  assert.equal(onChain(judge(leg('c', 's3', 150), { status: { err: null, confirmation: 'confirmed' }, blockHeight: 1 }, 1)), true)
+  assert.equal(onChain(judge(leg('d', 's4', 150), { status: { err: { InstructionError: [0, 'Custom'] }, confirmation: 'confirmed' }, blockHeight: 1 }, 1)), true)
+  assert.equal(onChain(leg('e', 's5', 150)), false)
+  assert.equal(onChain({ ...leg('f', '', 150), status: 'failed' }), false)
+})
+
 test('judge: confirmed and failed are final, processed counts as sent, an on-chain error fails, failed and expired can retry', () => {
   const done = { ...leg('a', 's1', 150), status: 'confirmed' }
   assert.equal(judge(done, { status: null, blockHeight: 999 }, 1), done)
@@ -406,6 +425,13 @@ test('lastBasket is the confirmed legs of the newest order that bought something
   assert.deepEqual(lastBasket([o1, o2, o3]), [{ assetId: 'b', micros: 3_000_000 }])
   assert.deepEqual(lastBasket([o3]), [])
   assert.deepEqual(lastBasket([]), [])
+})
+
+test('lastBasket with an owner repeats only that wallet\'s newest basket', () => {
+  const mine = { ...order('o1', [{ ...leg('a', 's1', 1), status: 'confirmed' }]), owner: 'w1', createdAt: 1 }
+  const other = { ...order('o2', [{ ...leg('b', 's2', 1, 3_000_000), status: 'confirmed' }]), owner: 'w2', createdAt: 2 }
+  assert.deepEqual(lastBasket([mine, other], 'w1'), [{ assetId: 'a', micros: lastBasket([mine], 'w1')[0].micros }])
+  assert.deepEqual(lastBasket([mine, other], 'w3'), [])
 })
 
 test('A1: an on-chain error full of BigInt is recorded as failed, not lost', () => {
@@ -549,6 +575,33 @@ test('unknown leg: two candidates are never guessed, and signatures already in a
   w.hist = ['sB', 'x2']
   assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', false, w.clock), 'adopted')
   assert.equal(store.all()[0].legs[0].signature, 'x2')
+})
+
+test('unknown leg: matches the person declined are never offered again, also after the leg is released and retried', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(store, order('o1', [unknownLeg(0)]))
+  w.hist = ['x1', 'x2']
+  assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', false, w.clock), 'ambiguous')
+  declineMatches(store, 'o1', 'a', w.clock)
+  w.t = RELEASE_AFTER_MS
+  assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', true, w.clock), 'released')
+  restartLegs(store, 'o1', [unknownLeg(w.t)])
+  const l = store.all()[0].legs[0]
+  assert.deepEqual([l.declined, l.released], [['x1', 'x2'], true])
+  assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', false, w.clock), 'waiting')
+})
+
+test('unknown leg: a leg with possible matches whose own signature then shows on chain keeps no matches', async () => {
+  const w = world()
+  const store = memStore()
+  startOrder(store, order('o1', [unknownLeg(0)]))
+  const o = store.all()[0]
+  store.save({ ...o, legs: [{ ...o.legs[0], signature: 'sW', walletSent: true, candidates: ['x1', 'x2'] }] })
+  w.landed.set('sW', { err: null })
+  assert.equal(await resolveUnknown(store, w.chain, 'o1', 'a', false, w.clock), 'adopted')
+  const l = store.all()[0].legs[0]
+  assert.deepEqual([l.status, l.candidates], ['confirmed', undefined])
 })
 
 test('unknown leg: nothing found waits 600000 ms, then needs the user, then releases', async () => {

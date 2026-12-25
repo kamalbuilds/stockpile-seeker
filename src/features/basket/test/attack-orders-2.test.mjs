@@ -156,7 +156,7 @@ test('N6: a listed transaction that could not be read is kept for the person to 
   assert.deepEqual(leg('aapl').candidates, [signature])
   assert.equal(leg('aapl').status, 'sent', 'the leg is still locked')
   assert.equal(await resolve(true), 'released', 'the person has seen it and says none of them')
-  assert.deepEqual(leg('aapl').prevSignatures, [signature])
+  assert.deepEqual(leg('aapl').declined, [signature], 'kept apart from the leg\'s own signatures, so it is never taken as this purchase')
 })
 
 test('N7: a signature the app cannot match is never given to a company by position', async () => {

@@ -3,6 +3,7 @@ import { isSolanaError, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_UNSUPPORTED_TRANSAC
 import { atom } from 'nanostores'
 import { createMMKV } from 'react-native-mmkv'
 
+import { friendlyError } from '@/features/shell/util/friendly-error'
 import { mainnetRpc } from '@/features/wallet/data-access/mainnet-rpc'
 
 import { resume, settle, trackStore, type Chain, type Order, type OrderStore, type SettleOptions } from '../util/order'
@@ -59,7 +60,7 @@ export const orderStore: OrderStore = {
   },
 }
 
-export const chain: Chain = {
+const rawChain: Chain = {
   async send(txBase64) {
     await mainnetRpc
       .sendTransaction(txBase64 as Parameters<typeof mainnetRpc.sendTransaction>[0], {
@@ -158,6 +159,16 @@ export const chain: Chain = {
     }
     return { found, unreadable }
   },
+}
+
+// A failure that is saved on a leg is saved in plain words: no exception name, error code or link ever reaches a stored order.
+const plain = (e: unknown): never => {
+  throw new Error(friendlyError(e))
+}
+export const chain: Chain = {
+  ...rawChain,
+  send: (txBase64) => rawChain.send(txBase64).catch(plain),
+  observe: (signature, since) => rawChain.observe(signature, since).catch(plain),
 }
 
 trackStore(orderStore)

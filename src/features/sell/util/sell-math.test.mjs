@@ -139,3 +139,9 @@ test('a sale in flight is found by mint, a finished one is not', () => {
   assert.equal(hasPendingSale([o('B', 'sent')], 'A'), false)
   assert.equal(hasPendingSale([], 'A'), false)
 })
+
+test('a sale in flight locks only the wallet that made it', () => {
+  const o = (owner, mint, status) => ({ owner, legs: [{ mint, status }] })
+  assert.equal(hasPendingSale([o('w1', 'A', 'sent')], 'A', 'w1'), true)
+  assert.equal(hasPendingSale([o('w1', 'A', 'sent')], 'A', 'w2'), false)
+})

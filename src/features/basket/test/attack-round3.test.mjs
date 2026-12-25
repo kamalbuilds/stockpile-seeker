@@ -168,7 +168,7 @@ test('week lock: a second wallet on the same phone can buy the same company in t
   assert.equal(landings(ctx, 'aapl'), 2)
 })
 
-test('week lock: a purchase by a second wallet does not take away the first wallet\'s Retry', async () => {
+test("week lock: a purchase by a second wallet does not take away the first wallet's Retry", async () => {
   const ctx = await setup({ habits: ONE, worldTweaks: (w) => (w.cfg('aapl').fate = 'fail') })
   const a = await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
   await ctx.app.orders.settleOrder(a.order.id)
@@ -241,66 +241,86 @@ async function finish(ctx) {
 }
 for (const [mode, caps] of [['sign-only', SIGN(1)], ['sign-and-send', SEND(1)]]) {
   for (const where of ['write', 'before a call', 'after a call'])
-    test('kill sweep, ' + mode + ', at every ' + where + ': each company is bought exactly once in the end', async () => {
-      let n = 1
-      for (; n < 400; n++) {
-        const ctx = await setup({ habits: TWO, wallet: { caps } })
-        const q = await quote(ctx)
-        let seen = 0
-        disk.set = (k, v) => {
-          if (proc.dead) return disk
-          Map.prototype.set.call(disk, k, v)
-          if (where === 'write' && k === 'basket:orders' && ++seen === n) kill()
-          return disk
+    test(
+      'kill sweep, ' + mode + ', at every ' + where + ': each company is bought exactly once in the end',
+      async () => {
+        let n = 1
+        for (; n < 400; n++) {
+          const ctx = await setup({ habits: TWO, wallet: { caps } })
+          const q = await quote(ctx)
+          let seen = 0
+          disk.set = (k, v) => {
+            if (proc.dead) return disk
+            Map.prototype.set.call(disk, k, v)
+            if (where === 'write' && k === 'basket:orders' && ++seen === n) kill()
+            return disk
+          }
+          if (where !== 'write') ctx.world.killOn(() => ++seen === n, where.split(' ')[0])
+          let done = false
+          ctx.app.buy
+            .buyBasket(q, ctx.wallet)
+            .then((r) => ctx.app.orders.settleOrder(r.order.id))
+            .then(
+              () => (done = true),
+              () => (done = true),
+            )
+          await until(() => proc.dead || done, 'killed or finished')
+          const dead = proc.dead
+          delete disk.set
+          ctx.world.traps.length = 0
+          if (!dead) break
+          await finish(ctx)
+          assert.deepEqual([landings(ctx, 'nflx'), landings(ctx, 'aapl')], [1, 1], 'killed at ' + where + ' ' + n)
+          assert.deepEqual(legStates(), { nflx: 'confirmed', aapl: 'confirmed' }, 'killed at ' + where + ' ' + n)
         }
-        if (where !== 'write') ctx.world.killOn(() => ++seen === n, where.split(' ')[0])
-        let done = false
-        ctx.app.buy.buyBasket(q, ctx.wallet).then((r) => ctx.app.orders.settleOrder(r.order.id)).then(() => (done = true), () => (done = true))
-        await until(() => proc.dead || done, 'killed or finished')
-        const dead = proc.dead
-        delete disk.set
-        ctx.world.traps.length = 0
-        if (!dead) break
-        await finish(ctx)
-        assert.deepEqual([landings(ctx, 'nflx'), landings(ctx, 'aapl')], [1, 1], 'killed at ' + where + ' ' + n)
-        assert.deepEqual(legStates(), { nflx: 'confirmed', aapl: 'confirmed' }, 'killed at ' + where + ' ' + n)
-      }
-      assert.ok(n > 4 && n < 400, 'kill points tried: ' + (n - 1))
-      console.log('kill points, ' + mode + ', ' + where + ': ' + (n - 1))
-    })
+        assert.ok(n > 4 && n < 400, 'kill points tried: ' + (n - 1))
+        console.log('kill points, ' + mode + ', ' + where + ': ' + (n - 1))
+      },
+    )
 }
 
 // The same sweep for Retry, single buys and sales: killed at every disk write and just before and after every network call, then opened again.
 // make() gives a fresh app with the work ready, start(ctx) does it, recover(ctx) is what the person and the app do after the restart, end(ctx) checks the result.
 function killSweep(name, key, { make, start, recover, end, walletKill }) {
   for (const where of ['write', 'before a call', 'after a call', ...(walletKill ? ['the wallet has sent'] : [])])
-    test('kill sweep, ' + name + ', ' + (where === 'the wallet has sent' ? 'killed after ' : 'at every ') + where + ': bought or sold exactly once in the end, nothing landed is lost', async () => {
-      let n = 1
-      for (; n < 400; n++) {
-        const ctx = await make()
-        let seen = 0
-        disk.set = (k, v) => {
-          if (proc.dead) return disk
-          Map.prototype.set.call(disk, k, v)
-          if (where === 'write' && k === key && ++seen === n) kill()
-          return disk
+    test(
+      'kill sweep, ' +
+        name +
+        ', ' +
+        (where === 'the wallet has sent' ? 'killed after ' : 'at every ') +
+        where +
+        ': bought or sold exactly once in the end, nothing landed is lost',
+      async () => {
+        let n = 1
+        for (; n < 400; n++) {
+          const ctx = await make()
+          let seen = 0
+          disk.set = (k, v) => {
+            if (proc.dead) return disk
+            Map.prototype.set.call(disk, k, v)
+            if (where === 'write' && k === key && ++seen === n) kill()
+            return disk
+          }
+          if (where === 'the wallet has sent') {
+            if (n === 1) walletKill(ctx)
+          } else if (where !== 'write') ctx.world.killOn(() => ++seen === n, where.split(' ')[0])
+          let done = false
+          start(ctx).then(
+            () => (done = true),
+            () => (done = true),
+          )
+          await until(() => proc.dead || done, 'killed or finished')
+          const dead = proc.dead
+          delete disk.set
+          ctx.world.traps.length = 0
+          if (!dead) break
+          await recover(ctx)
+          end(ctx, 'killed at ' + where + ' ' + n)
         }
-        if (where === 'the wallet has sent') {
-          if (n === 1) walletKill(ctx)
-        } else if (where !== 'write') ctx.world.killOn(() => ++seen === n, where.split(' ')[0])
-        let done = false
-        start(ctx).then(() => (done = true), () => (done = true))
-        await until(() => proc.dead || done, 'killed or finished')
-        const dead = proc.dead
-        delete disk.set
-        ctx.world.traps.length = 0
-        if (!dead) break
-        await recover(ctx)
-        end(ctx, 'killed at ' + where + ' ' + n)
-      }
-      assert.ok(n > (where === 'the wallet has sent' ? 1 : 2) && n < 400, 'kill points tried: ' + (n - 1))
-      console.log('kill points, ' + name + ', ' + where + ': ' + (n - 1))
-    })
+        assert.ok(n > (where === 'the wallet has sent' ? 1 : 2) && n < 400, 'kill points tried: ' + (n - 1))
+        console.log('kill points, ' + name + ', ' + where + ': ' + (n - 1))
+      },
+    )
 }
 const releaseIntents = async (ctx, store, orders) => {
   clock.now += 11 * MIN
@@ -430,7 +450,7 @@ test('recover: one leg with two possible matches does not stop the Retry of the 
   assert.equal(landings(ctx, 'nflx'), 1)
 })
 
-test('unknown leg: two possible matches still have a way out after a day and the person\'s own answer', async () => {
+test("unknown leg: two possible matches still have a way out after a day and the person's own answer", async () => {
   const { ctx, mint, resolve } = await unknownLeg()
   await ledger(ctx, mint, ['one', 'two'].map((sig) => ({ sig, slot: ctx.world.height, spent: 5_000_000, gained: 5_000_000 })))
   clock.now += DAY
@@ -565,7 +585,7 @@ const tokenAcct = (mint, owner, amount, program, lamports = RENT) => {
   return acct(lamports, program, d)
 }
 const { WRITABLE: W, WRITABLE_SIGNER: WS, READONLY: RO } = kit.AccountRole
-const LAMPORTS_PER_MICRO = 5 // SOL at 200 dollars
+const LAMPORTS_PER_MICRO = 5 // SOL at 200 dollars, a share at 100 dollars
 
 // Jupiter for SOL buys: wrap, swap, close, as it builds them. opts: solTimes (the USDC to SOL quote is this many times too high), payTimes (the stock
 // quote then pays out this many times too little), wrapped (wrapped SOL the wallet already holds; Jupiter closes that account at the end), drain, spent.
@@ -590,10 +610,36 @@ async function solMarket(ctx, opts = {}) {
       ata(outAta, mint, TOKEN22),
       {
         programAddress: JUP,
-        data: cat([0xe5, 0x17, 0xcb, 0x97, 0x7a, 0xe3, 0xad, 0x2a], le(1, 4), [0, 100, 0, 1], le(q.inAmount, 8), le(q.outAmount, 8), le(100, 2), [0]),
-        accounts: [[TOKEN, RO], [owner, WS], [wsolAta, W], [outAta, W], [JUP, RO], [mint, RO], [JUP, RO], [world.mintOf('msft'), RO], [JUP, RO]],
+        data: cat(
+          [0xe5, 0x17, 0xcb, 0x97, 0x7a, 0xe3, 0xad, 0x2a],
+          le(1, 4),
+          [0, 100, 0, 1],
+          le(q.inAmount, 8),
+          le(q.outAmount, 8),
+          le(100, 2),
+          [0],
+        ),
+        accounts: [
+          [TOKEN, RO],
+          [owner, WS],
+          [wsolAta, W],
+          [outAta, W],
+          [JUP, RO],
+          [mint, RO],
+          [JUP, RO],
+          [world.mintOf('msft'), RO],
+          [JUP, RO],
+        ],
       },
-      { programAddress: TOKEN, data: Uint8Array.from([9]), accounts: [[wsolAta, W], [owner, W], [owner, WS]] },
+      {
+        programAddress: TOKEN,
+        data: Uint8Array.from([9]),
+        accounts: [
+          [wsolAta, W],
+          [owner, W],
+          [owner, WS],
+        ],
+      },
     ].map((ix) => ({ ...ix, accounts: (ix.accounts ?? []).map(([address, role]) => ({ address, role })) }))
     const blockhash = kit.getBase58Decoder().decode(Uint8Array.from({ length: 32 }, (_, i) => (i === 0 ? ++world.swapCount : i * 3 + 1)))
     const lastValidBlockHeight = world.height + 150
@@ -621,9 +667,19 @@ async function solMarket(ctx, opts = {}) {
     const u = new URL(String(url))
     if (u.pathname.endsWith('/quote')) {
       const { inputMint, outputMint, amount } = Object.fromEntries(u.searchParams)
-      const answer = (out) => reply({ inputMint, outputMint, inAmount: amount, outAmount: String(Math.floor(out)), priceImpactPct: '0.001', routePlan: [{ swapInfo: { label: 'Pool', inputMint, outputMint } }] })
-      if (outputMint === WSOL) return answer(Number(amount) * LAMPORTS_PER_MICRO * (opts.solTimes ?? 1))
-      if (inputMint === WSOL && outputMint === mint) return answer(Number(amount) / LAMPORTS_PER_MICRO / (opts.payTimes ?? 1))
+      const answer = (out) =>
+        reply({
+          inputMint,
+          outputMint,
+          inAmount: amount,
+          outAmount: String(Math.floor(out)),
+          priceImpactPct: '0.001',
+          routePlan: [{ swapInfo: { label: 'Pool', inputMint, outputMint } }],
+        })
+      if (outputMint === WSOL)
+        return answer(Number(amount) * (opts.lamportsPerMicro ?? LAMPORTS_PER_MICRO) * (opts.solTimes ?? 1))
+      if (inputMint === WSOL && outputMint === mint)
+        return answer((Number(amount) * (opts.rawPerLamport ?? 1 / LAMPORTS_PER_MICRO)) / (opts.payTimes ?? 1))
     }
     if (u.pathname.endsWith('/swap')) {
       const { quoteResponse } = JSON.parse(init.body)
@@ -683,6 +739,35 @@ test('basket price: a stock price dated 10 minutes ahead of the service clock is
   assert.ok((await quote(near)).legs.some((l) => l.assetId === 'aapl'))
 })
 
+// SOL 60.5 dollars, a share 140 dollars, multiplier 1.0028, 8 decimals: one dollar is 16528925 lamports and 712,000 raw units.
+test('SOL buy: a real-sized buy of a 140 dollar stock with a multiplier is bought, and the same buy at a 100 times worse stock quote is refused when it is quoted, with both prices in the refusal', async () => {
+  for (const multiplier of [1.0028, 10]) {
+    const NVDA = {
+      name: 'Nvidia',
+      symbol: 'NVDAx',
+      decimals: 8,
+      multiplier,
+      reference: 140.83,
+      servedAt: Date.now(),
+      solReference: { price: 60.5, source: 'coingecko', at: new Date(Date.now() - 60_000).toISOString() },
+    }
+    const rawPerLamport = 60.5 / 140.83 / 10 / multiplier
+    const lamportsPerMicro = 1000 / 60.5
+    for (const [times, outcome] of [
+      [1, 'bought'],
+      [100, /9\d\d\d\.\d% above the reference price \(\$1\d\d\d\d\.\d\d a share against \$140\.83\)/],
+    ]) {
+      const ctx = await setup()
+      const { owner, mint } = await solMarket(ctx, { lamportsPerMicro, rawPerLamport, payTimes: times })
+      const { quoteBuy, executeBuy } = await shelf(ctx)
+      if (outcome === 'bought')
+        assert.ok(await executeBuy(ctx.wallet, owner, await quoteBuy(1, 'SOL', mint, owner, NVDA), NVDA))
+      else await assert.rejects(quoteBuy(1, 'SOL', mint, owner, NVDA), outcome)
+      assert.equal(ctx.wallet.calls.sign.length, outcome === 'bought' ? 1 : 0)
+    }
+  }
+})
+
 test('SOL buy: USDC does not need an independent SOL price', async () => {
   const ctx = await setup()
   const owner = ctx.wallet.account.address
@@ -699,14 +784,17 @@ test('SOL buy: 4 percent from the independent SOL price is allowed and 5 minutes
   assert.ok(await executeBuy(ctx.wallet, owner, await quoteBuy(2, 'SOL', mint, owner, asset), asset))
 })
 
-test('SOL buy: a wallet one lamport short of the amount plus the network fee is refused with the exact sums before any simulation, and the exact sum is allowed', async () => {
+test('SOL buy: a wallet one lamport short of the amount, the network fee and the rent of the two accounts it opens is refused with the exact sums before any simulation, and the exact sum is allowed', async () => {
   const ctx = await setup()
   const { owner, mint } = await solMarket(ctx)
   const { quoteBuy } = await shelf(ctx)
-  ctx.world.lamports = 10_005_089
-  await assert.rejects(quoteBuy(2, 'SOL', mint, owner), /Not enough SOL: this needs 0\.01000509 SOL and your wallet holds 0\.010005089 SOL\.$/)
+  ctx.world.lamports = 14_083_649
+  await assert.rejects(
+    quoteBuy(2, 'SOL', mint, owner),
+    /Not enough SOL: this needs 0\.01408365 SOL and your wallet holds 0\.014083649 SOL\.$/,
+  )
   assert.equal(ctx.world.calls.filter((c) => c.name === 'simulateTransaction').length, 0)
-  ctx.world.lamports = 10_005_090
+  ctx.world.lamports = 14_083_650
   assert.ok(await quoteBuy(2, 'SOL', mint, owner))
 })
 
@@ -764,6 +852,42 @@ test('SOL buy: a purchase sixteen times bigger is not taken as this 10 cent purc
   await (await shelf(ctx)).resumeShelfBuys()
   assert.equal(shelfLegs()[0].signature, '')
 })
+
+// A match may spend the amount asked plus 0.01 SOL of fees and rent, and not a lamport more.
+for (const [extra, found] of [
+  [10_000_000n, true],
+  [10_000_001n, false],
+  [1_000_000_000n, false],
+])
+  test(
+    'SOL buy: a purchase of the right size that spends ' +
+      extra +
+      ' lamports on top is ' +
+      (found ? 'taken' : 'not taken') +
+      ' as this one',
+    async () => {
+      const ctx = await setup()
+      const { owner, mint } = await solMarket(ctx)
+      const { quoteBuy, executeBuy } = await shelf(ctx)
+      let open = false
+      const wallet = { chain: 'solana:mainnet', signAndSendTransaction: () => ((open = true), new Promise(() => {})) }
+      const q = await quoteBuy(0.1, 'SOL', mint, owner)
+      executeBuy(wallet, owner, q, WITH_SOL()).catch(() => {})
+      await until(() => open, 'wallet open')
+      await restart(ctx)
+      const spent = BigInt(q.inAmount) + extra
+      await ledger(ctx, mint, [
+        {
+          sig: 'on-top',
+          slot: ctx.world.height,
+          gained: Number(q.outAmount),
+          meta: { preBalances: [5_000_000_000], postBalances: [5_000_000_000 - Number(spent)] },
+        },
+      ])
+      await (await shelf(ctx)).resumeShelfBuys()
+      assert.equal(shelfLegs()[0].signature === 'on-top', found)
+    },
+  )
 
 // ---------- 8. a sale spends exactly the amount shown ----------
 
@@ -879,7 +1003,7 @@ test('single buy: a resident of a blocked country does not reach the wallet', as
   assert.equal(ctx.wallet.calls.sign.length, 0)
 })
 
-test('single buy: one wallet\'s unfinished purchase does not block another wallet', async () => {
+test("single buy: one wallet's unfinished purchase does not block another wallet", async () => {
   const ctx = await setup({ worldTweaks: (w) => (w.cfg('aapl').fate = 'processed') })
   const { quoteBuy, executeBuy } = await shelf(ctx)
   const buy = async (w) => executeBuy(w, w.account.address, await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), w.account.address), APPLE)

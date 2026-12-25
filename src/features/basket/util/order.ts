@@ -29,6 +29,12 @@ export interface OrderLeg {
   rentLamports?: number
   // Transactions in the wallet that may be this leg's purchase (more than one, or one that could not be read). The leg holds its company until the person picks one or says none of them.
   candidates?: string[]
+  // Transactions the person said are not this leg's purchase: never offered or adopted for it again.
+  declined?: string[]
+  // The person confirmed that nothing of this leg's earlier try reached their wallet: the record stays, so a late landing is still found.
+  released?: boolean
+  // True once a node has reported a status for this signature. A leg that expired without it has no page on any explorer: screens show the link only when onChain(leg) is true.
+  seen?: boolean
   // The wallet sent this transaction and may have replaced its blockhash, so the saved expiry proves nothing and the leg never expires by itself.
   walletSent?: boolean
   attempt: number
@@ -133,14 +139,17 @@ export function lockedAssets(orders: Order[], week: string, owner: string): Set<
 }
 
 // The confirmed legs of the newest order that bought anything: what "same as last time" repeats.
-export function lastBasket(orders: Order[]): { assetId: string; micros: number }[] {
+// With an owner, only that wallet's orders count: "same as last time" never repeats another wallet's basket.
+export function lastBasket(orders: Order[], owner?: string): { assetId: string; micros: number }[] {
   const bought = orders
-    .filter((o) => o.legs.some((l) => l.status === 'confirmed'))
+    .filter((o) => (owner === undefined || o.owner === owner) && o.legs.some((l) => l.status === 'confirmed'))
     .sort((a, b) => b.createdAt - a.createdAt)[0]
   return bought
     ? bought.legs.filter((l) => l.status === 'confirmed').map((l) => ({ assetId: l.assetId, micros: l.micros }))
     : []
 }
+
+export const onChain = (l: OrderLeg) => !!l.signature && (l.status === 'confirmed' || l.seen === true)
 
 export function judge(leg: OrderLeg, obs: Observation, now: number): OrderLeg {
   if (leg.status === 'confirmed' || leg.status === 'failed') return leg
@@ -153,11 +162,12 @@ export function judge(leg: OrderLeg, obs: Observation, now: number): OrderLeg {
           status: 'failed',
           misses: 0,
           error: 'Rejected on chain: ' + encodeErr(st.err).slice(0, 120),
+          seen: true,
           updatedAt: now,
         }
-      return { ...leg, status: 'confirmed', misses: 0, error: null, updatedAt: now }
+      return { ...leg, status: 'confirmed', misses: 0, error: null, seen: true, updatedAt: now }
     }
-    return { ...leg, status: 'sent', misses: 0, updatedAt: now }
+    return { ...leg, status: 'sent', misses: 0, seen: true, updatedAt: now }
   }
   if (!leg.walletSent && obs.searched && obs.blockHeight > leg.lastValidBlockHeight) {
     // A phone clock set back makes the gap negative: that is not "too soon", so it never hides a miss.
@@ -248,7 +258,7 @@ export function dropOrder(store: OrderStore, orderId: string) {
   const order = store.all().find((o) => o.id === orderId)
   if (!order) return
   // A wallet-sent leg stores the unsigned transaction, which can never land, so it counts as unsent while it has no signature.
-  const unsent = (l: OrderLeg) => l.status === 'failed' && !l.signature && !l.prevSignatures.length && (!l.tx || !!l.walletSent)
+  const unsent = (l: OrderLeg) => l.status === 'failed' && !l.signature && !l.prevSignatures.length && !l.released && (!l.tx || !!l.walletSent)
   if (!order.legs.every(unsent)) throw new OrderError('An order with a signed or sent leg cannot be removed')
   if (!store.remove) throw new OrderError('This record cannot remove an order')
   store.remove(orderId)
@@ -417,6 +427,7 @@ const knownSignatures = (store: OrderStore, own?: { orderId: string; assetId: st
         o.legs.flatMap((l) => [
           l.signature,
           ...l.prevSignatures,
+          ...(l.declined ?? []),
           ...(own && o.id === own.orderId && l.assetId === own.assetId ? [] : (l.candidates ?? [])),
         ]),
       ),
@@ -474,6 +485,7 @@ async function recover(store: OrderStore, chain: Chain, orderId: string, leg: Or
     ...l,
     signature: found,
     prevSignatures: [...new Set([...l.prevSignatures, l.signature].filter((s) => s && s !== found))],
+    candidates: undefined,
     status: landed[0]?.confirmed ? 'confirmed' : 'sent',
     tx: landed[0] ? l.tx : '',
     walletSent: l.walletSent || !landed[0],
@@ -507,7 +519,7 @@ export function declineMatches(store: OrderStore, orderId: string, assetId: stri
   if (!leg?.candidates?.length) throw new OrderError('No possible matches to decline')
   patchLeg(store, orderId, assetId, leg.signature, (l) => ({
     ...l,
-    prevSignatures: [...l.prevSignatures, ...(l.candidates ?? [])],
+    declined: [...(l.declined ?? []), ...(l.candidates ?? [])],
     candidates: undefined,
     error: null,
     updatedAt: clock.now(),
@@ -581,7 +593,7 @@ export function adoptSignatures(
   for (const f of found) {
     if (!f.signature) throw new OrderError('Wallet returned no signature')
     const done = patchLeg(store, orderId, f.assetId, '', (l) =>
-      isIntent(l) ? { ...l, signature: f.signature, tx: '', walletSent: true, error: null, updatedAt: clock.now() } : l,
+      isIntent(l) ? { ...l, signature: f.signature, tx: '', walletSent: true, candidates: undefined, error: null, updatedAt: clock.now() } : l,
     )
     if (done?.signature === f.signature) continue
     const cur = find(store, orderId)?.legs.find((l) => l.assetId === f.assetId)
@@ -631,7 +643,7 @@ export async function resolveUnknown(
       throw new OrderError(UNREADABLE)
     }
     if (obs.status) {
-      patchLeg(store, orderId, assetId, leg.signature, (l) => judge(l, obs, clock.now()))
+      patchLeg(store, orderId, assetId, leg.signature, (l) => ({ ...judge(l, obs, clock.now()), candidates: undefined }))
       return 'adopted'
     }
     if (!obs.searched) throw new OrderError(UNREADABLE)
@@ -650,6 +662,7 @@ export async function resolveUnknown(
         ...l,
         signature: hits[0],
         prevSignatures: [...l.prevSignatures, l.signature],
+        candidates: undefined,
         misses: 0,
         error: null,
         updatedAt: clock.now(),
@@ -670,7 +683,8 @@ export async function resolveUnknown(
   patchLeg(store, orderId, assetId, leg.signature, (l) => ({
     ...l,
     status: 'failed',
-    prevSignatures: [...l.prevSignatures, ...candidates],
+    declined: [...(l.declined ?? []), ...candidates],
+    released: true,
     candidates: undefined,
     error: why,
     updatedAt: clock.now(),
@@ -700,6 +714,8 @@ export function restartLegs(store: OrderStore, orderId: string, fresh: OrderLeg[
       ...f,
       attempt: old.attempt + 1,
       prevSignatures: [...old.prevSignatures, old.signature].filter(Boolean),
+      declined: old.declined,
+      released: old.released,
       startSlot: old.startSlot ?? f.startSlot,
     }
   }

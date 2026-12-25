@@ -35,6 +35,8 @@ export interface Asset {
   solReference?: { price: number; source: string; at: string } | null
   // The service's own clock when it answered (its Date header), in milliseconds.
   servedAt?: number
+  // performance.now() when the answer arrived: a clock the phone's date setting cannot move, so the age of the price is counted from it.
+  heardAt?: number
 }
 
 export type Part<T> = { ok: true; data: T } | { ok: false; error: string }
@@ -186,7 +188,7 @@ async function get<T>(path: string): Promise<T> {
     throw new Error('Baskets are not available in your country. You can still view and sell holdings.')
   if (!res.ok) throw Object.assign(new Error(body?.error || 'The Stockpile service did not answer'), { status: res.status })
   const servedAt = Date.parse(res.headers.get('date') ?? '')
-  return (body && Number.isFinite(servedAt) ? { ...body, servedAt } : body) as T
+  return (body && Number.isFinite(servedAt) ? { ...body, servedAt, heardAt: performance.now() } : body) as T
 }
 
 export const shelfApi = {

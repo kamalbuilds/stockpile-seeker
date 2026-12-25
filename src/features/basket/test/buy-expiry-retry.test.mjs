@@ -201,7 +201,7 @@ test('retry needs USDC only for the legs it retries: exactly that much passes, a
 test('retry needs SOL only for the retried leg: fee and rent of one account', async () => {
   const { ctx, res } = await buyWithLostAapl()
   ctx.world.lamports = 5090 + 2_039_280 - 1
-  await refuses(ctx, retry(ctx, res.order.id, ctx.wallet), /^No leg could be bought right now: This swap would fail on chain right now/)
+  await refuses(ctx, retry(ctx, res.order.id, ctx.wallet), /^No leg could be bought right now: Not enough SOL for the network fee and new accounts: this needs 0\.00204437 SOL and your wallet holds 0\.002044369 SOL\.$/)
   assert.equal(ctx.wallet.calls.sign.length, 1)
   ctx.world.lamports = 5090 + 2_039_280
   const done = await retry(ctx, res.order.id, ctx.wallet)

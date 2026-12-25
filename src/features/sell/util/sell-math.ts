@@ -83,6 +83,7 @@ export function parseUnits(v: unknown): bigint | null {
 }
 
 // A sale of this mint still in flight. Same two states as the order engine's pending.
-export function hasPendingSale(orders: { legs: { mint: string; status: string }[] }[], mint: string): boolean {
-  return orders.some((o) => o.legs.some((l) => l.mint === mint && (l.status === 'signed' || l.status === 'sent')))
+// With an owner, only that wallet's sales count: another wallet on the phone is not locked by it.
+export function hasPendingSale(orders: { owner?: string; legs: { mint: string; status: string }[] }[], mint: string, owner?: string): boolean {
+  return orders.some((o) => (owner === undefined || o.owner === owner) && o.legs.some((l) => l.mint === mint && (l.status === 'signed' || l.status === 'sent')))
 }

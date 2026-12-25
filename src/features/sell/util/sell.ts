@@ -7,7 +7,7 @@ import {
 } from '@solana/kit'
 
 import { chain } from '@/features/basket/data-access/basket-orders'
-import { FEES_ROSE, feesRoseOver, legOf, signAndRecord, walletSupport, type BuiltLeg, type LegSpec, type Wallet } from '@/features/basket/util/buy-basket'
+import { assertUnwrapAgreed, FEES_ROSE, feesRoseOver, legOf, quoteStale, signAndRecord, walletSupport, type BuiltLeg, type LegSpec, type Wallet } from '@/features/basket/util/buy-basket'
 import { broadcast, releaseIntents, retryableLegs, startOrder, type Order } from '@/features/basket/util/order'
 import {
   ataAddress,
@@ -130,14 +130,17 @@ interface Prepared {
   feeLamports: number
   rentLamports: number
   newAccounts: number
+  unwrapsLamports: number
+  // The chain slot the blockhash was read at: the wallet's history is searched back to here.
+  startSlot?: number
 }
 
 // The one place a sale meets the engine's checks. The static check reads the route bytes front to back; the ground truth simulates the
 // exact bytes and reads the owner's balances before and after. Either one failing refuses the sale. ground=false re-checks final bytes only.
-async function proveSale(want: Want, minOut: bigint, ground: boolean): Promise<VerifiedSwap> {
+async function proveSale(want: Want, minOut: bigint, ground: boolean): Promise<{ verified: VerifiedSwap; unwrapped: bigint }> {
   const verified = await verifyBuySwap(want)
-  if (ground) await checkGroundTruth(want, verified, minOut)
-  return verified
+  const unwrapped = ground ? (await checkGroundTruth(want, verified, minOut)).unwrapped : 0n
+  return { verified, unwrapped }
 }
 
 // Quote, build and prove one sale. The blockhash here is Jupiter's and is replaced right before the wallet opens.
@@ -159,7 +162,7 @@ async function prepare(owner: string, mint: string, rawIn: bigint): Promise<Prep
     routeMints: routeMintsOf(q as Parameters<typeof routeMintsOf>[0]),
     rpc: mainnetRpc,
   }
-  const verified = await proveSale(want, minOut, true)
+  const { verified, unwrapped } = await proveSale(want, minOut, true)
   const message = getTransactionDecoder().decode(getBase64Encoder().encode(swap.swapTransaction)).messageBytes
   const wsolAta = await ataAddress(owner, TOKEN, WSOL)
   const kept = verified.ataCreates.filter((a) => a !== wsolAta)
@@ -181,6 +184,7 @@ async function prepare(owner: string, mint: string, rawIn: bigint): Promise<Prep
     feeLamports: Number(fee.value),
     rentLamports: kept.length * Number(rent),
     newAccounts: kept.length,
+    unwrapsLamports: Number(unwrapped),
   }
 }
 
@@ -195,7 +199,7 @@ async function freshen(prep: Prepared, onWindow?: (untilMs: number) => void): Pr
   if (!(left > 0)) throw new SellError('Solana gave a blockhash that is already used up. Try again.')
   onWindow?.(Date.now() + windowSeconds(left) * 1000)
   const txBase64 = withBlockhash(prep.txBase64, bh.value.blockhash)
-  return { ...prep, txBase64, lastValidBlockHeight: limit, want: { ...prep.want, txBase64 } }
+  return { ...prep, txBase64, lastValidBlockHeight: limit, startSlot: Number(bh.context.slot), want: { ...prep.want, txBase64 } }
 }
 
 // A signed sale already past its limit can never land: record it as expired and send nothing.
@@ -235,14 +239,15 @@ async function sellSupport(wallet: Wallet, owner: string) {
 }
 
 // A sale that expired may still have landed late: the chain is read again before the token can be sold a second time.
-async function assertNoPending(mint: string) {
-  const expired = getSells().filter((o) => o.legs.some((l) => l.mint === mint && l.status === 'expired'))
+// Per wallet: another wallet on the phone holding the same token is neither locked nor locking.
+async function assertNoPending(owner: string, mint: string) {
+  const expired = getSells().filter((o) => o.owner === owner && o.legs.some((l) => l.mint === mint && l.status === 'expired'))
   try {
     for (const o of expired) await retryableLegs(sellStore, chain, o.id)
   } catch {
     throw new SellError('Could not check your earlier sale of this token. Try again.')
   }
-  if (hasPendingSale(getSells(), mint)) throw new SellError('A sale of this token is already in progress. Wait for it to finish.')
+  if (hasPendingSale(getSells(), mint, owner)) throw new SellError('A sale of this token is already in progress. Wait for it to finish.')
 }
 
 export interface SaleQuote {
@@ -264,6 +269,9 @@ export interface SaleQuote {
   feeLamports: number
   rentLamports: number
   newAccounts: number
+  // Wrapped SOL the wallet already held that this sale turns into plain SOL. The sale runs only once the person has seen it and unwrapOk is set.
+  unwrapsLamports: number
+  unwrapOk?: boolean
   solUsdMicros: number | null
   lamports: number
   at: number
@@ -275,7 +283,7 @@ const short = (mint: string) => mint.slice(0, 4) + '...' + mint.slice(-4)
 export async function quoteSale(owner: string, mint: string, ref: Reference, portion: Portion, wallet: Wallet): Promise<SaleQuote> {
   if (mint === USDC) throw new SellError('USDC is the dollars a sale pays out in. There is nothing to sell.')
   await sellSupport(wallet, owner)
-  await assertNoPending(mint)
+  await assertNoPending(owner, mint)
   const hold = await readHolding(owner, mint)
   if (hold.balance === 0n) throw new SellError('You hold none of this token in this wallet.')
   if (hold.frozen) throw new SellError('This token account is frozen by its issuer, so it cannot be sold.')
@@ -322,6 +330,7 @@ export async function quoteSale(owner: string, mint: string, ref: Reference, por
     feeLamports: prep.feeLamports,
     rentLamports: prep.rentLamports,
     newAccounts: prep.newAccounts,
+    unwrapsLamports: prep.unwrapsLamports,
     solUsdMicros: sol ? Number(sol.outAmount) : null,
     lamports,
     at: Date.now(),
@@ -335,10 +344,10 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
   if (busy) throw new SellError('A sale is already running.')
   busy = true
   try {
-    if (Date.now() - quoted.at > MAX_QUOTE_AGE_MS) throw new SellError('This quote is out of date. Review the sale again.')
+    if (quoteStale(quoted.at, MAX_QUOTE_AGE_MS)) throw new SellError('This quote is out of date. Review the sale again.')
     if (wallet.account?.address !== quoted.owner) throw new SellError('The connected wallet is not the one this sale was made for.')
     const support = await sellSupport(wallet, quoted.owner)
-    await assertNoPending(quoted.mint)
+    await assertNoPending(quoted.owner, quoted.mint)
     const hold = await readHolding(quoted.owner, quoted.mint)
     if (hold.frozen) throw new SellError('This token account is frozen by its issuer, so it cannot be sold.')
     if (hold.balance !== quoted.balance || hold.multiplier !== quoted.multiplier)
@@ -350,6 +359,7 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
         const prep = await prepare(quoted.owner, quoted.mint, quoted.rawIn)
         if (prep.outAmount * 100n < quoted.outAmount * MIN_OUT_PERCENT)
           throw new SellError('The price moved since you looked. Review the sale again.')
+        assertUnwrapAgreed(prep.unwrapsLamports, quoted.unwrapOk, SellError)
         if (feesRoseOver(quoted.feeLamports + quoted.rentLamports, prep.feeLamports + prep.rentLamports))
           throw new SaleFeeRise('Network fees and account rent are now higher than the sale you approved. Review the sale again.')
         assertCanPay(await solBalance(quoted.owner), prep.feeLamports + prep.rentLamports)
@@ -375,6 +385,7 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
           outAmount: quoted.rawIn.toString(),
           txBase64: prep.txBase64,
           lastValidBlockHeight: prep.lastValidBlockHeight,
+          startSlot: prep.startSlot,
         }
         // The record is on disk before the wallet opens, as an unsigned intent that blocks a second sale of this token. The signed sale replaces it before anything is sent.
         const record: Order = {

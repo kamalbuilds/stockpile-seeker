@@ -37,6 +37,15 @@ test('closing the wallet says nothing was sent', () => {
   }
 })
 
+test('a wallet timeout, a refused transaction and a refused connection become plain sentences with no code', () => {
+  const cases = [
+    ['java.util.concurrent.TimeoutException: Timed out waiting for response with id=2', 'Your wallet did not answer in time.'],
+    ['Solana error #-32002; Decode this error by running `npx @solana/errors decode -- -32002 "Ab12"`', 'The network did not accept this transaction.'],
+    ['-1/authorization request failed', 'Your wallet did not allow the connection. Nothing was sent.'],
+  ]
+  for (const [raw, plain] of cases) assert.equal(friendlyError(new Error(raw)), plain, raw)
+})
+
 test('no wallet installed is named plainly', () => {
   assert.equal(friendlyError(new Error('Found no installed wallet that supports the required Mobile Wallet Adapter features')), NO_WALLET)
 })

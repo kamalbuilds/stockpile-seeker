@@ -678,7 +678,7 @@ test('checkGroundTruth reads before and after through the chain, with timeouts, 
   assert.equal(r.fee, 5000n + BigInt(v.priorityLamports))
   assert.equal(r.rent, RENT, 'the rent is the node figure for the real account size')
   assert.equal(r.newAccounts, 1)
-  assert.deepEqual(fake.calls.filter((c) => c[0] === 'getMinimumBalanceForRentExemption').map((c) => c[1]), [165n])
+  assert.deepEqual(fake.calls.filter((c) => c[0] === 'getMinimumBalanceForRentExemption').map((c) => c[1]), [165n, 165n], 'the floor for the accounts about to open, then the rent of the opened account')
   await assert.rejects(
     () => V.checkGroundTruth({ ...x, rpc: chainFor({ rent: null }).rpc }, v),
     /rent for a new account could not be read/,
@@ -687,8 +687,9 @@ test('checkGroundTruth reads before and after through the chain, with timeouts, 
     () => V.checkGroundTruth({ ...x, rpc: chainFor({ fee: 5091n }).rpc }, v),
     /not the fee its instructions ask for/,
   )
-  assert.equal(fake.calls[1][1].minContextSlot, 77n)
-  assert.deepEqual(fake.calls[1][1].accounts.addresses, v.writable)
+  const sim = fake.calls.find((c) => c[0] === 'simulateTransaction')
+  assert.equal(sim[1].minContextSlot, 77n)
+  assert.deepEqual(sim[1].accounts.addresses, v.writable)
   const short = fakeChain(w, { accounts: [] })
   await assert.rejects(
     () => V.checkGroundTruth({ ...x, rpc: short.rpc }, v),

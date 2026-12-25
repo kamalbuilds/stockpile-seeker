@@ -783,6 +783,10 @@ export async function makeWallet(w, opts = {}) {
       if (e !== proc.epoch) return dead()
       if (act?.fewer !== undefined) return signed.slice(0, act.fewer)
       if (act === 'reorder') return signed.reverse()
+      if (act?.resign) {
+        const wrong = { junk: () => new Uint8Array(64).fill(7), none: () => null, other: async (t) => new Uint8Array(await crypto.subtle.sign('Ed25519', signer.keyPair.privateKey, flipLast(t.messageBytes))) }
+        return Promise.all(signed.map(async (s) => ({ ...s, signatures: { ...s.signatures, [signer.address]: await wrong[act.resign](s) } })))
+      }
       if (act?.alter !== undefined) return signed.map((s, i) => (i === act.alter ? { ...s, messageBytes: flipLast(s.messageBytes) } : s))
       return signed
     },

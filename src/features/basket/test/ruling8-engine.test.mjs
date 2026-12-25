@@ -101,13 +101,13 @@ for (const [held, shown] of [[1_000_000, '1'], [1_999_999, '1.999999']])
     assert.equal(calls(ctx, 'simulateTransaction'), 0)
   })
 
-test('short wallet: no SOL for the network fee is refused before any simulation, and 1 USDC less than needed is the only other refusal', async () => {
+test('short wallet: no SOL for the network fee and the new stock account is refused before any simulation, and 1 USDC less than needed is the only other refusal', async () => {
   const ctx = await setup()
   const { get } = await single(ctx)
-  ctx.world.lamports = 5089
-  await assert.rejects(get(), /Not enough SOL for the network fee: this needs 0\.00000509 SOL and your wallet holds 0\.000005089 SOL/)
+  ctx.world.lamports = 2_044_369
+  await assert.rejects(get(), /Not enough SOL for the network fee and new accounts: this needs 0\.00204437 SOL and your wallet holds 0\.002044369 SOL/)
   assert.equal(calls(ctx, 'simulateTransaction'), 0)
-  ctx.world.lamports = 5090
+  ctx.world.lamports = 2_044_370
   await get().catch((e) => assert.doesNotMatch(e.message, /Not enough/))
   ctx.world.lamports = 5_000_000_000
   ctx.world.usdc = 2_000_000
@@ -373,7 +373,7 @@ test('possible matches: "none of these" remembers them, they are never offered a
   await ledger(ctx, mint, [{ sig: 'v2tx', slot: ctx.world.height, gained: 5_000_000, version: 2 }, { sig: 'v0tx', slot: ctx.world.height, gained: 5_000_000 }])
   await eng.resolveUnknown(store, chain, id, 'aapl', false)
   eng.declineMatches(store, id, 'aapl')
-  assert.deepEqual([leg('aapl').candidates, [...leg('aapl').prevSignatures].sort()], [undefined, ['v0tx', 'v2tx']])
+  assert.deepEqual([leg('aapl').candidates, [...leg('aapl').declined].sort(), leg('aapl').prevSignatures], [undefined, ['v0tx', 'v2tx'], []])
   assert.equal(await eng.resolveUnknown(store, chain, id, 'aapl', false), 'waiting', 'the same two are not offered again')
   clock.now += DAY
   assert.equal(await eng.resolveUnknown(store, chain, id, 'aapl', true), 'released')
