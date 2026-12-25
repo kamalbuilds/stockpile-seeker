@@ -200,7 +200,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
 
       <UnwrapConsent agreed={agreed} lamports={unwraps} onChange={setAgreed} />
       {st.s === 'quoted' && st.note ? <Notice title={st.note} tone="ink" /> : null}
-      {st.s === 'signing' && st.until ? <WindowNotice noun="purchase" until={st.until} /> : null}
+      {st.s === 'signing' ? <WindowNotice noun="purchase" until={st.until} /> : null}
       {st.s === 'confirming' ? <Notice title="Sent" tone="ink">Waiting for Solana to confirm it. It is not bought until then.</Notice> : null}
       {st.s === 'done' ? (
         <View style={{ gap: 4 }}>

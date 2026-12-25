@@ -357,6 +357,33 @@ test('nothing buyable: the quote says why for each company', async () => {
   await refuses(ctx, quote(ctx), /^Nothing in this basket can be bought right now\..*Pool is too thin/)
 })
 
+test('consent: when the only company fails at quote time the index takes its dollars, the review lists it by plain name with its amount, and exactly that is bought', async () => {
+  const ctx = await setup({
+    habits: [['nflx', 300]],
+    worldTweaks: (w) => {
+      w.cfg('nflx').simErr = { InstructionError: [0, 'Custom'] }
+    },
+  })
+  const q = await quote(ctx)
+  assert.deepEqual(q.dropped.map((d) => d.assetId), ['nflx'])
+  assert.deepEqual(q.legs.map((l) => [l.assetId, l.micros]), [['sp500', 5_000_000]])
+  const res = await ctx.app.buy.buyBasket(q, ctx.wallet)
+  await settle(ctx, res)
+  assert.deepEqual(ctx.world.sentAssets(), ['sp500'])
+})
+
+test('consent: when the index fails too, the refusal names it as the S&P 500 index, with single full stops', async () => {
+  const ctx = await setup({
+    habits: [['nflx', 300]],
+    worldTweaks: (w) => {
+      w.cfg('nflx').simErr = { InstructionError: [0, 'Custom'] }
+      w.cfg('sp500').simErr = { InstructionError: [0, 'Custom'] }
+    },
+  })
+  await refuses(ctx, quote(ctx), /^Nothing in this basket can be bought right now\. .*S&P 500 index: .*before signing\.$/)
+  await refuses(ctx, quote(ctx), /^(?!.*SPDR)(?!.*\.\.)/s)
+})
+
 test('gates: a blocked country, a skipped basket, a company set to never, a stale quote, another wallet and a new period all stop the buy before the wallet', async () => {
   const ctx = await setup()
   const q = await quote(ctx)

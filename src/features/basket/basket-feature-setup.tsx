@@ -18,6 +18,7 @@ import { Label, Leader, Mono, Receipt, Rule, Serif, usePaper } from '@/features/
 import { finishSetup } from '@/features/basket/ui/setup-flag'
 import { buyBlock, MAX_BUDGET_MICROS, MICROS, MIN_BUDGET_MICROS, planBasket, weekKey } from '@/features/basket/util/basket'
 import { CURRENCIES } from '@/features/basket/util/statement'
+import { wrapMain, wrapRow } from '@/features/shell/ui/wrap-row'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 
 const PRESETS = [5, 10, 25, 50]
@@ -109,7 +110,7 @@ export function BasketFeatureSetup() {
                 value={cur}
               />
             ) : (
-              <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
+              <View style={wrapRow}>
                 <Chip label={cur} on onPress={() => setChangingCurrency(true)} />
                 <TextAction label="Change currency" onPress={() => setChangingCurrency(true)} />
               </View>
@@ -126,8 +127,10 @@ export function BasketFeatureSetup() {
                 value={country}
               />
             ) : (
-              <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
-                <Mono style={{ flex: 1, fontSize: 16, fontWeight: '700' }}>{countryName(country)}</Mono>
+              <View style={wrapRow}>
+                <View style={wrapMain}>
+                  <Mono style={{ fontSize: 16, fontWeight: '700' }}>{countryName(country)}</Mono>
+                </View>
                 <TextAction label="Change country" onPress={() => setChangingCountry(true)} />
               </View>
             )}

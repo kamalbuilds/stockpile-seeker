@@ -323,7 +323,7 @@ export class NetworkBehind extends Error {
 export class SimulationFailed extends SwapVerifyError {
   detail: string
   constructor(detail: string) {
-    super('This swap would fail on chain right now, so it was stopped before signing')
+    super('This swap would fail on chain right now, so it was stopped before signing.')
     this.detail = detail
   }
 }

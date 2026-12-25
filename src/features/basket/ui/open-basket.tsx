@@ -23,6 +23,7 @@ import {
   basketOpensAt,
   buyBlock,
   INDEX_LEG,
+  INDEX_NAME,
   planAgain,
   planBasket,
   resolvePlan,
@@ -91,7 +92,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
     for (const x of [...spend.habits, ...spend.entries]) if (x.assetId && !m.has(x.assetId)) m.set(x.assetId, displayName(x.assetId, x.name))
     return m
   }, [catalog.data, spend.habits, spend.entries])
-  const nameOf = (id: string) => (id === INDEX_LEG ? 'S&P 500 index' : (names.get(id) ?? id))
+  const nameOf = (id: string) => (id === INDEX_LEG ? INDEX_NAME : (names.get(id) ?? id))
 
   const plan = useMemo(
     () =>
@@ -238,7 +239,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
           {preview.data && preview.data.plan.indexMicros > 0 && !quoted ? (
             <View style={{ gap: 2 }}>
               <Leader
-                label="S&P 500 index"
+                label={INDEX_NAME}
                 sub={['spending with no company on Solana', preview.data.quotes.get(INDEX_LEG)?.priceImpactPct != null ? 'price impact ' + preview.data.quotes.get(INDEX_LEG)!.priceImpactPct!.toFixed(2) + '%' : null].filter(Boolean).join('. ')}
                 value={usdc(preview.data.plan.indexMicros)}
               />
@@ -274,14 +275,14 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
       )}
 
       {review.s === 'quoted' && review.note ? <Notice title={review.note} tone="ink" /> : null}
-      {review.s === 'signing' && review.until ? <WindowNotice noun="purchase" until={review.until} /> : null}
+      {review.s === 'signing' ? <WindowNotice noun="purchase" until={review.until} /> : null}
       {review.s === 'error' ? (
         <View style={{ gap: 8 }}>
           <Notice title={review.title} tone="bad">{review.message}</Notice>
           {review.again ? <LineButton label="Try again" onPress={() => void quote()} /> : null}
         </View>
       ) : null}
-      {quoted && quoted.dropped.length > 0 ? <Notice title="Some companies were left out" tone="warn">Their dollars went to the rest of the basket. Nothing was substituted.</Notice> : null}
+      {quoted && quoted.dropped.length > 0 ? <Notice title="Some companies were left out" tone="warn">{quoted.legs.some((l) => l.assetId === INDEX_LEG) ? `Their dollars went to the rest of the basket, including the ${INDEX_NAME}. Check each amount above.` : 'Their dollars went to the rest of the basket. Nothing was substituted.'}</Notice> : null}
       {quoted && quoted.balances.usdcMicros < quoted.budgetMicros ? (
         <Notice title="Not enough USDC" tone="bad">{`You have ${usdc(quoted.balances.usdcMicros)} USDC and this basket needs ${usdc(quoted.budgetMicros)}. Add USDC to your wallet and check again.`}</Notice>
       ) : null}

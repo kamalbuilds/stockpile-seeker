@@ -1,6 +1,7 @@
 import { ActivityIndicator, Pressable, View } from 'react-native'
 
 import { Mono, usePaper } from '@/features/basket/ui/paper'
+import { sentences } from '@/features/shell/util/sentences'
 
 interface ButtonProps {
   label: string
@@ -105,7 +106,7 @@ export function Notice({ tone, title, children }: { tone: 'warn' | 'bad' | 'good
   const p = usePaper()
   const c = p.tone(tone)
   return (
-    <View accessible accessibilityLabel={children ? `${title}. ${children}` : title} accessibilityRole="alert" style={{ borderColor: c, borderLeftWidth: 4, borderRadius: 4, borderWidth: 1, gap: 2, padding: 12 }}>
+    <View accessible accessibilityLabel={sentences([title, children])} accessibilityRole="alert" style={{ borderColor: c, borderLeftWidth: 4, borderRadius: 4, borderWidth: 1, gap: 2, padding: 12 }}>
       <Mono style={{ color: c, fontSize: 14, fontWeight: '800' }}>{title}</Mono>
       {children ? <Mono style={{ color: p.ink, fontSize: 13, lineHeight: 19 }}>{children}</Mono> : null}
     </View>

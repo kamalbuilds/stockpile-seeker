@@ -18,13 +18,14 @@ import type { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { shelfApi, type BasketLeg } from '@/features/shelf/data-access/shelf-api'
 import { rawUiAmount, sharesFromRaw, validMultiplier } from '@/features/shelf/util/shares'
 import { friendlyError } from '@/features/shell/util/friendly-error'
+import { sentences } from '@/features/shell/util/sentences'
 import { mainnetRpc } from '@/features/wallet/data-access/mainnet-rpc'
 
 import { chain, getOrders, orderStore, settleOrder } from '../data-access/basket-orders'
 import { windowSeconds } from '@/features/sell/util/sell-math'
 
 import { getSpend } from '../data-access/spend-store'
-import { buyBlock, dropLegs, INDEX_LEG, openWeek, resolvePlan, type BasketPlan } from './basket'
+import { buyBlock, dropLegs, INDEX_LEG, INDEX_NAME, openWeek, resolvePlan, type BasketPlan } from './basket'
 import {
   adoptSignatures,
   assertReadable,
@@ -523,7 +524,7 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
   }
 
   const resolved = await resolvePlan(start, assess)
-  for (const d of resolved.dropped) dropped.push({ ...d, name: names.get(d.assetId) ?? d.assetId })
+  for (const d of resolved.dropped) dropped.push({ ...d, name: d.assetId === INDEX_LEG ? INDEX_NAME : (names.get(d.assetId) ?? d.assetId) })
   const final = resolved.plan
   const ids = [
     ...final.legs.map((l) => ({ id: l.assetId, micros: l.micros })),
@@ -531,8 +532,7 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
   ]
   if (!ids.length)
     throw new BasketError(
-      'Nothing in this basket can be bought right now.' +
-        (dropped.length ? ' ' + dropped.map((d) => d.name + ': ' + d.reason).join('. ') : ''),
+      sentences(['Nothing in this basket can be bought right now', ...dropped.map((d) => d.name + ': ' + d.reason)]),
     )
 
   const legs: QuotedLeg[] = ids.map(({ id, micros }) => {
@@ -999,7 +999,7 @@ export async function buyBasket(
     const refs = new Map(quoted.legs.map((l) => [l.assetId, l.reference]))
     const { built, skipped } = await buildLegs(quoted.owner, quoted.legs, MIN_OUT_PERCENT, was, refs)
     if (!built.length)
-      throw new BasketError('No leg could be bought right now: ' + skipped.map((s) => s.reason).join('. '))
+      throw new BasketError('No leg could be bought right now: ' + sentences(skipped.map((s) => s.reason)))
     assertUnwrapAgreed(Math.max(0, ...built.map((b) => b.unwrapsLamports)), quoted.unwrapOk, quoted.cost.unwrapsLamports)
     // Fees and rent may grow by a fifth over what was approved on the review screen, no more.
     const approved = quoted.legs
@@ -1134,7 +1134,7 @@ export async function quoteRetry(order: Order, ids: string[], wallet: Wallet): P
   const { built, skipped: unbuilt } = await buildLegs(order.owner, specs, MIN_OUT_PERCENT, new Map(), refs)
   const skipped = [...refused, ...unbuilt]
   if (!built.length)
-    throw new BasketError('No leg could be bought right now: ' + skipped.map((s) => s.reason).join('. '))
+    throw new BasketError('No leg could be bought right now: ' + sentences(skipped.map((s) => s.reason)))
   const legs: QuotedLeg[] = built.map((p) => {
     const shares = sharesFromRaw(rawUiAmount(p.outAmount, p.spec.decimals), p.spec.multiplier)
     if (shares === null) throw new BasketError('The share size of ' + p.spec.name + ' could not be read.')
@@ -1203,7 +1203,7 @@ export async function retryLegs(
       new Map(pairs.map((p) => [p.q.assetId, p.q.reference])),
     )
     if (!built.length)
-      throw new BasketError('No leg could be bought right now: ' + skipped.map((s) => s.reason).join('. ') + ' Review the retry again.')
+      throw new BasketError('No leg could be bought right now: ' + sentences([...skipped.map((s) => s.reason), 'Review the retry again']))
     assertUnwrapAgreed(Math.max(0, ...built.map((b) => b.unwrapsLamports)), quoted.unwrapOk, quoted.cost.unwrapsLamports)
     const reviewed = built.map((b) => pairs.find((p) => p.q.assetId === b.spec.assetId)!.q)
     if (feesRoseOver(reviewed.reduce((s, q) => s + q.feeLamports + q.rentLamports, 0), lamportsFor(built)))

@@ -5,6 +5,7 @@ export const DEFAULT_BUDGET_MICROS = 5 * MICROS
 export const MIN_LEG_MICROS = 1 * MICROS
 export const MAX_LEGS = 5
 export const INDEX_LEG = 'sp500'
+export const INDEX_NAME = 'S&P 500 index'
 // The S&P 500 leg takes at most one fifth of the budget when companies are also bought.
 export const INDEX_SHARE_DENOMINATOR = 5
 // Residents of these countries (ISO 3166-1 alpha-2) cannot buy. Selling and viewing holdings are never blocked.

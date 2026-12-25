@@ -17,6 +17,7 @@ import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
 import { BasketError, isFeeRise, quoteRetry, retryLegs, type QuotedRetry } from '@/features/basket/util/buy-basket'
 import { canRetry, dropOrder, inFlight, isPending } from '@/features/basket/util/order'
+import { sentences } from '@/features/shell/util/sentences'
 import { formatError } from '@/features/wallet/util/format-error'
 
 // The review of a retry: the one quote the approval is given. retryLegs only ever gets this object, never one made in the same tap.
@@ -37,6 +38,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
   const never = useSpend().never
   const [agreed, setAgreed] = useUnwrapAgreed(look?.quote ?? null)
   const [until, setUntil] = useState<number | null>(null)
+  const [signing, setSigning] = useState(false)
   // "Not the wallet this basket was made for" and a retry priced for the old wallet must go when the wallet does.
   useWalletChange(wallet.account?.address, () => {
     setError(null)
@@ -83,6 +85,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
     try {
       setError(null)
       setBusy(order.id)
+      setSigning(true)
       await retryLegs(order.id, wallet, agreed ? { ...reviewed, unwrapOk: true } : reviewed, { onWindow: (w) => setUntil(w.expiresAt) })
       setLook(null)
     } catch (e) {
@@ -102,6 +105,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
       }
       fail(e, order)
     } finally {
+      setSigning(false)
       setUntil(null)
       setBusy(null)
     }
@@ -127,7 +131,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
           const shares = sharesText(legShares(l))
           return (
             <View key={l.assetId + l.signature + l.attempt} style={{ gap: 4 }}>
-              <Leader label={displayName(l.assetId, l.name)} sub={[shares, l.error ? legWords(l.error) : null].filter(Boolean).join('. ')} tone={w.tone} value={usdc(l.micros)} />
+              <Leader label={displayName(l.assetId, l.name)} sub={sentences([shares, l.error ? legWords(l.error) : null])} tone={w.tone} value={usdc(l.micros)} />
               <View style={{ alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
                 <Stamp text={w.text} tone={w.tone} />
                 {solscanUrl(l) ? <TextAction label={'View ' + displayName(l.assetId, l.name) + ' on Solscan'} onPress={() => void Linking.openURL(solscanUrl(l)!)} /> : null}
@@ -155,7 +159,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
           {error.again ? <LineButton label="Try again" onPress={() => void review(error.again as Order)} /> : null}
         </View>
       ) : null}
-      {busy !== null && busy !== 'check' && until && look ? <WindowNotice noun="purchase" until={until} /> : null}
+      {signing ? <WindowNotice noun="purchase" until={until} /> : null}
       {look ? <RetryReview note={look.note} quote={look.quote} /> : null}
       {look ? <UnwrapConsent agreed={agreed} lamports={look.quote.cost.unwrapsLamports} onChange={setAgreed} /> : null}
 
