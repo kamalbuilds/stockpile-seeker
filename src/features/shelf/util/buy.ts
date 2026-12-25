@@ -93,6 +93,8 @@ export interface BuyCost {
 
 // What the screen knows about the company: the name for the saved record, and the price per share from our own service to hold the quote to.
 export interface BuyAsset {
+  // The token the other fields describe. A quote for any other mint is refused, so one issuer's decimals and share size never value another issuer's token.
+  mint: string
   name: string
   symbol: string
   decimals: number
@@ -134,6 +136,8 @@ export async function assertSolPrice(q: Pick<Quote, 'inputMint' | 'inAmount' | '
   if (!Number.isFinite(worth) || Math.abs(worth - asked) > asked * SOL_PRICE_TOLERANCE)
     throw new Error(`This takes ${Number(q.inAmount) / 1e9} SOL, worth about $${worth.toFixed(2)} at the independent SOL price, for $${asked.toFixed(2)} asked. That is more than 5% apart, so nothing was sent.`)
 }
+
+const WRONG_TOKEN = 'This quote is for a different token than the one being bought, so nothing was sent. Get a new quote.'
 
 // What the quote pays out, in shares by the stock's own decimals and multiplier, priced against the independent reference. Run when the quote is made and again before the wallet is asked.
 function assertShareValue(q: Pick<Quote, 'outAmount' | 'usdMicros'>, asset: Pick<BuyAsset, 'decimals' | 'multiplier' | 'reference'>) {
@@ -190,7 +194,8 @@ async function proven(owner: string, q: Quote) {
 
 // USD amount to the input token's base units: USDC is 1:1, SOL is priced off a live Jupiter USDC->SOL quote.
 // With the wallet's owner the swap is built and proven now, and its real fee and rent come back on the quote.
-export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: string, owner?: string, asset?: Pick<BuyAsset, 'solReference' | 'servedAt' | 'heardAt'> & Partial<Pick<BuyAsset, 'decimals' | 'multiplier' | 'reference'>>): Promise<Quote> {
+export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: string, owner?: string, asset?: Pick<BuyAsset, 'mint' | 'solReference' | 'servedAt' | 'heardAt'> & Partial<Pick<BuyAsset, 'decimals' | 'multiplier' | 'reference'>>): Promise<Quote> {
+  if (asset && asset.mint !== outputMint) throw new Error(WRONG_TOKEN)
   const usdMicros = Math.round(usdAmount * 1e6)
   const at = Date.now()
   const base =
@@ -258,6 +263,7 @@ export async function executeBuy(
 ): Promise<string> {
   const block = buyBlock(getSpend().country)
   if (block) throw new Error(block)
+  if (asset && asset.mint !== q.outputMint) throw new Error(WRONG_TOKEN)
   if (busy) throw new Error('A purchase is already running.')
   busy = true
   try {

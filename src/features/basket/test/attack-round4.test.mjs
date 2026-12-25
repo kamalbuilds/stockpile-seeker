@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import * as kit from '@solana/kit'
 
-import { ataOf, clock, diskOrders, legStates, makeWallet, proc, quote, RENT, restart, retry, setup, SRC, submit, tick, until, USDC } from './harness.mjs'
+import { ataOf, clock, diskOrders, legStates, MINT, makeWallet, proc, quote, RENT, restart, retry, setup, SRC, submit, tick, until, USDC } from './harness.mjs'
 
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const TOKEN22 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
@@ -22,7 +22,7 @@ const MIN = 60_000
 const HOUR = 3_600_000
 const DAY = 86_400_000
 const STOCK = 200_000_000n
-const APPLE = { name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
+const APPLE = { mint: MINT('aapl'), name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
 const REF = { assetId: null, name: 'Apple', symbol: 'AAPLx', price: null }
 const { WRITABLE: W, WRITABLE_SIGNER: WS } = kit.AccountRole
 
@@ -309,6 +309,20 @@ test('retry: a service that answers for another amount than the leg was bought f
     return new Response(JSON.stringify(body), { headers: res.headers })
   }
   await assert.rejects(review(), /different amount/)
+  assert.equal(landings(ctx, 'aapl'), 0)
+})
+
+test('retry: a stock whose best price moved to another token of the same company is not valued with that token share size', async () => {
+  const { ctx, review } = await failedLeg()
+  const real = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    const res = await real(url, init)
+    if (!String(url).includes('/api/basket')) return res
+    const body = await res.json()
+    body.legs.forEach((l) => (l.mint = 'So11111111111111111111111111111111111111112'))
+    return new Response(JSON.stringify(body), { headers: res.headers })
+  }
+  await assert.rejects(review(), /different token/)
   assert.equal(landings(ctx, 'aapl'), 0)
 })
 

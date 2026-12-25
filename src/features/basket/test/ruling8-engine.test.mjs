@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import * as kit from '@solana/kit'
 
-import { ataOf, clock, diskOrders, legStates, quote, RENT, restart, setup, SRC, submit, tick, until, USDC, retry } from './harness.mjs'
+import { ataOf, clock, diskOrders, legStates, MINT, quote, RENT, restart, setup, SRC, submit, tick, until, USDC, retry } from './harness.mjs'
 import { disk } from './mmkv-double.mjs'
 
 const SIGN = (max = 10) => ({ max_transactions_per_request: max, features: ['solana:signTransactions'] })
@@ -14,7 +14,7 @@ const SEND = (max = 10) => ({ max_transactions_per_request: max, features: ['sol
 const ONE = [['aapl', 100]]
 const TWO = [['nflx', 200], ['aapl', 150]]
 const DAY = 86_400_000
-const APPLE = { name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
+const APPLE = { mint: MINT('aapl'), name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const TOKEN22 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
 

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { buyProblem, legWords } from './problems.ts'
-import { NetworkBehind, NotEnough } from '../util/verify-swap.ts'
+await import('../test/harness.mjs')
+const { buyProblem, legWords } = await import('./problems.ts')
+const { NetworkBehind, NotEnough } = await import('../util/verify-swap.ts')
 
 test('a node that is behind says nothing was bought and offers another try', () => {
   const p = buyProblem(new NetworkBehind(), 'Not bought')
@@ -64,6 +65,11 @@ test('an approval that ran out: sign-only says nothing was sent, sign-and-send s
   const leg = legWords('Your wallet stopped before confirming: The approval time ran out before your wallet answered.')
   assert.match(leg, /Check your wallet before buying again/)
   assert.equal(legWords('Jupiter has no route'), 'Jupiter has no route')
+})
+
+test('an old saved leg error that is raw text never reaches the screen', () => {
+  assert.equal(legWords('TimeoutException: java.net.SocketTimeoutException at https://quote-api.jup.ag/v6/swap'), 'Your wallet did not answer in time.')
+  assert.equal(legWords('SendTransactionError: custom program error: 0x1771'), 'Something went wrong. Try again.')
 })
 
 test('anything else keeps the caller title and a plain sentence', () => {

@@ -1,5 +1,5 @@
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Linking, View } from 'react-native'
 
 import { WindowNotice } from '@/features/basket/ui/approval-window'
@@ -12,22 +12,25 @@ import { sharesText } from '@/features/basket/ui/legs'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Serif, usePaper } from '@/features/basket/ui/paper'
 import { buyProblem, needsNewQuote } from '@/features/basket/ui/problems'
+import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
 import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
 import { isFeeRise } from '@/features/basket/util/buy-basket'
 import { isPending } from '@/features/basket/util/order'
 import type { Asset, Issuer } from '@/features/shelf/data-access/shelf-api'
 import { amountPaid, assertSolPrice, confirmSignature, executeBuy, quoteBuy, resumeShelfBuys, SOL_MINT, shelfStore, type PayWith, type Quote } from '@/features/shelf/util/buy'
+import { pinned, type Snap } from '@/features/shelf/util/buy-snap'
 import { localMoney } from '@/features/shelf/util/currency'
 import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { formatError } from '@/features/wallet/util/format-error'
 
+// From review until done or cancelled a state carries the snapshot its quote was made for (see pinned).
 type BuyState =
   | { s: 'idle' }
-  | { s: 'quoting' }
-  | { s: 'quoted'; q: Quote; note?: string }
-  | { s: 'signing'; q: Quote; until?: number }
-  | { s: 'confirming' }
+  | { s: 'quoting'; snap: Snap }
+  | { s: 'quoted'; q: Quote; snap: Snap; note?: string }
+  | { s: 'signing'; q: Quote; snap: Snap; until?: number }
+  | { s: 'confirming'; snap: Snap }
   | { s: 'done'; sig: string; status: string }
   | { s: 'error'; title: string; message: string; again: boolean }
 
@@ -41,29 +44,37 @@ function useShelfBuys() {
   return orders
 }
 
-export function BuyPanel({ asset, issuer, fx }: { asset: Asset; issuer: Issuer; fx: { cur: string; rate: number } | null }) {
+export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: Asset; issuer: Issuer; fx: { cur: string; rate: number } | null }) {
   const p = usePaper()
   const wallet = useMobileWallet()
   const [amount, setAmount] = useState(1)
   const [payWith, setPayWith] = useState<PayWith>('USDC')
   const [st, setSt] = useState<BuyState>({ s: 'idle' })
-  const [agreed, setAgreed] = useState(false)
+  const quote = st.s === 'quoted' || st.s === 'signing' ? st.q : null
+  const [agreed, setAgreed] = useUnwrapAgreed(quote)
+  const liveSnap: Snap = { asset: liveAsset, issuer: liveIssuer }
+  // Read at the moment a review starts, so a new quote after an out of date one is for the issuer that is best now.
+  const liveRef = useRef(liveSnap)
+  useEffect(() => {
+    liveRef.current = liveSnap
+  })
+  const { asset, issuer } = pinned(st, liveSnap)
   useWalletChange(wallet.account?.address, () => setSt((s) => (s.s === 'error' || s.s === 'quoted' ? { s: 'idle' } : s)))
   // undefined while the SOL price is being checked, a reason when SOL is off, null when SOL can be offered.
   const [solOff, setSolOff] = useState<string | null | undefined>(undefined)
   const blocked = buyBlock(useSpend().country)
   useEffect(() => void resumeShelfBuys().catch(() => undefined), [])
-  const { solReference, servedAt } = asset
+  const { solReference, servedAt, heardAt } = asset
   useEffect(() => {
     let live = true
     const price = solReference?.price
     const inAmount = typeof price === 'number' && price > 0 ? String(Math.round((amount / price) * 1e9)) : '0'
-    assertSolPrice({ inAmount, inputMint: SOL_MINT, usdMicros: Math.round(amount * 1e6) }, { servedAt, solReference }).then(
+    assertSolPrice({ inAmount, inputMint: SOL_MINT, usdMicros: Math.round(amount * 1e6) }, { servedAt, heardAt, solReference }).then(
       () => live && setSolOff(null),
       (e) => live && setSolOff(e instanceof Error ? e.message : formatError(e)),
     )
     return () => void (live = false)
-  }, [amount, solReference, servedAt])
+  }, [amount, solReference, servedAt, heardAt])
   const pay: PayWith = solOff === null ? payWith : 'USDC'
   const fail = (e: unknown) => {
     const pr = buyProblem(e, 'Not bought')
@@ -75,36 +86,40 @@ export function BuyPanel({ asset, issuer, fx }: { asset: Asset; issuer: Issuer; 
 
   const mine = useShelfBuys().flatMap((o) => o.legs.filter((l) => l.mint === issuer.mint).map((l) => ({ l, o })))
   const live = st.s === 'signing' || st.s === 'confirming'
+  // A new amount or currency now would sit next to a quote or a purchase made for the old one.
+  const working = live || st.s === 'quoting'
   const unknown = live ? [] : mine.filter((x) => isUnknown(x.l))
   const inFlight = mine.some((x) => isPending(x.l))
   const damaged = shelfStore.damaged?.() ?? false
   const off = damaged || inFlight || blocked !== null
 
   async function review(note?: string) {
+    const snap = liveRef.current
+    const { asset: a, issuer: i } = snap
     try {
-      setSt({ s: 'quoting' })
-      setAgreed(false)
+      setSt({ s: 'quoting', snap })
       const account = wallet.account ?? (await wallet.connect())
-      const q = await quoteBuy(amount, pay, issuer.mint, account.address, { servedAt, solReference })
+      const q = await quoteBuy(amount, pay, i.mint, account.address, { decimals: i.decimals ?? 0, heardAt: a.heardAt, mint: i.mint, multiplier: i.multiplier, reference: a.reference.price, servedAt: a.servedAt, solReference: a.solReference })
       if (!q.cost) throw new Error('The network fee and account rent could not be read, so this purchase is not offered.')
-      setSt({ note, q, s: 'quoted' })
+      setSt({ note, q, s: 'quoted', snap })
     } catch (e) {
       fail(e)
     }
   }
 
-  async function buy(q: Quote) {
+  async function buy(q: Quote, snap: Snap) {
+    const { asset: a, issuer: i } = snap
     try {
       const account = wallet.account ?? (await wallet.connect())
-      setSt({ q, s: 'signing' })
+      setSt({ q, s: 'signing', snap })
       const sig = await executeBuy(
         wallet,
         account.address,
         agreed ? { ...q, unwrapOk: true } : q,
-        { name: asset.name, symbol: issuer.symbol, decimals, multiplier: issuer.multiplier, reference: asset.reference.price, servedAt, solReference },
+        { decimals: i.decimals ?? 0, heardAt: a.heardAt, mint: i.mint, multiplier: i.multiplier, name: a.name, reference: a.reference.price, servedAt: a.servedAt, solReference: a.solReference, symbol: i.symbol },
         (until) => setSt((s) => (s.s === 'signing' ? { ...s, until } : s)),
       )
-      setSt({ s: 'confirming' })
+      setSt({ s: 'confirming', snap })
       setSt({ s: 'done', sig, status: await confirmSignature(sig) })
     } catch (e) {
       if (isFeeRise(e)) return void review(FEES_NOTE)
@@ -113,8 +128,7 @@ export function BuyPanel({ asset, issuer, fx }: { asset: Asset; issuer: Issuer; 
     }
   }
 
-  const reviewing = st.s === 'quoted' || st.s === 'signing'
-  const q = reviewing ? st.q : null
+  const q = quote
   const cost = q?.cost ?? null
   const got = q ? shares(q.outAmount) : null
   const unwraps = cost?.unwrapsLamports ?? 0
@@ -125,12 +139,12 @@ export function BuyPanel({ asset, issuer, fx }: { asset: Asset; issuer: Issuer; 
       <Serif accessibilityRole="header" style={{ fontSize: 22, fontWeight: '700' }}>{`Buy a little of ${name}`}</Serif>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {[0.1, 1, 5, 25].map((n) => (
-          <Chip key={n} label={n < 1 ? `$${n.toFixed(2)}` : `$${n}`} on={amount === n} onPress={() => { setAmount(n); setSt({ s: 'idle' }) }} />
+          <Chip key={n} disabled={working} label={n < 1 ? `$${n.toFixed(2)}` : `$${n}`} on={amount === n} onPress={() => { setAmount(n); setSt({ s: 'idle' }) }} />
         ))}
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {(['USDC', 'SOL'] as const).map((c) => (
-          <Chip key={c} disabled={c === 'SOL' && solOff !== null} label={`Pay with ${c}`} on={pay === c} onPress={() => { setPayWith(c); setSt({ s: 'idle' }) }} />
+          <Chip key={c} disabled={working || (c === 'SOL' && solOff !== null)} label={`Pay with ${c}`} on={pay === c} onPress={() => { setPayWith(c); setSt({ s: 'idle' }) }} />
         ))}
       </View>
       {typeof solOff === 'string' ? <Mono style={{ color: p.mute, fontSize: 13 }}>{solOff}</Mono> : null}
@@ -146,6 +160,7 @@ export function BuyPanel({ asset, issuer, fx }: { asset: Asset; issuer: Issuer; 
       {q && cost ? (
         <Receipt torn={false}>
           <Label>Your purchase</Label>
+          <Leader label="Token" sub={`issued by ${issuer.issuer}`} value={issuer.symbol} />
           <Leader strong label="You pay" sub={paidSub} value={amountPaid(q)} />
           <Leader label="You get about" sub={q.routePlan.map((r) => r.swapInfo.label).join(', ')} value={got === null ? 'unknown' : (sharesText(got) as string)} />
           <Leader label="Network fee" value={solText(cost.feeLamports)} />
@@ -158,14 +173,7 @@ export function BuyPanel({ asset, issuer, fx }: { asset: Asset; issuer: Issuer; 
         </Receipt>
       ) : null}
 
-      {unwraps > 0 ? (
-        <View style={{ gap: 8 }}>
-          <Notice title="Wrapped SOL turns back into SOL" tone="warn">{`${solText(unwraps)} of wrapped SOL in your wallet is closed by this purchase and comes back as normal SOL.`}</Notice>
-          <View style={{ flexDirection: 'row' }}>
-            <Chip label="I agree" on={agreed} onPress={() => setAgreed((a) => !a)} />
-          </View>
-        </View>
-      ) : null}
+      <UnwrapConsent agreed={agreed} lamports={unwraps} onChange={setAgreed} />
       {st.s === 'quoted' && st.note ? <Notice title={st.note} tone="ink" /> : null}
       {st.s === 'signing' && st.until ? <WindowNotice noun="purchase" onAgain={() => void review('Check the numbers again, then approve.')} until={st.until} /> : null}
       {st.s === 'confirming' ? <Notice title="Sent" tone="ink">Waiting for Solana to confirm it. It is not bought until then.</Notice> : null}
@@ -184,7 +192,7 @@ export function BuyPanel({ asset, issuer, fx }: { asset: Asset; issuer: Issuer; 
       {wallet.account ? <Mono selectable style={{ color: p.mute, fontSize: 12 }}>{`Paying from ${wallet.account.address}`}</Mono> : null}
 
       {st.s === 'quoted' ? (
-        <InkButton disabled={off || !st.q.cost || (unwraps > 0 && !agreed)} hint="Opens your wallet to approve the purchase" label="Approve and buy" onPress={() => void buy(st.q)} />
+        <InkButton disabled={off || !st.q.cost || (unwraps > 0 && !agreed)} hint="Opens your wallet to approve the purchase" label="Approve and buy" onPress={() => void buy(st.q, st.snap)} />
       ) : (
         <InkButton
           busy={st.s === 'quoting' || st.s === 'signing' || st.s === 'confirming'}

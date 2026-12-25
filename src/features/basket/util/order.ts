@@ -149,7 +149,7 @@ export function lastBasket(orders: Order[], owner?: string): { assetId: string; 
     : []
 }
 
-export const onChain = (l: OrderLeg) => !!l.signature && (l.status === 'confirmed' || l.seen === true)
+export const onChain = (l: Pick<OrderLeg, 'signature' | 'status' | 'seen'>) => !!l.signature && (l.status === 'confirmed' || l.seen === true)
 
 export function judge(leg: OrderLeg, obs: Observation, now: number): OrderLeg {
   if (leg.status === 'confirmed' || leg.status === 'failed') return leg

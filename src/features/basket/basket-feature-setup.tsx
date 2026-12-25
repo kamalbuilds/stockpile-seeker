@@ -10,6 +10,7 @@ import { countryName } from '@/features/basket/ui/countries'
 import { CurrencyPicker } from '@/features/basket/ui/currency-picker'
 import { EVERYDAY } from '@/features/basket/ui/everyday'
 import { EverydayPicker } from '@/features/basket/ui/everyday-picker'
+import { leftOutLines } from '@/features/basket/ui/left-out'
 import { spendMoney, usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, usePaper } from '@/features/basket/ui/paper'
@@ -66,14 +67,16 @@ export function BasketFeatureSetup() {
   const names = new Map(spend.habits.map((h) => [h.assetId ?? '', displayName(h.assetId, h.name)]))
   const extra = spend.habits.filter((h) => !EVERYDAY.some((e) => e.id === h.assetId))
   let preview: ReturnType<typeof planBasket> | null = null
+  let leftOut: string[] = []
   if (step === 2 && currency) {
     try {
-      preview = planBasket({ budgetMicros: spend.budgetMicros, currency, entries: spend.entries, habits: spend.habits, week: weekKey(today) })
+      const input = { budgetMicros: spend.budgetMicros, currency, entries: spend.entries, habits: spend.habits, week: weekKey(today) }
+      preview = planBasket(input)
+      leftOut = leftOutLines(input, preview, (id) => names.get(id) ?? id)
     } catch {
       preview = null
     }
   }
-  const tooSmall = preview ? [...new Set(spend.habits.map((h) => h.assetId ?? ''))].filter((id) => id && !preview.legs.some((l) => l.assetId === id)) : []
 
   return (
     <ShellUiPage>
@@ -189,9 +192,9 @@ export function BasketFeatureSetup() {
               <Leader strong label="Total" value={usdc(spend.budgetMicros)} />
             </Receipt>
           ) : null}
-          {tooSmall.length > 0 ? (
+          {leftOut.length > 0 ? (
             <Notice title="Left out of this basket" tone="warn">
-              {`${tooSmall.map((id) => names.get(id) ?? id).join(', ')} ${tooSmall.length > 1 ? 'are' : 'is'} left out of this basket: each stock needs at least $1, and a basket buys at most 5. ${tooSmall.length > 1 ? 'Their' : 'Its'} share goes to the other companies. Raise the amount to buy ${tooSmall.length > 1 ? 'them' : 'it'} too.`}
+              {leftOut.join('\n')}
             </Notice>
           ) : null}
           <InkButton label="Make my first basket" onPress={finishSetup} />

@@ -1094,11 +1094,13 @@ export async function quoteRetry(order: Order, ids: string[], wallet: Wallet): P
       ? 'No live quote for this company right now'
       : !s.buyable
         ? (s.reason ?? 'Not buyable right now')
-        : s.micros !== l.micros
-          ? 'The quote was for a different amount'
-          : multiplier === null
-            ? 'The share size of this token could not be read, so it is not offered'
-            : null
+        : s.mint !== l.mint
+          ? 'The best price is now on a different token of this company'
+          : s.micros !== l.micros
+            ? 'The quote was for a different amount'
+            : multiplier === null
+              ? 'The share size of this token could not be read, so it is not offered'
+              : null
     if (why !== null) refused.push({ assetId: l.assetId, reason: why })
     else specs.push({ ...specOfLeg(l), multiplier: multiplier! })
   }

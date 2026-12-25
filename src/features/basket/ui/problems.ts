@@ -1,3 +1,5 @@
+import { friendlyError } from '../../shell/util/friendly-error'
+
 // again: the same action may work in a moment. requote: ask for a new quote and show it. none: nothing to retry from here.
 export type Next = 'again' | 'requote' | 'none'
 export interface Problem {
@@ -17,8 +19,8 @@ function timeout(m: string): Problem | null {
   return { next: 'none', text: 'The time to approve ran out before your wallet answered. Your wallet may still have sent it. Check your wallet before buying again.', title: 'Check your wallet' }
 }
 
-// A saved leg's error line in plain words.
-export const legWords = (error: string) => timeout(error)?.text ?? error
+// A saved leg's error line in plain words. Old saved lines may be raw, so none reaches the screen unfiltered.
+export const legWords = (error: string) => timeout(error)?.text ?? friendlyError(error)
 
 // What a refusal from the buy engine means for the person. Matched on the engine's own sentences, which its tests pin.
 // someBought: other legs of this order already went through, so a decline buys nothing more.

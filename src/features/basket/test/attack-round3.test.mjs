@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import * as kit from '@solana/kit'
 
-import { ataOf, clock, diskOrders, kill, legStates, makeWallet, planOf, proc, quote, RENT, restart, setup, SRC, submit, tick, until, USDC, retry } from './harness.mjs'
+import { ataOf, clock, diskOrders, kill, legStates, MINT, makeWallet, planOf, proc, quote, RENT, restart, setup, SRC, submit, tick, until, USDC, retry } from './harness.mjs'
 import { disk } from './mmkv-double.mjs'
 
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
@@ -19,7 +19,7 @@ const SEND = (max = 10) => ({ max_transactions_per_request: max, features: ['sol
 const ONE = [['aapl', 100]]
 const MIN = 60_000
 const DAY = 86_400_000
-const APPLE = { name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
+const APPLE = { mint: MINT('aapl'), name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
 const SOLREF = (at = new Date(Date.now() - 60_000)) => ({ price: 200, source: 'coingecko', at: at.toISOString() })
 const WITH_SOL = (at = new Date(Date.now() - 60_000), servedAt = Date.now()) => ({ ...APPLE, solReference: SOLREF(at), servedAt })
 
@@ -743,6 +743,7 @@ test('basket price: a stock price dated 10 minutes ahead of the service clock is
 test('SOL buy: a real-sized buy of a 140 dollar stock with a multiplier is bought, and the same buy at a 100 times worse stock quote is refused when it is quoted, with both prices in the refusal', async () => {
   for (const multiplier of [1.0028, 10]) {
     const NVDA = {
+      mint: MINT('aapl'),
       name: 'Nvidia',
       symbol: 'NVDAx',
       decimals: 8,

@@ -180,6 +180,7 @@ export async function ataOf(owner, program, mint) {
 
 // The default catalog: five companies and the S&P 500 token, each with its own mint.
 const ASSETS = ['nflx', 'aapl', 'tsla', 'msft', 'nvda', 'sp500']
+export const MINT = (id) => addr(10 + ASSETS.indexOf(id))
 
 export function makeWorld() {
   const w = {

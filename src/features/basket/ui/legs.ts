@@ -1,5 +1,6 @@
 import type { OrderLeg } from '@/features/basket/data-access/basket-orders'
 import type { Tone } from '@/features/basket/ui/paper'
+import { onChain } from '@/features/basket/util/order'
 
 export const LEG_WORD: Record<OrderLeg['status'], { text: string; tone: Tone }> = {
   confirmed: { text: 'BOUGHT', tone: 'good' },
@@ -15,9 +16,9 @@ export function legShares(l: Pick<OrderLeg, 'multiplier' | 'outAmount' | 'decima
   return (Number(l.outAmount) / 10 ** l.decimals) * l.multiplier
 }
 
-// A purchase that expired or failed was never seen on the chain, so a link would open "not found". Only bought and still-confirming legs get one.
-export function solscanUrl(l: Pick<OrderLeg, 'status' | 'signature'>): string | null {
-  return l.signature && (l.status === 'confirmed' || l.status === 'sent' || l.status === 'signed') ? 'https://solscan.io/tx/' + l.signature : null
+// A leg no node has reported (sent or signed, never seen) has no page on any explorer, so a link would open "not found". The engine's onChain decides.
+export function solscanUrl(l: Pick<OrderLeg, 'status' | 'signature' | 'seen'>): string | null {
+  return onChain(l) ? 'https://solscan.io/tx/' + l.signature : null
 }
 
 export function sharesText(n: number | null) {

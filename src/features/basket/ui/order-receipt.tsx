@@ -12,6 +12,7 @@ import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, Stamp, usePaper } from '@/features/basket/ui/paper'
 import { buyProblem, declined, legWords, needsNewQuote } from '@/features/basket/ui/problems'
 import { RetryReview, shortOf } from '@/features/basket/ui/retry-review'
+import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
 import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
 import { BasketError, isFeeRise, quoteRetry, retryLegs, type QuotedRetry } from '@/features/basket/util/buy-basket'
@@ -34,6 +35,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
   const [error, setError] = useState<{ title: string; message: string; again: Order | null } | null>(null)
   const [look, setLook] = useState<Look | null>(null)
   const never = useSpend().never
+  const [agreed, setAgreed] = useUnwrapAgreed(look?.quote ?? null)
   const [until, setUntil] = useState<number | null>(null)
   // "Not the wallet this basket was made for" and a retry priced for the old wallet must go when the wallet does.
   useWalletChange(wallet.account?.address, () => {
@@ -81,7 +83,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
     try {
       setError(null)
       setBusy(order.id)
-      await retryLegs(order.id, wallet, reviewed, { onWindow: (w) => setUntil(w.expiresAt) })
+      await retryLegs(order.id, wallet, agreed ? { ...reviewed, unwrapOk: true } : reviewed, { onWindow: (w) => setUntil(w.expiresAt) })
       setLook(null)
     } catch (e) {
       // An old review, a fee rise or a price refusal shows a new review. It is never approved without another tap.
@@ -155,6 +157,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
       ) : null}
       {busy !== null && busy !== 'check' && until && look ? <WindowNotice noun="purchase" onAgain={() => void review(look.order, 'Check the numbers again, then approve.')} until={until} /> : null}
       {look ? <RetryReview note={look.note} quote={look.quote} /> : null}
+      {look ? <UnwrapConsent agreed={agreed} lamports={look.quote.cost.unwrapsLamports} onChange={setAgreed} /> : null}
 
       {retryOrders.map((o) => {
         const n = legsToRetry(o).length
@@ -164,7 +167,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
             <View key={o.id} style={{ gap: 10 }}>
               <InkButton
                 busy={busy === o.id}
-                disabled={busy !== null || shortOf(reviewed) !== null}
+                disabled={busy !== null || shortOf(reviewed) !== null || (reviewed.cost.unwrapsLamports > 0 && !agreed)}
                 hint="Opens your wallet to approve the retry"
                 label={reviewed.approvals > 1 ? `Approve in ${reviewed.approvals} steps` : 'Approve and retry'}
                 onPress={() => void retry(o, reviewed)}

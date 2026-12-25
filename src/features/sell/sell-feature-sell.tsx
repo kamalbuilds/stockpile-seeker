@@ -12,6 +12,7 @@ import { dayLabel, toCents, usdc } from '@/features/basket/ui/money'
 import { Label, Leader, Mono, Receipt, Serif, Stamp, usePaper, type Tone } from '@/features/basket/ui/paper'
 import { legShares, sharesText, solscanUrl } from '@/features/basket/ui/legs'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
+import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
 import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import { formatError } from '@/features/wallet/util/format-error'
@@ -76,7 +77,9 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
   const attempt = useRef(0)
   const owner = wallet.account?.address ?? null
   const mine = sells.filter((o) => o.legs.some((l) => l.mint === mint))
-  const inFlight = hasPendingSale(mine, mint)
+  const inFlight = hasPendingSale(mine, mint, owner ?? undefined)
+  const quoted = review.s === 'quoted' || review.s === 'signing' ? review.q : null
+  const [agreed, setAgreed] = useUnwrapAgreed(quoted)
   const [now] = useState(() => Date.now())
   const closed = marketClosed(now)
 
@@ -130,7 +133,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
     const mine = ++attempt.current
     try {
       setReview({ portion: want, q, s: 'signing' })
-      await sellToken(q, wallet, (until) => setReview((r) => (r.s === 'signing' ? { ...r, until } : r)))
+      await sellToken(agreed ? { ...q, unwrapOk: true } : q, wallet, (until) => setReview((r) => (r.s === 'signing' ? { ...r, until } : r)))
       if (mine === attempt.current) setReview({ s: 'idle' })
     } catch (e) {
       if (mine !== attempt.current) return
@@ -142,7 +145,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
   const reviewing = review.s === 'quoted' || review.s === 'signing'
   const q = reviewing ? review.q : null
   const gap = q ? gapLevel(q.lossPct) : null
-  const approveOff = !!q && q.lamports < q.feeLamports + q.rentLamports
+  const approveOff = !!q && (q.lamports < q.feeLamports + q.rentLamports || (q.unwrapsLamports > 0 && !agreed))
 
   return (
     <ShellUiPage>
@@ -252,6 +255,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
           {q && q.lamports < q.feeLamports + q.rentLamports ? (
             <Notice title="Not enough SOL for the fee" tone="bad">{`You have ${solText(q.lamports)} and the fee and rent need ${solText(q.feeLamports + q.rentLamports)}.`}</Notice>
           ) : null}
+          {q ? <UnwrapConsent agreed={agreed} lamports={q.unwrapsLamports} noun="sale" onChange={setAgreed} /> : null}
           {review.s === 'error' ? <Notice title="Not sold" tone="bad">{review.message}</Notice> : null}
           {review.s === 'noroute' ? (
             <View style={{ gap: 8 }}>

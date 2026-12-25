@@ -16,6 +16,7 @@ import { dayLabel, reasonFor, spendMoney, usdc } from '@/features/basket/ui/mone
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, usePaper } from '@/features/basket/ui/paper'
 import { buyProblem, needsNewQuote } from '@/features/basket/ui/problems'
+import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
 import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { BasketError, buyBasket, isFeeRise, quoteBasket, type QuotedBasket } from '@/features/basket/util/buy-basket'
 import {
@@ -75,7 +76,9 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   const [review, setReview] = useState<Review>({ s: 'idle' })
   const attempt = useRef(0)
   const flying = useRef(0)
-  const last = useMemo(() => lastBasket(orders), [orders])
+  const last = useMemo(() => lastBasket(orders, wallet.account?.address), [orders, wallet.account?.address])
+  const quoted = review.s === 'quoted' || review.s === 'signing' ? review.q : null
+  const [agreed, setAgreed] = useUnwrapAgreed(quoted)
   const blocked = buyBlock(spend.country)
   const damaged = orderStore.damaged?.() ?? false
   const skipped = spend.skippedWeeks.includes(week)
@@ -154,7 +157,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
       setReview({ q, s: 'signing' })
       flying.current++
       onSigning(true)
-      await buyBasket(q, wallet, { onWindow: (w) => setReview((r) => (r.s === 'signing' ? { ...r, until: w.expiresAt } : r)) })
+      await buyBasket(agreed ? { ...q, unwrapOk: true } : q, wallet, { onWindow: (w) => setReview((r) => (r.s === 'signing' ? { ...r, until: w.expiresAt } : r)) })
       if (mine === attempt.current) setReview({ s: 'idle' })
     } catch (e) {
       if (mine !== attempt.current) return
@@ -175,7 +178,6 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   }
 
   const reviewing = review.s === 'quoted' || review.s === 'signing'
-  const quoted = review.s === 'quoted' ? review.q : review.s === 'signing' ? review.q : null
   const offline = preview.isError
   const leftOut = quoted ? quoted.dropped : (preview.data?.dropped ?? []).map((d) => ({ ...d, name: nameOf(d.assetId) }))
 
@@ -291,12 +293,14 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
       ) : null}
       {quoted && quoted.mode === 'signAndSend' ? <Notice title="Your wallet sends for you" tone="ink">It signs and sends each purchase in one step, then we confirm it on Solana.</Notice> : null}
 
+      {quoted ? <UnwrapConsent agreed={agreed} lamports={quoted.cost.unwrapsLamports} onChange={setAgreed} /> : null}
+
       {reviewing ? <Notice title="A tokenized stock follows a company's share price. Its value can fall, and it may not carry voting rights." tone="ink" /> : null}
 
       {blocked ? null : reviewing && quoted ? (
         <InkButton
           busy={review.s === 'signing'}
-          disabled={damaged || quoted.balances.usdcMicros < quoted.budgetMicros || quoted.balances.lamports < quoted.cost.totalLamports}
+          disabled={damaged || quoted.balances.usdcMicros < quoted.budgetMicros || quoted.balances.lamports < quoted.cost.totalLamports || (quoted.cost.unwrapsLamports > 0 && !agreed)}
           hint="Opens your wallet to approve the purchase"
           label={review.s === 'signing' ? 'Waiting for your wallet' : quoted.approvals > 1 ? `Approve in ${quoted.approvals} steps` : 'Approve and buy'}
           onPress={() => void approve(quoted)}

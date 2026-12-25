@@ -7,6 +7,7 @@ import { LEG_WORD, legShares, sharesText, solscanUrl } from '@/features/basket/u
 import { dayLabel, usdc } from '@/features/basket/ui/money'
 import { fridayLabel } from '@/features/basket/ui/week-label'
 import { displayName } from '@/features/basket/ui/names'
+import { legWords } from '@/features/basket/ui/problems'
 import { Label, Leader, Mono, Receipt, Serif, Stamp, usePaper } from '@/features/basket/ui/paper'
 import { useSells } from '@/features/sell/data-access/sell-orders'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
@@ -42,7 +43,7 @@ export function BasketFeatureHistory() {
               const shares = sharesText(legShares(l))
               return (
                 <View key={l.assetId + l.signature} style={{ gap: 4 }}>
-                  <Leader label={displayName(l.assetId, l.name)} sub={[shares, l.error].filter(Boolean).join('  ')} tone={w.tone} value={usdc(l.micros)} />
+                  <Leader label={displayName(l.assetId, l.name)} sub={[shares, l.error ? legWords(l.error) : null].filter(Boolean).join('  ')} tone={w.tone} value={usdc(l.micros)} />
                   <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
                     <Stamp text={w.text} tone={w.tone} />
                     {solscanUrl(l) ? <TextAction label="View on Solscan" onPress={() => void Linking.openURL(solscanUrl(l)!)} /> : null}
@@ -68,7 +69,7 @@ export function BasketFeatureHistory() {
               <View key={l.mint + l.signature} style={{ gap: 4 }}>
                 <Leader
                   label={l.name}
-                  sub={[sharesText(legShares(l)), l.error].filter(Boolean).join('  ')}
+                  sub={[sharesText(legShares(l)), l.error ? legWords(l.error) : null].filter(Boolean).join('  ')}
                   tone={LEG_WORD[l.status].tone}
                   value={'about ' + usdc(l.micros)}
                 />
