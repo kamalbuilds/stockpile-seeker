@@ -140,9 +140,9 @@ function normalizeState(value: unknown) {
       url: storedCluster?.url ?? cluster.url,
     })
   })
-  const fallbackCluster = findFallbackCluster(clusters, stored.clusterId)
 
-  return fallbackCluster ? { clusterId: fallbackCluster.id, clusters } : createDefaultState()
+  // Every purchase and sale is mainnet money and the switcher is gone: a cluster saved by an older version (devnet in v0.3.0) is not kept.
+  return findEnabledCluster(clusters, DEFAULT_CLUSTER_ID) ? { clusterId: DEFAULT_CLUSTER_ID, clusters } : createDefaultState()
 }
 
 function serializeState(state: ClusterStoreState): StoredClusterState {

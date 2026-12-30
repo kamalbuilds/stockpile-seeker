@@ -9,7 +9,7 @@ export const INDEX_NAME = 'S&P 500 index'
 // The S&P 500 leg takes at most one fifth of the budget when companies are also bought.
 export const INDEX_SHARE_DENOMINATOR = 5
 // Residents of these countries (ISO 3166-1 alpha-2) cannot buy. Selling and viewing holdings are never blocked.
-export const BLOCKED_COUNTRIES: readonly string[] = ['US', 'GB', 'CA', 'AU']
+export const BLOCKED_COUNTRIES: readonly string[] = ['US', 'GB', 'CA', 'AU', 'PR', 'GU', 'VI', 'AS', 'MP']
 
 export interface Entry {
   id: string

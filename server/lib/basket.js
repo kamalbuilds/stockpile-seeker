@@ -10,7 +10,7 @@ export const MAX_BASKET_MICROS = 100_000_000
 export const MAX_IMPACT_PCT = 1
 export const MAX_REFERENCE_GAP_PCT = 5
 export const MAX_ROUND_TRIP_PCT = 2
-export const BLOCKED_COUNTRIES = ['US', 'GB', 'CA', 'AU']
+export const BLOCKED_COUNTRIES = ['US', 'GB', 'CA', 'AU', 'PR', 'GU', 'VI', 'AS', 'MP']
 
 const ID = /^[a-z0-9-]{1,80}$/
 const MICROS = /^[1-9][0-9]{0,9}$/
