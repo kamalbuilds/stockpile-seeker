@@ -87,8 +87,8 @@ export async function getAsset(id) {
   let chart = []
   let close = null
   if (d.asset_type === 'stock') {
-    const c = await cg(`/rwas/${encodeURIComponent(id)}/market_chart?days=7`, 300_000)
-    chart = (c.tokenized_prices || []).map(([t, p]) => [t, Number(p.toFixed(4))])
+    const c = await cg(`/rwas/${encodeURIComponent(id)}/market_chart?days=7`, 300_000).catch(() => null)
+    chart = (c?.tokenized_prices || []).map(([t, p]) => [t, Number(p.toFixed(4))])
     const closeAt = lastCloseMs()
     const nearest = chart.reduce(
       (acc, pt) => (Math.abs(pt[0] - closeAt) < Math.abs((acc?.[0] ?? Infinity) - closeAt) ? pt : acc),

@@ -120,17 +120,30 @@ async function smartMoney(mint) {
   }
 }
 
-async function tokenFacts(mint) {
+// Issuer powers come from the mint account on Solana. CoinGecko returns null for them on Token-2022 mints, so it is never used here.
+function issuerPowers(auth) {
+  if (!auth) return 'This mint could not be read from Solana right now, so whether the issuer can freeze, pause or move tokens is unknown.'
+  const can = [
+    auth.freeze && 'freeze your balance',
+    auth.pause && 'pause all transfers',
+    auth.delegate && 'move tokens out of any wallet',
+  ].filter(Boolean)
+  if (!can.length) return 'No freeze, pause or transfer authority is set on this mint, so the issuer cannot freeze or move your balance.'
+  const list = can.length > 1 ? `${can.slice(0, -1).join(', ')} and ${can[can.length - 1]}` : can[0]
+  return `The issuer can ${list}. That is standard for regulated stock tokens: it lets the issuer comply with sanctions and court orders.`
+}
+
+async function tokenFacts(mint, cfg) {
   const a = (await cg(`${GT}/tokens/${mint}/info`, 3_600_000)).data.attributes
-  const freeze = a.freeze_authority || null
-  const mintAuth = a.mint_authority || null
-  const note = freeze
-    ? 'The issuer holds a freeze authority. That is standard for regulated stock tokens: it lets the issuer comply with sanctions and court orders.'
-    : 'No freeze authority is set on this mint, so the issuer cannot freeze your balance.'
+  const auth = cfg?.auth ?? null
+  const note = issuerPowers(auth)
   return {
     name: a.name,
-    freezeAuthority: freeze,
-    mintAuthority: mintAuth,
+    onChain: auth !== null,
+    freezeAuthority: auth?.freeze ?? null,
+    mintAuthority: auth?.mint ?? null,
+    pauseAuthority: auth?.pause ?? null,
+    permanentDelegate: auth?.delegate ?? null,
     websites: (a.websites || []).slice(0, 3),
     twitter: a.twitter_handle || null,
     verified: a.gt_verified === true,
@@ -169,7 +182,7 @@ export async function getInsights({ id, mint, pool, cur }) {
     need(pool, () => candles(pool, cfg)),
     part(() => exchanges(id)),
     part(() => smartMoney(mint)),
-    part(() => tokenFacts(mint)),
+    part(() => tokenFacts(mint, cfg)),
     cur ? part(() => fx(cur)) : Promise.resolve({ ok: false, error: 'no currency requested' }),
   ])
   return {

@@ -132,3 +132,16 @@ test('the SOL price is cached for at most 60 seconds', async () => {
   await getAsset('nvidia')
   assert.equal(stub.calls.filter((c) => c.url.includes('simple/price')).length, 2, 'after 60 seconds it is read again')
 })
+
+test('a failed chart call keeps issuers and reference, a failed asset call still throws', async () => {
+  const base = routes('chartless', 'Xchart', 'Ochart', { Xchart: mint(8, SPLIT), Ochart: mint(9, SPLIT) })
+  stub = stubFetch([[/\/rwas\/chartless\/market_chart/, () => ({ status: 500, body: {} })], ...base])
+  const a = await getAsset('chartless')
+  assert.deepEqual(a.chart, [])
+  assert.equal(a.close, null)
+  assert.equal(a.reference.price, 64.46)
+  assert.ok(a.issuers.length)
+  stub.restore()
+  stub = stubFetch([[/\/rwas\/chartless2\?tokens=true/, () => ({ status: 500, body: {} })], ...base])
+  await assert.rejects(getAsset('chartless2'), /CoinGecko 500/)
+})

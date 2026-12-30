@@ -78,8 +78,11 @@ export interface Insights {
   smartMoney: Part<{ traders: number; inProfit: number; exited: number; biggestPnlUsd: number; totalPnlUsd: number }>
   token: Part<{
     name: string
+    onChain: boolean
     freezeAuthority: string | null
     mintAuthority: string | null
+    pauseAuthority: string | null
+    permanentDelegate: string | null
     websites: string[]
     twitter: string | null
     verified: boolean
