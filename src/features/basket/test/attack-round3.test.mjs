@@ -347,6 +347,44 @@ for (const [mode, caps] of [['sign-only', SIGN(1)], ['sign-and-send', SEND(1)]])
     },
   })
 
+// A wallet that signs and sends in its own process. An app that is already dead never opens it: the harness wallet makes the same refusal.
+const sendBuyer = (ctx) => ({
+  chain: 'solana:mainnet',
+  account: ctx.wallet.account,
+  signAndSendTransaction: async ([tx]) => {
+    if (proc.dead) return new Promise(() => {})
+    const signed = await kit.signTransaction([ctx.wallet.signer.keyPair], tx)
+    await submit(ctx.world, kit.getBase64EncodedWireTransaction(signed))
+    if (ctx.killWalletSend) {
+      kill()
+      return new Promise(() => {})
+    }
+    return [Uint8Array.from(kit.getBase58Encoder().encode(kit.getSignatureFromTransaction(signed)))]
+  },
+})
+
+// Killed at the first write of the buy, the app is gone before it opens the wallet. A dead app that still reached the wallet landed the purchase
+// at a random moment of the recovery, so the sweep below sometimes read "sent" and sometimes "confirmed" for the same kill point.
+test('kill sweep: an app killed at the write that records the buy never opens the sign-and-send wallet, so nothing lands', async () => {
+  const ctx = await setup()
+  const owner = ctx.wallet.account.address
+  const mint = ctx.world.mintOf('aapl')
+  const s = await shelf(ctx)
+  const q = await s.quoteBuy(2, 'USDC', mint, owner, APPLE)
+  disk.set = (k, v) => {
+    Map.prototype.set.call(disk, k, v)
+    if (k === 'shelf-buys:orders') kill()
+    return disk
+  }
+  try {
+    s.executeBuy(sendBuyer(ctx), owner, q, APPLE).catch(() => {})
+    await until(() => proc.dead, 'killed')
+  } finally {
+    delete disk.set
+  }
+  await assert.rejects(until(() => landings(ctx, 'aapl') > 0, 'a landing'), /never reached/)
+})
+
 for (const pay of ['USDC', 'SOL'])
   for (const mode of ['sign-only', 'sign-and-send']) {
     const asset = () => (pay === 'SOL' ? WITH_SOL() : APPLE)
@@ -359,19 +397,7 @@ for (const pay of ['USDC', 'SOL'])
         ctx.buyer =
           mode === 'sign-only'
             ? ctx.wallet
-            : {
-                chain: 'solana:mainnet',
-                account: ctx.wallet.account,
-                signAndSendTransaction: async ([tx]) => {
-                  const signed = await kit.signTransaction([ctx.wallet.signer.keyPair], tx)
-                  await submit(ctx.world, kit.getBase64EncodedWireTransaction(signed))
-                  if (ctx.killWalletSend) {
-                    kill()
-                    return new Promise(() => {})
-                  }
-                  return [Uint8Array.from(kit.getBase58Encoder().encode(kit.getSignatureFromTransaction(signed)))]
-                },
-              }
+            : sendBuyer(ctx)
         ctx.q = await (await shelf(ctx)).quoteBuy(2, pay, mint, owner, asset())
         return ctx
       },
