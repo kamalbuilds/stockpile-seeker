@@ -54,10 +54,7 @@ test('token facts read freeze, pause and permanent delegate from the mint even w
     infoRoute({ freeze_authority: null, mint_authority: null }),
   ])
   assert.equal(t.ok, true)
-  assert.deepEqual(
-    [t.data.onChain, t.data.freezeAuthority, t.data.mintAuthority, t.data.pauseAuthority, t.data.permanentDelegate],
-    [true, FREEZE, MINTER, MINTER, MINTER],
-  )
+  assert.deepEqual([t.data.freezeAuthority, t.data.mintAuthority], [FREEZE, MINTER])
   assert.match(t.data.note, /can freeze your balance, pause all transfers and move tokens out of any wallet/)
   assert.doesNotMatch(t.data.note, /cannot/)
 })
@@ -65,20 +62,19 @@ test('token facts read freeze, pause and permanent delegate from the mint even w
 test('token facts: authorities truly absent on chain say the issuer cannot freeze or move', async () => {
   const m = 'KoxAbsent1'
   const t = await facts(m, [[RPC, rpc({ [m]: withAuth({ freezeAuthority: null, mintAuthority: null }) })], infoRoute({})])
-  assert.deepEqual(
-    [t.data.onChain, t.data.freezeAuthority, t.data.mintAuthority, t.data.pauseAuthority, t.data.permanentDelegate],
-    [true, null, null, null, null],
-  )
+  assert.deepEqual([t.data.freezeAuthority, t.data.mintAuthority], [null, null])
   assert.match(t.data.note, /cannot freeze or move/)
 })
 
-test('token facts: a failed chain read is unknown, never none and never cannot freeze', async () => {
-  const t = await facts('KoxDown1', [[RPC, () => ({ status: 429, body: {} })], infoRoute({ freeze_authority: null, mint_authority: null })])
-  assert.equal(t.ok, true)
-  assert.equal(t.data.onChain, false)
-  assert.deepEqual([t.data.freezeAuthority, t.data.pauseAuthority, t.data.permanentDelegate], [null, null, null])
-  assert.match(t.data.note, /unknown/)
-  assert.doesNotMatch(t.data.note, /cannot freeze/)
+test('token facts: a failed chain read hides the card and leaves other sections ok', async () => {
+  stub = stubFetch([
+    [RPC, () => ({ status: 429, body: {} })],
+    infoRoute({ freeze_authority: null, mint_authority: null }),
+    [/holders_chart/, () => ({ data: { attributes: { token_holders_list: [['2026-12-01T00:00:00Z', 10], ['2026-12-08T00:00:00Z', 12]] } } })],
+  ])
+  const ins = await getInsights({ id: 'x', mint: 'KoxDown1', pool: POOL, cur: '' })
+  assert.equal(ins.token.ok, false)
+  assert.equal(ins.holders.ok, true)
 })
 
 test('token facts: a pause authority that was revoked is not a power', async () => {
@@ -87,7 +83,6 @@ test('token facts: a pause authority that was revoked is not a power', async () 
     [RPC, rpc({ [m]: withAuth({ freezeAuthority: FREEZE, mintAuthority: null }, [{ extension: 'pausableConfig', state: { authority: null, paused: false } }]) })],
     infoRoute({}),
   ])
-  assert.equal(t.data.pauseAuthority, null)
   assert.match(t.data.note, /can freeze your balance\./)
 })
 

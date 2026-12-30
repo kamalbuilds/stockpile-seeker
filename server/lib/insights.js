@@ -122,7 +122,6 @@ async function smartMoney(mint) {
 
 // Issuer powers come from the mint account on Solana. CoinGecko returns null for them on Token-2022 mints, so it is never used here.
 function issuerPowers(auth) {
-  if (!auth) return 'This mint could not be read from Solana right now, so whether the issuer can freeze, pause or move tokens is unknown.'
   const can = [
     auth.freeze && 'freeze your balance',
     auth.pause && 'pause all transfers',
@@ -135,20 +134,18 @@ function issuerPowers(auth) {
 
 async function tokenFacts(mint, cfg) {
   const a = (await cg(`${GT}/tokens/${mint}/info`, 3_600_000)).data.attributes
-  const auth = cfg?.auth ?? null
-  const note = issuerPowers(auth)
+  const auth = cfg?.auth
+  // An unread mint must hide the card: installed apps print "none" for a null authority.
+  if (!auth) throw new Error('mint authorities unavailable from Solana')
   return {
     name: a.name,
-    onChain: auth !== null,
-    freezeAuthority: auth?.freeze ?? null,
-    mintAuthority: auth?.mint ?? null,
-    pauseAuthority: auth?.pause ?? null,
-    permanentDelegate: auth?.delegate ?? null,
+    freezeAuthority: auth.freeze,
+    mintAuthority: auth.mint,
     websites: (a.websites || []).slice(0, 3),
     twitter: a.twitter_handle || null,
     verified: a.gt_verified === true,
     score: num(a.gt_score),
-    note,
+    note: issuerPowers(auth),
   }
 }
 
