@@ -10,7 +10,7 @@ const NFLX = { multiplier: '1', newMultiplier: '10', newMultiplierEffectiveTimes
 
 test('multiplierAt switches to the new multiplier at the effective timestamp', () => {
   const cfg = parseMint(mint(8, NFLX))
-  assert.deepEqual(cfg, { decimals: 8, current: 1, next: 10, effectiveAt: 1763337300 })
+  assert.deepEqual(cfg, { decimals: 8, current: 1, next: 10, effectiveAt: 1763337300, auth: null })
   assert.equal(multiplierAt(cfg, 1763337299), 1)
   assert.equal(multiplierAt(cfg, 1763337300), 10)
   assert.equal(multiplierAt(null, 1763337300), null)
@@ -23,7 +23,7 @@ test('perShare divides raw price by the multiplier and refuses a missing one', (
 })
 
 test('parseMint: no extension is 1, a bad config or a non-mint is null', () => {
-  assert.deepEqual(parseMint(mint(6)), { decimals: 6, current: 1, next: 1, effectiveAt: 0 })
+  assert.deepEqual(parseMint(mint(6)), { decimals: 6, current: 1, next: 1, effectiveAt: 0, auth: null })
   assert.equal(parseMint(null), null)
   assert.equal(parseMint({ data: { parsed: { type: 'account', info: {} } } }), null)
   assert.equal(parseMint(mint(8, { ...NFLX, newMultiplier: '0' })), null)

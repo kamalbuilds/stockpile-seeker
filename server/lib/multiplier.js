@@ -9,18 +9,29 @@ export const multiplierAt = (cfg, tSec) => (cfg ? (tSec >= cfg.effectiveAt ? cfg
 export const perShare = (rawPrice, multiplier) => (rawPrice != null && multiplier ? rawPrice / multiplier : null)
 
 // A mint with no scaledUiAmountConfig has multiplier 1. A missing account, a non-mint or a malformed config is null.
+// auth is what the mint account itself says about issuer powers, or null when the account does not carry the fields.
 export function parseMint(account) {
   const parsed = account?.data?.parsed
   if (parsed?.type !== 'mint' || !Number.isInteger(parsed.info?.decimals)) return null
   const { decimals, extensions = [] } = parsed.info
+  const state = (name) => extensions.find((e) => e.extension === name)?.state
+  const auth =
+    'freezeAuthority' in parsed.info && 'mintAuthority' in parsed.info
+      ? {
+          freeze: parsed.info.freezeAuthority || null,
+          mint: parsed.info.mintAuthority || null,
+          pause: state('pausableConfig')?.authority || null,
+          delegate: state('permanentDelegate')?.delegate || null,
+        }
+      : null
   const ext = extensions.find((e) => e.extension === 'scaledUiAmountConfig')
-  if (!ext) return { decimals, current: 1, next: 1, effectiveAt: 0 }
+  if (!ext) return { decimals, current: 1, next: 1, effectiveAt: 0, auth }
   const { multiplier, newMultiplier, newMultiplierEffectiveTimestamp } = ext.state || {}
   const current = Number(multiplier)
   const next = Number(newMultiplier)
   const effectiveAt = Number(newMultiplierEffectiveTimestamp)
   if (!(current > 0 && next > 0 && Number.isFinite(current + next + effectiveAt))) return null
-  return { decimals, current, next, effectiveAt }
+  return { decimals, current, next, effectiveAt, auth }
 }
 
 async function readBatch(mints) {
@@ -39,7 +50,7 @@ async function readBatch(mints) {
   }
 }
 
-// mint -> { decimals, current, next, effectiveAt } | null, one batched RPC read per 100 uncached mints.
+// mint -> { decimals, current, next, effectiveAt, auth } | null, one batched RPC read per 100 uncached mints.
 export async function getMintConfigs(mints) {
   const out = new Map()
   const need = []

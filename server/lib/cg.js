@@ -5,7 +5,10 @@ const cache = new Map()
 export async function cg(path, ttlMs = 30_000) {
   const hit = cache.get(path)
   if (hit && hit.until > Date.now()) return hit.value
-  const res = await fetch(BASE + path, { headers: { 'x-cg-pro-api-key': process.env.COINGECKO_API_KEY } })
+  const res = await fetch(BASE + path, {
+    headers: { 'x-cg-pro-api-key': process.env.COINGECKO_API_KEY },
+    signal: AbortSignal.timeout(5000), // four sequential calls in getAsset must fit Vercel's 20 s
+  })
   if (!res.ok) throw new Error(`CoinGecko ${res.status} on ${path.split('?')[0]}`)
   const value = await res.json()
   cache.set(path, { value, until: Date.now() + ttlMs })

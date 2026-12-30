@@ -31,6 +31,7 @@ export async function getIssuers(id) {
   const [onchain, cfgs] = await Promise.all([
     sol.length
       ? cg(`/onchain/networks/solana/tokens/multi/${sol.map((t) => t.platforms.solana).join(',')}`, 30_000).then((j) => j.data || [])
+          .catch(() => []) // no onchain read means no price, no pool: such an issuer is never routable
       : [],
     getMintConfigs(sol.map((t) => t.platforms.solana)),
   ])
@@ -87,8 +88,8 @@ export async function getAsset(id) {
   let chart = []
   let close = null
   if (d.asset_type === 'stock') {
-    const c = await cg(`/rwas/${encodeURIComponent(id)}/market_chart?days=7`, 300_000)
-    chart = (c.tokenized_prices || []).map(([t, p]) => [t, Number(p.toFixed(4))])
+    const c = await cg(`/rwas/${encodeURIComponent(id)}/market_chart?days=7`, 300_000).catch(() => null)
+    chart = (c?.tokenized_prices || []).map(([t, p]) => [t, Number(p.toFixed(4))])
     const closeAt = lastCloseMs()
     const nearest = chart.reduce(
       (acc, pt) => (Math.abs(pt[0] - closeAt) < Math.abs((acc?.[0] ?? Infinity) - closeAt) ? pt : acc),

@@ -132,3 +132,44 @@ test('the SOL price is cached for at most 60 seconds', async () => {
   await getAsset('nvidia')
   assert.equal(stub.calls.filter((c) => c.url.includes('simple/price')).length, 2, 'after 60 seconds it is read again')
 })
+
+test('a failed chart call keeps issuers and reference, a failed asset call still throws', async () => {
+  const base = routes('chartless', 'Xchart', 'Ochart', { Xchart: mint(8, SPLIT), Ochart: mint(9, SPLIT) })
+  stub = stubFetch([[/\/rwas\/chartless\/market_chart/, () => ({ status: 500, body: {} })], ...base])
+  const a = await getAsset('chartless')
+  assert.deepEqual(a.chart, [])
+  assert.equal(a.close, null)
+  assert.equal(a.reference.price, 64.46)
+  assert.ok(a.issuers.length)
+  stub.restore()
+  stub = stubFetch([[/\/rwas\/chartless2\?tokens=true/, () => ({ status: 500, body: {} })], ...base])
+  await assert.rejects(getAsset('chartless2'), /CoinGecko 500/)
+})
+
+const onchainDown = (id, handler) => [
+  [new RegExp('onchain/networks/solana/tokens/multi/'), handler],
+  ...routes(id, 'X' + id, 'O' + id, { ['X' + id]: mint(8, SPLIT), ['O' + id]: mint(9, SPLIT) }),
+]
+
+const assertNoPrices = (a) => {
+  assert.equal(a.reference.price, 64.46)
+  assert.equal(a.issuers.length, 2)
+  for (const i of a.issuers) assert.deepEqual([i.price, i.pool, i.premiumPct, i.routable], [null, null, null, false])
+  assert.equal(a.best, null)
+}
+
+test('a failed onchain call keeps the company and reference, and no issuer is routable or best', async () => {
+  stub = stubFetch(onchainDown('onchainfail', () => ({ status: 500, body: {} })))
+  assertNoPrices(await getAsset('onchainfail'))
+  assert.ok(!stub.calls.some((c) => c.url.includes('jup.ag')), 'no quote for an issuer with no price')
+})
+
+test('a hung CoinGecko call is aborted by a timeout instead of hanging the asset', async () => {
+  const hang = (_m, init) =>
+    new Promise((_, reject) => {
+      if (!init.signal) return reject(new Error('no timeout signal'))
+      init.signal.addEventListener('abort', () => reject(init.signal.reason))
+    })
+  stub = stubFetch(onchainDown('onchainhung', hang))
+  assertNoPrices(await getAsset('onchainhung'))
+})
