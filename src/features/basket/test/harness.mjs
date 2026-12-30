@@ -679,6 +679,7 @@ async function route(w, url, init) {
       return json(await buildSwap(w, body))
     }
   }
+  if (u.host === 'shelf-api-rose.vercel.app' && u.pathname === '/api/country') return json({ country: 'IN' })
   if (u.host === 'shelf-api-rose.vercel.app' && u.pathname === '/api/basket') {
     const ids = u.searchParams.get('ids').split(',').filter(Boolean)
     const micros = u.searchParams.get('micros').split(',').filter(Boolean).map(Number)
