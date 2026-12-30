@@ -31,6 +31,7 @@ export async function getIssuers(id) {
   const [onchain, cfgs] = await Promise.all([
     sol.length
       ? cg(`/onchain/networks/solana/tokens/multi/${sol.map((t) => t.platforms.solana).join(',')}`, 30_000).then((j) => j.data || [])
+          .catch(() => []) // no onchain read means no price, no pool: such an issuer is never routable
       : [],
     getMintConfigs(sol.map((t) => t.platforms.solana)),
   ])
