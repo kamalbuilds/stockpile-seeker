@@ -10,7 +10,7 @@ const spend = [
 let budget = 10
 const $ = (s) => document.querySelector(s)
 const money = (n) => '$' + n.toFixed(2)
-const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text })
+const el = (tag, text, className = '') => Object.assign(document.createElement(tag), { textContent: text, className })
 
 function step(label, sign, onClick) {
   const b = el('button', sign)
@@ -20,41 +20,32 @@ function step(label, sign, onClick) {
   return b
 }
 
+// One row per place you spent: what it cost, and the stock it buys on Friday.
 const rows = spend.map((s) => {
-  const row = el('div', '')
-  row.className = 'row'
-  const value = el('b', '')
+  const row = el('li', '', 'row')
+  const name = el('span', s.name, 'who')
+  const note = el('small', '')
+  const stock = el('b', '')
   const change = (by) => () => {
     s.cents = Math.min(20000, Math.max(0, s.cents + by))
     draw()
   }
-  row.append(el('span', s.name), step(`Spend less at ${s.name}`, '−', change(-200)), value, step(`Spend more at ${s.name}`, '+', change(200)))
-  $('#spend').append(row)
-  return () => (value.textContent = money(s.cents / 100))
+  name.append(note)
+  row.append(name, step(`Spend less at ${s.name}`, '−', change(-200)), step(`Spend more at ${s.name}`, '+', change(200)), stock)
+  $('#rows').append(row)
+  return (cents) => {
+    const spent = `spent ${money(s.cents / 100)}`
+    note.textContent = s.id ? (s.cents && !cents ? `${spent}, under $1 of stock` : spent) : `${spent}, buys S&P 500`
+    stock.textContent = money(cents / 100)
+  }
 })
 
 function draw() {
-  rows.forEach((r) => r())
-  $('#budget').textContent = '$' + budget
   const { legs, index } = split(spend, budget * 1e6)
-  const shown = inCents([...legs.map((l) => l.micros), index].filter(Boolean))
-  const line = (name, note, cents) => {
-    const li = el('li', '')
-    const left = el('span', name)
-    left.append(el('small', note))
-    li.append(left, el('b', money(cents / 100)))
-    return li
-  }
-  const items = legs.map((l, i) => {
-    const s = spend.find((x) => x.id === l.id)
-    return line(s.name, `you spent ${money(s.cents / 100)}`, shown[i])
-  })
-  if (index) items.push(line('S&P 500 index', 'for spending with no listed company', shown.at(-1)))
-  $('#basket').replaceChildren(...items)
-  const total = legs.reduce((a, l) => a + l.micros, index)
-  $('#total').textContent = money(total / 1e6)
-  const out = spend.filter((s) => s.id && s.cents > 0 && !legs.some((l) => l.id === s.id)).map((s) => s.name)
-  $('#leftover').textContent = out.length ? `${out.join(', ')} would get under $1, so that money went to the others.` : ''
+  const shown = inCents([...legs.map((l) => l.micros), index])
+  spend.forEach((s, i) => rows[i](s.id ? (shown[legs.findIndex((l) => l.id === s.id)] ?? 0) : shown.at(-1)))
+  $('#budget').textContent = money(budget)
+  $('#empty').hidden = legs.length > 0 || index > 0
 }
 
 $('#less').onclick = () => { budget = Math.max(1, budget - 1); draw() }

@@ -1,11 +1,29 @@
 // node site/check-countries.mjs [path/to/countries.js] : fails when the lists on /terms differ from the app and server rules.
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { countryName } from '../src/features/basket/ui/countries.ts'
 
-const file = process.argv[2] ? resolve(process.argv[2]) : new URL('../server/lib/countries.js', import.meta.url).pathname
-const { BLOCKED_COUNTRIES, ISSUERS, LISTS, UKRAINE } = await import(pathToFileURL(file))
+// Before the release branch merges, the default path is empty: read the file from that branch and say so.
+function rules() {
+  if (process.argv[2]) return resolve(process.argv[2])
+  const merged = fileURLToPath(new URL('../server/lib/countries.js', import.meta.url))
+  if (existsSync(merged)) return merged
+  for (const ref of ['origin/main', 'kamalbuilds/stockpile-release']) {
+    try {
+      const source = execFileSync('git', ['show', `${ref}:server/lib/countries.js`], { cwd: fileURLToPath(new URL('.', import.meta.url)), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      const copy = join(mkdtempSync(join(tmpdir(), 'countries-')), 'countries.mjs')
+      writeFileSync(copy, source)
+      console.log(`reading server/lib/countries.js from ${ref}`)
+      return copy
+    } catch {}
+  }
+  console.log('FAIL no server/lib/countries.js here, on origin/main or on the release branch. Pass its path.')
+  process.exit(1)
+}
+const { BLOCKED_COUNTRIES, ISSUERS, LISTS, UKRAINE } = await import(pathToFileURL(rules()))
 const terms = readFileSync(new URL('terms/index.html', import.meta.url), 'utf8')
 
 const shown = (id) =>

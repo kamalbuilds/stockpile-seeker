@@ -3,8 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stockpile: your week's shopping as a stock basket</title>
+<title>Stockpile: your week, bought as stocks</title>
 <meta name="description" content="An Android app for Solana Seeker that turns weekly spending into a small basket of tokenized stocks, approved in your own wallet.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Stockpile: your week, bought as stocks">
+<meta property="og:description" content="On Solana Seeker, your spending becomes a small basket of tokenized stocks, approved in your wallet.">
+<meta property="og:image" content="https://site-sand-delta-51.vercel.app/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/icon.png">
 <link rel="preload" href="/fonts/serif.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/mono.woff2" as="font" type="font/woff2" crossorigin>
@@ -18,67 +25,70 @@
 <h1>Your week, bought as stocks</h1>
 <p>On Solana Seeker, your spending becomes a small basket of tokenized stocks, approved in your wallet.</p>
 <a class="button" href="https://github.com/kamalbuilds/stockpile-seeker/releases/latest">Download the APK from GitHub</a>
+<p class="where">Not offered in the US, UK, Canada, Australia, India and <a href="/terms#countries">other restricted countries</a>.</p>
 </div>
 <div class="till" data-ui hidden>
-<div class="slip"><h2>This week you spent</h2><div id="spend"></div></div>
-<div class="slip"><h2>Friday's basket</h2>
-<div class="budget"><span>Put in</span><button type="button" id="less" aria-label="Lower the weekly budget">−</button><b id="budget"></b><button type="button" id="more" aria-label="Raise the weekly budget">+</button></div>
-<ul id="basket" aria-live="polite"></ul>
-<div class="total"><span>One basket</span><span id="total"></span></div>
-<p id="leftover"></p></div>
+<div class="slip">
+<div class="budget"><h2>Friday's basket</h2><button type="button" id="less" aria-label="Lower the weekly amount">−</button><b id="budget" aria-live="polite"></b><button type="button" id="more" aria-label="Raise the weekly amount">+</button></div>
+<div class="cols"><span>This week you spent</span><span>In stock</span></div>
+<ul id="rows"></ul>
+<p id="empty" hidden>Add some spending and the basket prints here.</p>
+<p class="rule">Split by what you spent. Money with no listed company buys an S&amp;P 500 token, never more than a fifth of the basket. Each stock gets at least $1.</p>
 </div>
-<noscript><p>The app splits your weekly amount across the companies you spent with, at least $1 each and five at most.</p></noscript>
+</div>
+<noscript><p>The app splits your weekly amount across the companies you spent with, at least $1 each and five at most. Money with no listed company buys an S&amp;P 500 token, at most a fifth of the basket.</p></noscript>
 </section>
 
 <section class="week">
 <h2>One week, on the phone</h2>
 <ol>
 <li>
-<div><h3>You say what you pay for</h3><p>Set habits once, scan a barcode, add a one-off buy or paste statement lines, which are read on your phone. Here Amazon, McDonald's, Coca-Cola, Netflix and Apple split $25.</p></div>
-<img src="/screens/spending.png" width="540" height="1200" loading="lazy" alt="Weekly amount screen: 25 dollars split into Amazon 12.26, McDonald&#39;s 6.13, Coca-Cola 3.07, Netflix 2.12 and Apple 1.42">
+<div><h3>You say what you pay for</h3><p>Set habits once, scan a barcode, add a one-off buy or paste statement lines, which are read on your phone. Here five brands split $25.</p></div>
+<img src="/screens/spending.png" srcset="/screens/spending.png 540w, /screens/spending-2x.png 1080w" sizes="(max-width: 860px) 90vw, 400px" width="540" height="1200" loading="lazy" alt="Weekly amount screen: 25 dollars split into Amazon 12.26, McDonald&#39;s 6.13, Coca-Cola 3.07, Netflix 2.12 and Apple 1.42">
 </li>
 <li>
-<div><h3>Friday prints a basket</h3><p>Each line says why it is there and how many shares it buys. Your amount is $5 unless you change it, never more than $100. Skip a week or drop a company whenever you like.</p></div>
-<img src="/screens/friday-basket.png" width="540" height="1200" loading="lazy" alt="Friday basket screen with each company, its dollar amount, share amount and price impact, and an S&amp;P 500 line">
+<div><h3>Friday shows what it left out</h3><p>Netflix would have moved the price 1.97%, over the 1% limit, so its $2.12 went to the S&amp;P 500 token. The total and network costs sit below.</p></div>
+<img src="/screens/left-out.png" srcset="/screens/left-out.png 540w, /screens/left-out-2x.png 1080w" sizes="(max-width: 860px) 90vw, 400px" width="540" height="1200" loading="lazy" alt="Review screen: Netflix not bought, price impact 1.97 percent is over 1 percent, then the basket total, network fees and account rent">
 </li>
 <li>
-<div><h3>It shows what it left out</h3><p>Netflix would have moved the price 1.97%, over the 1% limit. Its $2.12 went to the S&amp;P 500 index, and the network costs are listed before your wallet is asked.</p></div>
-<img src="/screens/left-out.png" width="540" height="1200" loading="lazy" alt="Review screen: Netflix not bought, price impact 1.97 percent is over 1 percent, then the basket total, network fees and account rent">
+<div><h3>You approve in your wallet</h3><p>One approval covers the basket when your wallet can sign the buys together; the app tells you first if it needs more.</p></div>
+<img src="/screens/approve.png" srcset="/screens/approve.png 540w, /screens/approve-2x.png 1080w" sizes="(max-width: 860px) 90vw, 400px" width="540" height="1200" loading="lazy" alt="Review screen with the basket total, the costs and the Approve and buy button">
+</li>
+<li>
+<div><h3>Scans stay on your shelf</h3><p>Open a scanned product's company and it stays on your shelf with its price.</p></div>
+<img src="/screens/shelf.png" srcset="/screens/shelf.png 540w, /screens/shelf-2x.png 1080w" sizes="(max-width: 860px) 90vw, 400px" width="540" height="1200" loading="lazy" alt="My shelf screen listing four scanned products with their company and price">
 </li>
 </ol>
 </section>
 
 <section class="checks">
+<div>
 <h2>Checked before your wallet opens</h2>
-<div class="slip">
-<p class="stamp">Not bought</p>
-<dl>
-<div><dt>Price impact</dt><dd>A buy that would move the token's price by more than <b>1%</b> is left out, with the reason shown.</dd></div>
-<div><dt>Reference price</dt><dd>So is a quote more than <b>5%</b> from CoinGecko's price for the same stock, or one with nothing to compare.</dd></div>
-<div><dt>Selling back</dt><dd>The app also quotes selling straight away. If that round trip loses more than <b>2%</b>, the token is not offered.</dd></div>
-</dl>
-<p>One approval covers the basket when your wallet can sign the buys together; the app tells you first if it needs more. The tokens land in your wallet and you can sell them back to USDC.</p>
+<div class="slip proof">
+<p class="line"><span>Netflix</span><b>not bought</b></p>
+<p class="small">$2.12 planned. Price impact 1.97% is over 1%. From the Friday in the screens above.</p>
+<p class="small">A test buy of Coca-Cola, 0.10 USDC, run by script on 15 December 2026, <a href="https://solscan.io/tx/62qwVFi5yWC62TnWL9ELNj6jpixfG7d4KEAG7nQuaEW2YpGW28kecqGYw2d174sGkUJKyQSvMT6GKVJdUtTtGfT">finalized on Solana mainnet</a>.</p>
 </div>
-</section>
-
-<section class="more">
-<h2>Scan it, check it, or buy one</h2>
-<div class="three">
-<figure><img src="/screens/shelf.png" width="540" height="1200" loading="lazy" alt="My shelf screen listing four scanned products with their company and price"><figcaption>Scanned products stay on your shelf, each with the company that makes it.</figcaption></figure>
-<figure><img src="/screens/stock.png" width="540" height="1200" loading="lazy" alt="Coca-Cola stock page with price, seven day chart and the token the app would buy"><figcaption>A stock page shows price, chart and which token the app would buy.</figcaption></figure>
-<figure><img src="/screens/buy-one.png" width="540" height="1200" loading="lazy" alt="Buy panel for Coca-Cola with amounts, payment choice, the country notice and token facts"><figcaption>Or buy a little of one company, with the issuer&#39;s powers over the token spelled out.</figcaption></figure>
+</div>
+<div class="slip rules">
+<dl>
+<div><dt><span>Price impact</span><b>max 1%</b></dt><dd>A buy that would move the token's price by more is refused, with the reason shown.</dd></div>
+<div><dt><span>Gap to CoinGecko</span><b>max 5%</b></dt><dd>In a basket, a quote this far from CoinGecko's price for the same stock, or with nothing to compare, is left out. A single buy refuses a price this far above it.</dd></div>
+<div><dt><span>Selling straight back</span><b>max 2%</b></dt><dd>In a basket, a token that would lose more on a round trip is left out.</dd></div>
+</dl>
+<p>The tokens land in your wallet. You can sell them back to USDC in the app if your wallet can sign without sending.</p>
 </div>
 </section>
 
 <section class="faq">
 <h2>Questions</h2>
-<details><summary>Do I own shares?</summary><p>No. You hold a token that follows a share price. It carries no vote and no shareholder claim on the company, and its issuer can pause or move tokens.</p></details>
-<details><summary>Who holds my money?</summary><p>You do. Stockpile never has your funds or your keys. Your USDC stays in your wallet until you approve a swap, which runs through Jupiter.</p></details>
-<details><summary>What does it cost?</summary><p>Stockpile adds no fee. You pay Solana network fees, a one-time account deposit in SOL for each stock new to your wallet, and whatever the market price spread costs. The app shows the fees before you approve.</p></details>
-<details><summary>Where can I use it?</summary><p>Not in the United States or its territories, the United Kingdom, Canada, Australia, India and the other countries <a href="/terms#countries">listed in the terms</a>. Ondo tokens are left out in more places than xStocks tokens, including the European Economic Area, Switzerland, Brazil and Singapore. Elsewhere you are responsible for checking that your local law allows it.</p></details>
+<details><summary>Do I own shares?</summary><p>No. You hold a token that follows a share price. It carries no vote and no shareholder claim on the company, and its issuer can freeze, pause or move tokens.</p></details>
+<details open><summary>Who holds my money?</summary><p>You do. The app never has your funds or your keys. Your USDC stays in your wallet until you approve a swap, which runs through Jupiter.</p></details>
+<details><summary>What does it cost?</summary><p>The app adds no fee. You need USDC for the basket and a little SOL. You pay Solana network fees, the market price spread, and about 5 cents of SOL for each stock new to your wallet, which the app does not return when you sell.</p></details>
+<details><summary>Where can I use it?</summary><p>Not in the United States or its territories, the United Kingdom, Canada, Australia, India and the other countries <a href="/terms#countries">listed in the terms</a>. Buying is also refused when the app cannot read your country. Ondo tokens are left out in more places than xStocks tokens, including the European Economic Area, Switzerland, Brazil and Singapore. Elsewhere you are responsible for checking that your local law allows it.</p></details>
 </section>
 </main>
 <script type="module" src="/app.js"></script>
-<footer><span>Stockpile is not offered to residents of the United States and its territories, the United Kingdom, Canada, Australia, India and <a href="/terms#countries">other restricted countries</a>. Tokenized stocks give price exposure, not shareholder rights.</span><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://github.com/kamalbuilds/stockpile-seeker/issues">Support</a></footer>
+<footer><span>The app is not offered to residents of the United States and its territories, the United Kingdom, Canada, Australia, India and <a href="/terms#countries">other restricted countries</a>. Tokenized stocks give price exposure, not shareholder rights.</span><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://github.com/kamalbuilds/stockpile-seeker/issues">Support</a></footer>
 </body>
 </html>
