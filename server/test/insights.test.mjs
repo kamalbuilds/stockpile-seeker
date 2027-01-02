@@ -110,3 +110,20 @@ test('without a readable multiplier tape and candles fail instead of showing raw
   assert.match(ins.candles.error, /multiplier/)
   assert.match(ins.tape.error, /multiplier/)
 })
+
+test('exchange prices are only those of the token with this mint, never another issuer token of the company', async () => {
+  const venue = (coin, base, price) => ({
+    coin_id: coin, base, target: 'USDT', market: { name: coin, identifier: coin }, converted_last: { usd: price },
+    bid_ask_spread_percentage: 0.1, cost_to_move_up_usd: 9000, cost_to_move_down_usd: 9000, converted_volume: { usd: 20000 },
+  })
+  stub = stubFetch([
+    [/\/rwas\/ko\/tickers/, () => ({ tickers: [venue('ko-ondo', 'KOON', 10), venue('ko-xstock', 'KOX', 94)] })],
+    [/\/rwas\/ko\?/, () => ({ tokens: [{ id: 'ko-xstock', platforms: { solana: 'KoxMint' } }, { id: 'ko-ondo', platforms: { solana: 'KoonMint' } }] })],
+    [/\/rwas\/solo\/tickers/, () => ({ tickers: [venue('ko-ondo', 'KOON', 10)] })],
+    [/\/rwas\/solo\?/, () => ({ tokens: [{ id: 'ko-xstock', platforms: { solana: 'KoxMint' } }] })],
+  ])
+  const ins = await getInsights({ id: 'ko', mint: 'KoxMint', pool: POOL, cur: '' })
+  assert.deepEqual([ins.exchanges.data.best.pair, ins.exchanges.data.best.price, ins.exchanges.data.venues], ['KOX/USDT', 94, 1])
+  // No exchange lists this very token: no comparison at all.
+  assert.equal((await getInsights({ id: 'solo', mint: 'KoxMint', pool: POOL, cur: '' })).exchanges.ok, false)
+})

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { getWallet } from '../lib/wallet.js'
+import { getDiscover, getWallet } from '../lib/wallet.js'
 import { RPC, mint, rpc, stubFetch } from './_stub.mjs'
 
 let stub
@@ -43,4 +43,16 @@ test('wallet prices and quantities are per share, dollar PnL is untouched, unrea
   assert.equal(lost.boughtQty, null)
   assert.equal(lost.soldQty, null)
   assert.equal(lost.realizedPnlUsd, 1.5)
+})
+
+test('discover shows no logo for a commodity: the price data sends one issuer token logo for gold', async () => {
+  const row = (id, asset_type) => ({ id, name: id, symbol: id, asset_type, image: 'https://img/' + id, tokenized_market_data: { current_price: 1, total_volume: 1 } })
+  const real = globalThis.fetch
+  globalThis.fetch = async () => new Response(JSON.stringify([row('gold', 'commodity'), row('apple', 'stock')]))
+  try {
+    const out = await getDiscover()
+    assert.deepEqual(out.map((a) => [a.id, a.image]).sort(), [['apple', 'https://img/apple'], ['gold', null]])
+  } finally {
+    globalThis.fetch = real
+  }
 })

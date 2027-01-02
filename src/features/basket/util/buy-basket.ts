@@ -26,7 +26,7 @@ import { chain, getOrders, orderStore, settleOrder } from '../data-access/basket
 import { windowSeconds } from '@/features/sell/util/sell-math'
 
 import { getSpend } from '../data-access/spend-store'
-import { buyBlock, dropLegs, INDEX_LEG, INDEX_NAME, openWeek, resolvePlan, type BasketPlan } from './basket'
+import { buyBlock, dropLegs, INDEX_LEG, INDEX_NAME, openWeek, plannedMicros, resolvePlan, type BasketPlan } from './basket'
 import {
   adoptSignatures,
   assertReadable,
@@ -406,7 +406,7 @@ export interface QuotedBasket {
   budgetMicros: number
   legs: QuotedLeg[]
   plan: BasketPlan
-  dropped: { assetId: string; name: string; reason: string }[]
+  dropped: { assetId: string; name: string; reason: string; micros?: number }[]
   cost: BasketCost
   approvals: number
   mode: 'sign' | 'signAndSend'
@@ -488,8 +488,14 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
   const dropped: QuotedBasket['dropped'] = []
 
   const never = plan.legs.map((l) => l.assetId).filter((id) => spend.never.includes(id))
-  for (const id of never) dropped.push({ assetId: id, name: id, reason: 'You chose never to buy this company' })
-  const start = never.length ? dropLegs(plan, never) : plan
+  const planned = plannedMicros(plan)
+  const start = never.length
+    ? {
+        ...dropLegs(plan, never),
+        planned,
+        dropped: [...(plan.dropped ?? []), ...never.map((id) => ({ assetId: id, reason: 'You chose never to buy this company', micros: planned[id] }))],
+      }
+    : plan
 
   const assess = async (p: BasketPlan) => {
     const res = await shelfApi.basket(

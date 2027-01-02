@@ -12,6 +12,7 @@ import { useCatalog } from '@/features/basket/ui/company-picker'
 import { CountryPicker } from '@/features/basket/ui/country-picker'
 import { DamagedNotice } from '@/features/basket/ui/damaged-notice'
 import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
+import { leftOutLines } from '@/features/basket/ui/left-out'
 import { dayLabel, reasonFor, spendMoney, usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, usePaper } from '@/features/basket/ui/paper'
@@ -28,6 +29,7 @@ import {
   planBasket,
   resolvePlan,
   weekKey,
+  whereItWent,
   type BasketPlan,
 } from '@/features/basket/util/basket'
 import { shelfApi, type BasketLeg } from '@/features/shelf/data-access/shelf-api'
@@ -145,6 +147,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
     try {
       setReview({ s: 'quoting' })
       const account = await connect()
+      // The preview plan carries what it already left out, so the review lists it.
       const q = await quoteBasket(preview.data?.plan ?? plan, account.address, wallet)
       setReview({ note, q, s: 'quoted' })
     } catch (e) {
@@ -181,7 +184,11 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
 
   const reviewing = review.s === 'quoted' || review.s === 'signing'
   const offline = preview.isError && !preview.data
-  const leftOut = quoted ? quoted.dropped : (preview.data?.dropped ?? []).map((d) => ({ ...d, name: nameOf(d.assetId) }))
+  const finalPlan = quoted ? quoted.plan : preview.data?.plan
+  const leftOut = (quoted ? quoted.dropped : (preview.data?.dropped ?? [])).map((d) => ({ ...d, name: nameOf(d.assetId) }))
+  const went = finalPlan ? whereItWent(finalPlan) : { toCompanies: 0, toIndex: 0 }
+  // Companies that never made it into the plan: too small a share, or past the five-stock limit.
+  const squeezed = again ? [] : leftOutLines({ budgetMicros: spend.budgetMicros, currency, entries: spend.entries, excluded: spend.never, habits: spend.habits, week }, plan, nameOf)
 
   return (
     <View style={{ gap: 14 }}>
@@ -223,7 +230,12 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
             const shares = q ? q.shares : s?.price ? l.micros / 1e6 / s.price : null
             const impact = q ? q.priceImpactPct : s?.priceImpactPct
             const trip = q ? q.roundTripPct : s?.roundTripPct
-            const why = reasonFor(l.assetId, spend.entries, spend.habits, week, currency)
+            const why =
+              l.assetId === INDEX_LEG
+                ? went.toIndex
+                  ? `includes ${usdc(went.toIndex)} from what was left out`
+                  : 'spending with no company on Solana'
+                : reasonFor(l.assetId, spend.entries, spend.habits, week, currency)
             const bits = [
               why,
               shares !== null && shares !== undefined ? (q ? '' : '~') + shares.toLocaleString(undefined, { maximumFractionDigits: shares < 1 ? 4 : 2 }) + ' shares' : null,
@@ -241,18 +253,26 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
             <View style={{ gap: 2 }}>
               <Leader
                 label={INDEX_NAME}
-                sub={['spending with no company on Solana', preview.data.quotes.get(INDEX_LEG)?.priceImpactPct != null ? 'price impact ' + preview.data.quotes.get(INDEX_LEG)!.priceImpactPct!.toFixed(2) + '%' : null].filter(Boolean).join('. ')}
+                sub={[went.toIndex ? `includes ${usdc(went.toIndex)} from what was left out` : 'spending with no company on Solana', preview.data.quotes.get(INDEX_LEG)?.priceImpactPct != null ? 'price impact ' + preview.data.quotes.get(INDEX_LEG)!.priceImpactPct!.toFixed(2) + '%' : null].filter(Boolean).join('. ')}
                 value={usdc(preview.data.plan.indexMicros)}
               />
             </View>
           ) : null}
-          {leftOut.length > 0 ? (
+          {leftOut.length > 0 || squeezed.length > 0 ? (
             <View style={{ gap: 6 }}>
               <Rule />
               <Label>Left out</Label>
               {leftOut.map((d) => (
-                <Leader key={d.assetId} label={d.name} sub={d.reason} tone="warn" value="not bought" />
+                <Leader key={d.assetId} label={d.name} sub={[d.micros ? `${usdc(d.micros)} planned` : null, d.reason].filter(Boolean).join('. ')} tone="warn" value="not bought" />
               ))}
+              {went.toIndex > 0 || went.toCompanies > 0 ? (
+                <Mono style={{ fontSize: 13, lineHeight: 19 }}>
+                  {`Where that money goes: ${[went.toIndex > 0 ? `${usdc(went.toIndex)} to the ${INDEX_NAME}` : null, went.toCompanies > 0 ? `${usdc(went.toCompanies)} spread over the companies above` : null].filter(Boolean).join(', ')}.`}
+                </Mono>
+              ) : null}
+              {squeezed.length > 0 ? (
+                <Mono style={{ color: p.mute, fontSize: 13, lineHeight: 19 }}>{`${squeezed.join('\n')}\nTheir share is split over what is bought above.`}</Mono>
+              ) : null}
             </View>
           ) : null}
           <Rule dashed={false} />
@@ -283,7 +303,6 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
           {review.again ? <LineButton label="Try again" onPress={() => void quote()} /> : null}
         </View>
       ) : null}
-      {quoted && quoted.dropped.length > 0 ? <Notice title="Some companies were left out" tone="warn">{quoted.legs.some((l) => l.assetId === INDEX_LEG) ? `Their dollars went to the rest of the basket, including the ${INDEX_NAME}. Check each amount above.` : 'Their dollars went to the rest of the basket. Nothing was substituted.'}</Notice> : null}
       {quoted && quoted.balances.usdcMicros < quoted.budgetMicros ? (
         <Notice title="Not enough USDC" tone="bad">{`You have ${usdc(quoted.balances.usdcMicros)} USDC and this basket needs ${usdc(quoted.budgetMicros)}. Add USDC to your wallet and check again.`}</Notice>
       ) : null}

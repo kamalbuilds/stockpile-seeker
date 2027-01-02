@@ -499,7 +499,8 @@ test('resolvePlan treats a missing answer as not buyable and an empty plan as do
   let called = 0
   const none = await resolvePlan(r.plan, async () => (called++, {}))
   assert.equal(called, 0)
-  assert.deepEqual(none.dropped, [])
+  // What was dropped stays on the plan: a second resolve does not forget it.
+  assert.deepEqual(none.dropped, r.dropped)
 })
 
 test('resolvePlan: all companies refused with spend left over moves the whole budget to the index, then none if that is refused too', async () => {

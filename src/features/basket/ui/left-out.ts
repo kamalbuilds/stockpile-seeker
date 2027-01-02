@@ -1,11 +1,13 @@
-import { INDEX_LEG, MAX_LEGS, MICROS, MIN_BUDGET_MICROS, MIN_LEG_MICROS, planBasket, type BasketPlan, type PlanInput } from '../util/basket'
+import { INDEX_LEG, MAX_LEGS, MICROS, MIN_BUDGET_MICROS, MIN_LEG_MICROS, planBasket, weekKey, type BasketPlan, type PlanInput } from '../util/basket'
 
 // One line per company the person spends on that the plan does not buy, each with the rule that left it out. The engine drops the lightest
 // companies until at most five legs remain (the index share is one) and every leg is at least one dollar, so a company ranked past the
 // company limit was left out by the count, and one inside it by its dollar share. Rank is by weekly spend, as the engine counts it.
 export function leftOutLines(input: PlanInput, plan: BasketPlan, nameOf: (assetId: string) => string): string[] {
   const bought = new Set(plan.legs.map((l) => l.assetId))
-  const ids = [...new Set(input.habits.map((h) => h.assetId ?? ''))].filter((id) => id && id !== INDEX_LEG && !input.excluded?.includes(id))
+  // Regular bills and what was recorded for this basket: either can be squeezed out.
+  const recorded = input.entries.filter((e) => weekKey(e.at) === input.week)
+  const ids = [...new Set([...input.habits, ...recorded].map((h) => h.assetId ?? ''))].filter((id) => id && id !== INDEX_LEG && !input.excluded?.includes(id))
   const weight = (id: string) =>
     planBasket({
       ...input,

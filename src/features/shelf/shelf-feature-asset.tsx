@@ -96,7 +96,7 @@ export function ShelfFeatureAsset({ id }: { id: string }) {
       {target ? <SolanaChart insights={insights.data} issuer={target} width={width - 32} /> : null}
       {target ? <ExchangeCompare insights={insights.data} issuer={target} /> : null}
       {target ? <LiveTape insights={insights.data} symbol={target.symbol} /> : null}
-      <Holders insights={insights.data} />
+      {target ? <Holders insights={insights.data} symbol={target.symbol} /> : null}
       {target ? <SmartMoney insights={insights.data} symbol={target.symbol} /> : null}
 
       <View className="gap-2">
@@ -107,7 +107,7 @@ export function ShelfFeatureAsset({ id }: { id: string }) {
       </View>
 
       <BuyPanel asset={a} fx={fx} issuer={best} />
-      <TokenFacts insights={insights.data} />
+      {target ? <TokenFacts insights={insights.data} symbol={target.symbol} /> : null}
       <ShelfButton asset={a} />
       <CoinGeckoAttribution />
     </ShellUiPage>

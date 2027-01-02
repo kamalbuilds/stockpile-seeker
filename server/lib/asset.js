@@ -113,7 +113,7 @@ export async function getAsset(id, buyer) {
     name: d.name,
     symbol: d.symbol?.toUpperCase(),
     type: d.asset_type,
-    image: d.image?.large || d.image?.small || null,
+    image: d.asset_type === 'commodity' ? null : d.image?.large || d.image?.small || null,
     brands: catalog[d.id]?.brands || [],
     reference: {
       price: reference,

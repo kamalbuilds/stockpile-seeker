@@ -93,14 +93,14 @@ export function LiveTape({ insights, symbol }: { insights: Insights | undefined;
   )
 }
 
-export function Holders({ insights }: { insights: Insights | undefined }) {
+export function Holders({ insights, symbol }: { insights: Insights | undefined; symbol: string }) {
   const h = ok(insights?.holders)
   const c = ok(insights?.concentration)
   if (!h && !c) return null
   const days = h ? Math.round((h.at - h.baseAt) / 86_400_000) : 0
   return (
     <Card className="gap-1 p-4">
-      <Title>Holders</Title>
+      <Title>{`Holders · ${symbol}`}</Title>
       {h ? (
         <Body>
           <Text className="font-bold">{h.count.toLocaleString('en-US')}</Text> wallets hold it,{' '}
@@ -143,12 +143,12 @@ export function SmartMoney({ insights, symbol }: { insights: Insights | undefine
   )
 }
 
-export function TokenFacts({ insights }: { insights: Insights | undefined }) {
+export function TokenFacts({ insights, symbol }: { insights: Insights | undefined; symbol: string }) {
   const t = ok(insights?.token)
   if (!t) return null
   return (
     <Card className="gap-1 p-4">
-      <Title>Token facts</Title>
+      <Title>{`Token facts · ${symbol}`}</Title>
       <Body>
         {t.verified ? 'Verified token. ' : ''}Freeze authority:{' '}
         <Text className="font-bold">{t.freezeAuthority ? 'issuer' : 'none'}</Text>. Mint authority:{' '}
