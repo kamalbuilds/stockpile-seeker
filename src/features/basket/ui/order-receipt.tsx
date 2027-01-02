@@ -7,6 +7,7 @@ import { useMobileWallet } from '@wallet-ui/react-native-kit'
 
 import { orderStore, resumePending, type Order } from '@/features/basket/data-access/basket-orders'
 import { useSpend } from '@/features/basket/data-access/spend-store'
+import { CountryCheck } from '@/features/basket/ui/country-check'
 import { WindowNotice } from '@/features/basket/ui/approval-window'
 import { InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
 import { LEG_WORD, legShares, sharesText, solscanUrl } from '@/features/basket/ui/legs'
@@ -69,6 +70,8 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
 
   function fail(e: unknown, order: Order) {
     const pr = buyProblem(e, 'Retry did not start', someBought(order))
+    // A refusal ends the review on screen: its buy wording and its button go with it.
+    setLook(null)
     setError({ again: pr.next === 'again' ? order : null, message: pr.text ?? (e instanceof BasketError ? e.message : formatError(e)), title: pr.title })
   }
 
@@ -175,7 +178,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
       {look ? <IssuerDocs issuers={look.quote.legs.map((l) => l.issuer)} /> : null}
 
       {waiting.length > 0 && gate.state !== 'allowed' ? (
-        <Notice title={gate.state === 'refused' ? 'Buying is off' : 'Not checked yet'} tone="warn">{gate.state === 'refused' ? gate.reason : 'A retry is offered once your country has been checked.'}</Notice>
+        gate.state === 'refused' ? <Notice title="Buying is off" tone="warn">{gate.reason}</Notice> : <CountryCheck gate={gate} />
       ) : null}
 
       {retryOrders.map((o) => {

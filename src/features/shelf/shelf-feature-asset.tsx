@@ -8,7 +8,9 @@ import { Card } from 'heroui-native/card'
 import { Chip } from 'heroui-native/chip'
 import { ActivityIndicator, Image, Text, useWindowDimensions, View } from 'react-native'
 
-import { useSpend } from '@/features/basket/data-access/spend-store'
+import { setCountry, useSpend } from '@/features/basket/data-access/spend-store'
+import { CountryCheck } from '@/features/basket/ui/country-check'
+import { CountryPicker } from '@/features/basket/ui/country-picker'
 import { shelfApi, type Asset, type Issuer } from '@/features/shelf/data-access/shelf-api'
 import { addToShelf, useShelf } from '@/features/shelf/data-access/shelf-store'
 import { closeLabel, compactUsd, pct, usd } from '@/features/shelf/util/format'
@@ -67,6 +69,7 @@ export function ShelfFeatureAsset({ id }: { id: string }) {
   }
   const best = a.issuers.find((i) => i.mint === a.best) ?? null
   const up = (a.reference.change24hPct ?? 0) >= 0
+  const upWeek = (a.reference.change7dPct ?? 0) >= 0
 
   return (
     <ShellUiPage>
@@ -87,8 +90,9 @@ export function ShelfFeatureAsset({ id }: { id: string }) {
             {localMoney(a.reference.price, fx)} in your currency, USDC at {fx.cur} {fx.rate.toFixed(2)}
           </Text>
         ) : null}
-        <Text className={up ? 'text-base text-success' : 'text-base text-danger'}>
-          {pct(a.reference.change24hPct)} today · {pct(a.reference.change7dPct)} 7d
+        <Text className="text-base text-muted">
+          <Text className={up ? 'text-success' : 'text-danger'}>{pct(a.reference.change24hPct)} today</Text> ·{' '}
+          <Text className={upWeek ? 'text-success' : 'text-danger'}>{pct(a.reference.change7dPct)} 7d</Text>
         </Text>
       </View>
       <Sparkline color={up ? p.good : p.bad} height={72} markAt={a.close?.at} points={a.chart} width={width - 32} />
@@ -145,6 +149,7 @@ function SessionStrip({ asset, best }: { asset: Asset; best: Issuer | null }) {
 function Verdict({ asset, best }: { asset: Asset & { serverBest: string | null }; best: Issuer | null }) {
   const gate = useBuyGate()
   const words = buyWords(gate)
+  const { country } = useSpend()
   const skipped = asset.issuers.filter((i) => i.mint !== asset.best && sharePrice(i))
   const priciest = skipped.reduce<Issuer | null>(
     (m, i) => ((sharePremium(i) ?? -1e9) > (m ? (sharePremium(m) ?? -1e9) : -1e9) ? i : m),
@@ -153,8 +158,13 @@ function Verdict({ asset, best }: { asset: Asset & { serverBest: string | null }
   return (
     <Card className="gap-2 border border-success/40 p-4">
       <Label>{best ? words.assetLabel(best.mint === asset.serverBest) : 'On Solana'}</Label>
-      {gate.state !== 'allowed' && (best || asset.issuers.some((i) => i.routable)) ? (
-        <Text className="text-base text-foreground">{gate.state === 'refused' ? gate.reason : 'Your country could not be checked yet. Prices stay visible.'}</Text>
+      {gate.state !== 'allowed' && !country ? (
+        <View style={{ gap: 8 }}>
+          <Text className="text-base text-foreground">Where do you live? Buying is not offered in every country.</Text>
+          <CountryPicker onPick={setCountry} value={country} />
+        </View>
+      ) : gate.state !== 'allowed' && (best || asset.issuers.some((i) => i.routable)) ? (
+        gate.state === 'refused' ? <Text className="text-base text-foreground">{gate.reason}</Text> : <CountryCheck gate={gate} />
       ) : best ? (
         <Text className="text-base text-foreground">
           <Text className="font-bold">{best.symbol}</Text> from {best.issuer}:{' '}

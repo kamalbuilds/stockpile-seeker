@@ -14,9 +14,10 @@ export const LISTS = {
   backedProhibited: list(BACKED, '2027-01-02', 'IR KP SY US'),
   // xStocks: "Non-Serviceable Countries" on the Backed page. Its "Occupied regions of Ukraine" are UKRAINE below.
   backedNotServiced: list(BACKED, '2027-01-02', 'AF BY CF CD CU ET HT IQ LB LY ML MZ MM NI NG PH RU SO SS SD VE YE ZW'),
-  // xStocks: Base Prospectus of 27 July 2026 (Backed Assets (JE) Limited), section XXV "Selling Restrictions". In
-  // Switzerland the securities "may be offered exclusively to professional investors", a status the app cannot check.
-  // Its other limits are the US, the UK and sanctioned places, all above. EEA states are covered by its FMA notification.
+  // xStocks: Base Prospectus of Backed Assets (JE) Limited dated 8 May 2026, as filed on 27 July 2026, General Sales
+  // Restrictions, pages 8 and 135. In Switzerland the securities "may be offered exclusively to professional
+  // investors", a status the app cannot check. Its other limits are the US, the UK and sanctioned places, all above.
+  // The prospectus is notified to the EEA states; that notification is not read here as cover for an offer.
   backedProspectus: list('https://assets.backed.fi/legal-documentation', '2027-01-02', 'CH'),
   // Ondo: "Jurisdiction-Based Prohibitions". Its Ukraine regions are UKRAINE below.
   ondoProhibited: list(ONDO, '2027-01-02', 'AF BY CA CU KP IR LY MM RU SO SS SD SY US PR GU VI AS MP UM VE'),

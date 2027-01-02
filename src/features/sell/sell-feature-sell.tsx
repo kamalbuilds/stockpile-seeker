@@ -16,6 +16,7 @@ import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
 import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
 import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
+import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
 import { formatError } from '@/features/wallet/util/format-error'
 
 import { readHolding, readReference } from './data-access/holding'
@@ -163,7 +164,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
 
       {closed ? (
         <Notice title="The stock market is closed" tone="warn">
-          US stocks do not trade on weekends and exchange holidays, so a tokenized share can price differently from the real share until the market opens. You can sell any day.
+          US stocks do not trade on weekends and exchange holidays, so a stock token can price differently from the real share until the market opens. You can sell any day.
         </Notice>
       ) : null}
 
@@ -301,6 +302,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
         </View>
       ) : null}
       <Serif style={{ color: p.mute, fontSize: 12 }}>The USDC lands in your own wallet. Stockpile never holds it.</Serif>
+      <CoinGeckoAttribution what="Reference price" />
     </ShellUiPage>
   )
 }

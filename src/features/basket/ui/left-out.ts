@@ -69,7 +69,7 @@ export function leftOutView({
   const squeezed = previous
     ? previous.flatMap((l) => {
         if (listed.has(l.assetId)) return []
-        if (l.assetId === INDEX_LEG) return plan.indexMicros > 0 ? [] : [`${INDEX_NAME}: a basket under $5 has no S&P 500 part. Raise the amount to include it.`]
+        if (l.assetId === INDEX_LEG) return (finalPlan ?? plan).indexMicros > 0 ? [] : [`${INDEX_NAME}: a basket under $5 has no S&P 500 part. Raise the amount to include it.`]
         if (planned.has(l.assetId)) return []
         return [input.excluded?.includes(l.assetId) ? never(l.assetId) : tooSmall(nameOf(l.assetId), input.budgetMicros)]
       })

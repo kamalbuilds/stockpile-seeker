@@ -49,9 +49,10 @@ export function BasketFeatureSetup() {
   // The country on screen, which on a first run is not saved yet.
   const gate = useBuyGate(country)
   const words = buyWords(gate)
-  const open = gate.state === 'allowed'
-  // The weekly amount is only about buying, so it is asked only where buying is offered.
-  const step = at === 2 && !open ? 1 : at
+  // The weekly amount is only about buying, so it is left out only where buying is refused. A country still being
+  // checked keeps all three steps.
+  const short = gate.state === 'refused'
+  const step = at === 2 && short ? 1 : at
 
   function save(write: () => void) {
     try {
@@ -91,7 +92,7 @@ export function BasketFeatureSetup() {
   return (
     <ShellUiPage>
       <View style={{ gap: 6 }}>
-        <Label>Step {step + 1} of {open ? 3 : 2}</Label>
+        <Label>Step {step + 1} of {short ? 2 : 3}</Label>
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700', lineHeight: 36 }}>
           {step === 0 ? 'Your money, your country' : step === 1 ? 'What do you already pay for?' : 'How much each Friday?'}
         </Serif>
@@ -169,7 +170,7 @@ export function BasketFeatureSetup() {
             <LineButton label="Search another brand" onPress={() => setAdding(true)} />
           )}
           <Mono style={{ color: p.mute, fontSize: 13 }}>Change any amount later in What you spend on.</Mono>
-          {!open ? (
+          {short ? (
             <InkButton label="Done" onPress={finishSetup} />
           ) : (
             <InkButton disabled={spend.habits.length === 0} label="Next: weekly amount" onPress={() => setStep(2)} />

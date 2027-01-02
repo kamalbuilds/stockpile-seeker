@@ -321,7 +321,7 @@ async function prepareLeg(
       `Buying ${dollars(spec.micros)} would move the price ${impact.toFixed(2)}%, over the ${MAX_IMPACT_PCT}% limit`,
     )
   const shares = sharesFromRaw(rawUiAmount(q.outAmount, spec.decimals), spec.multiplier)
-  if (shares === null) throw new LegRefused('The share size of ' + spec.name + ' could not be read')
+  if (shares === null) throw new LegRefused('The price multiplier of ' + spec.name + ' could not be read')
   try {
     assertNearReference(spec.micros / 1e6 / shares, reference)
   } catch (e) {
@@ -461,7 +461,7 @@ function assertNoOrder(week: string, owner: string) {
 function specOf(id: string, micros: number, s: BasketLeg): LegSpec | string {
   const multiplier = validMultiplier(s.multiplier)
   if (multiplier === null || !s.mint || s.decimals === null)
-    return 'The share size of this token could not be read, so it is not offered'
+    return 'The price multiplier of this token could not be read, so it is not offered'
   return {
     assetId: id,
     kind: id === INDEX_LEG ? 'index' : 'company',
@@ -562,7 +562,7 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
     const p = prepared.get(id + ':' + micros)!
     const s = server.get(id)!
     const shares = sharesFromRaw(rawUiAmount(p.outAmount, p.spec.decimals), p.spec.multiplier)
-    if (shares === null) throw new BasketError('The share size of ' + p.spec.name + ' could not be read.')
+    if (shares === null) throw new BasketError('The price multiplier of ' + p.spec.name + ' could not be read.')
     return {
       ...p.spec,
       outAmount: p.outAmount,
@@ -1163,7 +1163,7 @@ export async function quoteRetry(order: Order, ids: string[], wallet: Wallet): P
           : s.micros !== l.micros
             ? 'The quote was for a different amount'
             : multiplier === null
-              ? 'The share size of this token could not be read, so it is not offered'
+              ? 'The price multiplier of this token could not be read, so it is not offered'
               : null
     if (why !== null) refused.push({ assetId: l.assetId, reason: why })
     else specs.push({ ...specOfLeg(l), ...(moved ? { mint: s!.mint!, decimals: s!.decimals!, symbol: s!.symbol ?? l.symbol } : {}), issuer: s!.issuer ?? undefined, multiplier: multiplier! })
@@ -1175,7 +1175,7 @@ export async function quoteRetry(order: Order, ids: string[], wallet: Wallet): P
     throw new BasketError('No leg could be bought right now: ' + sentences(skipped.map((s) => s.reason)))
   const legs: QuotedLeg[] = built.map((p) => {
     const shares = sharesFromRaw(rawUiAmount(p.outAmount, p.spec.decimals), p.spec.multiplier)
-    if (shares === null) throw new BasketError('The share size of ' + p.spec.name + ' could not be read.')
+    if (shares === null) throw new BasketError('The price multiplier of ' + p.spec.name + ' could not be read.')
     return {
       ...p.spec,
       outAmount: p.outAmount,
@@ -1235,7 +1235,7 @@ export async function retryLegs(
     // The share size is the one the review read from the service today, not the one the first try stored.
     const specs = pairs.map((p) => ({ ...specOfLeg(p.l), mint: p.q.mint, decimals: p.q.decimals, symbol: p.q.symbol, multiplier: p.q.multiplier, issuer: p.q.issuer }))
     if (specs.some((s) => validMultiplier(s.multiplier) === null))
-      throw new BasketError('The share size of a token in this basket could not be read.')
+      throw new BasketError('The price multiplier of a token in this basket could not be read.')
     const { built, skipped } = await buildLegs(
       order.owner,
       specs,

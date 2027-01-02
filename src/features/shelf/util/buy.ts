@@ -156,7 +156,7 @@ const WRONG_TOKEN = 'This quote is for a different token than the one being boug
 // What the quote pays out, in shares by the stock's own decimals and multiplier, priced against the independent reference. Run when the quote is made and again before the wallet is asked.
 function assertShareValue(q: Pick<Quote, 'outAmount' | 'usdMicros'>, asset: Pick<BuyAsset, 'decimals' | 'multiplier' | 'reference'>) {
   const shares = sharesFromRaw(rawUiAmount(q.outAmount, asset.decimals), asset.multiplier)
-  if (shares === null) throw new Error('The share size of this stock could not be read, so nothing was bought.')
+  if (shares === null) throw new Error('The price multiplier of this stock could not be read, so nothing was bought.')
   assertNearReference(q.usdMicros / 1e6 / shares, asset.reference)
 }
 

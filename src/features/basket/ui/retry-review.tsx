@@ -8,6 +8,7 @@ import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Receipt, Rule } from '@/features/basket/ui/paper'
 import { tokenChange, tokenChangeNotice } from '@/features/basket/ui/retry-words'
 import type { QuotedRetry } from '@/features/basket/util/buy-basket'
+import { NOT_SOLD_TO } from '@/features/basket/util/issuer-docs'
 
 const lamportsUsd = (lamports: number, solUsdMicros: number) => (lamports * solUsdMicros) / 1e9
 
@@ -50,6 +51,9 @@ export function RetryReview({ quote, note }: { quote: QuotedRetry; note?: string
         />
         <Leader strong label="Cost to retry" sub={c.pctOfBasket.toFixed(1) + '% of the retry, paid in SOL'} value={usdc(c.totalMicros)} />
       </Receipt>
+      <Notice title="A tokenized stock follows a company's share price. Its value can fall, and it may not carry voting rights." tone="ink">
+        {NOT_SOLD_TO}
+      </Notice>
       {changed ? <Notice title={changed.title} tone="warn">{changed.body}</Notice> : null}
       {note ? <Notice title={note} tone="ink" /> : null}
       {quote.dropped.length > 0 ? <Notice title="Some legs are left out" tone="warn">Nothing was substituted for them. They can be retried later.</Notice> : null}

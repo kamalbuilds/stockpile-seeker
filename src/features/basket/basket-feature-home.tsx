@@ -53,7 +53,7 @@ function Basket({ currency }: { currency: string }) {
 
       {marketClosed(now) && gate.state === 'allowed' ? (
         <Notice title="Wall Street is closed. Solana is open." tone="warn">
-          Tokenized shares can price differently from the real share until the market opens.
+          Stock tokens can price differently from the real share until the market opens.
         </Notice>
       ) : null}
 

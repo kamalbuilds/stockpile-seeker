@@ -111,7 +111,7 @@ export function BasketFeatureSpend() {
         </Receipt>
       ) : null}
       <View style={{ gap: 4 }}>
-        <Mono style={{ color: p.mute, fontSize: 12 }}>{`Your spending never leaves this phone. Only company ids are sent to price a basket.`}</Mono>
+        <Mono style={{ color: p.mute, fontSize: 12 }}>{`Your record of spending stays on this phone. To price a basket, the company ids, the amount for each and your country are sent.`}</Mono>
         <TextAction label="Change amount, currency or country in Settings" onPress={() => router.navigate('/settings')} />
       </View>
       <CoinGeckoAttribution what="Company names and logos" />

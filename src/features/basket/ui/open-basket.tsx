@@ -1,4 +1,6 @@
+import { CountryCheck } from '@/features/basket/ui/country-check'
 import { IssuerDocs } from '@/features/basket/ui/issuer-docs'
+import { NOT_SOLD_TO } from '@/features/basket/util/issuer-docs'
 import { buyWords, sellHeld } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useQuery } from '@tanstack/react-query'
@@ -134,7 +136,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
     ) : gate.state === 'refused' ? (
       <Notice title="Buying is off" tone="warn">{gate.reason}</Notice>
     ) : (
-      <Notice title="Not checked yet" tone="ink">Your country could not be checked yet. It is checked again, and your spending is still recorded.</Notice>
+      <CountryCheck gate={gate} />
     )
 
   if (skipped) {
@@ -333,7 +335,11 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
 
       {quoted ? <UnwrapConsent agreed={agreed} lamports={quoted.cost.unwrapsLamports} onChange={setAgreed} /> : null}
 
-      {reviewing ? <Notice title="A tokenized stock follows a company's share price. Its value can fall, and it may not carry voting rights." tone="ink" /> : null}
+      {reviewing ? (
+        <Notice title="A tokenized stock follows a company's share price. Its value can fall, and it may not carry voting rights." tone="ink">
+          {NOT_SOLD_TO}
+        </Notice>
+      ) : null}
 
       {!closed && reviewing && quoted ? <IssuerDocs issuers={quoted.legs.map((l) => l.issuer)} /> : null}
 

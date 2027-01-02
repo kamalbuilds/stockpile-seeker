@@ -232,8 +232,8 @@ function ScanResult({ scan, onRetry, onOpen }: { scan: ScanState; onRetry: () =>
               : company
                 ? company.onSolana
                   ? `Made by ${company.name}.`
-                  : `Made by ${company.name}, which has no tokenized stock on Solana yet. It counts toward your index share.`
-                : `${product.brand ?? 'This brand'} isn't linked to a tokenized company yet. It counts toward your index share.`}
+                  : `Made by ${company.name}, which has no tokenized stock on Solana yet. It counts toward your S&P 500 part.`
+                : `${product.brand ?? 'This brand'} isn't linked to a tokenized company yet. It counts toward your S&P 500 part.`}
           </Mono>
         </View>
         <Pressable accessibilityLabel="Scan again" accessibilityRole="button" className="min-h-11 min-w-11 items-center justify-center" onPress={onRetry}>

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 await import('../test/harness.mjs')
-const { leftOutLines } = await import('./left-out.ts')
-const { planBasket, weekKey } = await import('../util/basket.ts')
+const { leftOutLines, leftOutView } = await import('./left-out.ts')
+const { INDEX_LEG, planBasket, weekKey } = await import('../util/basket.ts')
 
 const M = 1_000_000
 const NOW = new Date(2026, 11, 23, 12).getTime()
@@ -39,4 +39,18 @@ test('left out: the index share is one of the five, and the line says so', () =>
 
 test('left out: nothing is left out when every company is bought', () => {
   assert.deepEqual(run([habit('a', 3000), habit('b', 3000)], 10).lines, [])
+})
+
+test('left out: no line says the S&P 500 has no part when the basket that is bought is the S&P 500', () => {
+  const none = { legs: [], indexMicros: 0 }
+  const view = leftOutView({
+    again: true,
+    dropped: [],
+    finalPlan: { legs: [], indexMicros: 5_000_000 },
+    input: { budgetMicros: 5_000_000, currency: 'USD', entries: [], habits: [], week: '2027-01-01' },
+    last: [{ assetId: INDEX_LEG }],
+    nameOf: (id) => id,
+    plan: none,
+  })
+  assert.deepEqual(view.lines.filter((l) => /no S&P 500 part/.test(l)), [])
 })

@@ -45,7 +45,7 @@ export function moneyText(raw: bigint, withLamports: boolean): string {
   return withLamports ? `${(n / 1e9).toFixed(5)} SOL` : `$${(n / 1e6).toFixed(2)} USDC`
 }
 
-// One line a person can compare with their wallet: "Bought 0.5 shares for $1.00 USDC". Null when the share size is unknown or no shares moved.
+// One line a person can compare with their wallet: "Bought 0.5 × share price for $1.00 USDC". Null when the share size is unknown or no shares moved.
 export function movedLine(m: Moved, leg: { decimals: number; multiplier: number | null }, withLamports: boolean): string | null {
   if (leg.multiplier === null || !(leg.multiplier > 0) || m.stock === 0n) return null
   const shares = (Number(abs(m.stock)) / 10 ** leg.decimals) * leg.multiplier
