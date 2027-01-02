@@ -240,7 +240,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
               why,
               shares !== null && shares !== undefined ? (q ? '' : '~') + shares.toLocaleString(undefined, { maximumFractionDigits: shares < 1 ? 4 : 2 }) + ' shares' : null,
               typeof impact === 'number' ? 'price impact ' + impact.toFixed(2) + '%' : null,
-              typeof trip === 'number' ? 'round trip ' + trip.toFixed(1) + '%' : null,
+              typeof trip === 'number' ? 'round trip ' + (Math.abs(trip) < 0.05 ? 0 : trip).toFixed(1) + '%' : null,
             ].filter(Boolean)
             return (
               <View key={l.assetId} style={{ gap: 2 }}>
