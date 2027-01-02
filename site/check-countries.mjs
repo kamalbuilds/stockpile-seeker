@@ -48,6 +48,16 @@ if (issuers !== 'xStocks, Ondo Finance' || ISSUERS.xStocks.length) problems.push
 // The short mentions on the home page, listing and reviewer note name these.
 for (const c of ['US', 'GB', 'CA', 'AU', 'IN']) if (!BLOCKED_COUNTRIES.includes(c)) problems.push(`${c} is named as restricted but no longer blocked`)
 
+// The short mentions in running text: Switzerland is named as barred, and no barred country is offered xStocks.
+for (const file of ['index.html', '../store/listing.md', '../store/reviewer-note.md']) {
+  const text = readFileSync(new URL(file, import.meta.url), 'utf8')
+  if (!text.includes('Switzerland')) problems.push(`${file}: Switzerland is barred but not named`)
+  for (const s of text.split(/(?<=\.)\s/)) {
+    if (!/Ondo tokens|xStocks tokens only/.test(s)) continue
+    for (const c of BLOCKED_COUNTRIES) if (new RegExp(`\\b${countryName(c)}\\b`).test(s)) problems.push(`${file}: ${countryName(c)} is barred but described as Ondo-only`)
+  }
+}
+
 for (const p of problems) console.log(`FAIL ${p}`)
 console.log(problems.length ? `${problems.length} difference(s)` : `ok: /terms matches ${BLOCKED_COUNTRIES.length} blocked and ${ondoOnly.length} Ondo-only countries`)
 process.exit(problems.length ? 1 : 0)

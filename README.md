@@ -1,30 +1,24 @@
 # Stockpile
 
-**Your weekly spending, now in stock tokens.**
+**Your week, bought as stock tokens.**
 
 [Demo video](https://github.com/kamalbuilds/stockpile-seeker/releases/download/v0.2.0/stockpile-demo.mp4) · [Android APK](https://github.com/kamalbuilds/stockpile-seeker/releases/download/v0.4.0/stockpile-v0.4.0.apk)
 
-**Scan what you buy. Buy a token that follows the share price of the company that makes it.**
+Stockpile is an Android app for Solana Seeker. It notes what you spent, and on Friday offers a small basket of tokenized stocks in those companies. You approve it in your own wallet.
 
-Stockpile is a native Android app for Solana Seeker. Point the camera at the barcode on a Coke can, a bag of Doritos or a box of Tide. Stockpile reads the barcode, works out which listed company makes that product, and opens that company's tokenized stock on Solana. Then you can buy $5 of it, signed in your own wallet.
+A tokenized stock follows a company's share price. It is not a share and carries no shareholder rights, and its value can fall.
 
-Every Solana version of the stock gets compared side by side. Stockpile picks the one with real liquidity, a live Jupiter route and the lowest price.
+## What happens
 
-## The Friday basket
+1. **You say what you pay for.** Set habits once, such as a weekly McDonald's or a monthly Netflix bill, add one-off buys, scan a barcode, or paste lines from a bank statement, which is read on the phone.
+2. **Friday splits your amount.** $5 unless you change it, from $1 to $100, across the companies you paid, in proportion to what you spent. Money with no listed company goes to an S&P 500 token, at most a fifth of the basket when companies are in it. At least $1 a line, five lines at most.
+3. **Each line is checked.** A price impact over 1%, a quote more than 5% from CoinGecko's price, or a round trip that loses more than 2% leaves a stock out. The app lists what it left out, why, and where the money went.
+4. **You approve.** The review shows every cost and links the issuer's legal documents. One approval covers the basket when your wallet can sign the purchases together, and the app says first if it needs more.
+5. **The tokens are in your wallet.** Sell them back to USDC in the app if your wallet can sign without sending. If it cannot, the app says so before you buy.
 
-Tell Stockpile what you pay for each week. On Friday it splits a small budget across those companies, puts spending with no listed token into an S&P 500 token, and shows every fee before you approve the purchase once in your own wallet. Anything it leaves out is listed with the reason and where the money went.
+You can also scan a single product. The camera reads the barcode, a brand graph of 296 brand names and 76 companies finds the maker, and the company's page compares its Solana tokens by price, liquidity and a live Jupiter route. Scanned companies stay on your shelf.
 
-Buying is offered only where the token issuer's published country rules allow it. The rules, their source links and the date they were read are in [`server/lib/countries.js`](server/lib/countries.js). Holdings can be viewed and sold everywhere.
-
-## What happens when you scan
-
-1. **Barcode to product.** The camera reads EAN/UPC codes. The product comes from Open Food Facts, Open Beauty Facts, Open Products Facts or UPCitemdb.
-2. **Product to company.** A brand graph maps 296 brand names to 76 companies, for example Sprite to Coca-Cola, Cadbury to Mondelez and Gatorade to PepsiCo. 62 of those companies have tokenized stock on Solana (checked against `/rwas/{id}?tokens=true`).
-3. **Company to tokenized stock.** CoinGecko's RWA endpoints list every issuer's token for that company: xStocks, Ondo, Backpack Securities, Securitize and the pre-IPO issuers.
-4. **Issuer comparison.** For each Solana token, Stockpile shows the onchain price, the premium or discount against the all-issuer price, pool liquidity, 24h volume and a live $5 Jupiter route probe with its price impact.
-5. **Wall Street is closed, Solana isn't.** Outside NYSE hours, Stockpile shows how far the token has moved since the last 4:00 PM ET close, so you can act hours before a broker opens.
-6. **Buy.** Jupiter builds the swap (pay with USDC or SOL). Your wallet signs it through Mobile Wallet Adapter. Stockpile then polls mainnet until the transaction is confirmed.
-7. **Your shelf.** Every scan is saved with the price at the moment you scanned it. The Shelf tab shows what $5 in each scanned brand would be worth now.
+Buying is offered only where the token issuers' published country rules and the app's own list allow it. The rules, their source links and the date they were read are in [`server/lib/countries.js`](server/lib/countries.js). The app does not block viewing or selling by country.
 
 ## Live on mainnet
 

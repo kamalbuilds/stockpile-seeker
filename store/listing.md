@@ -16,11 +16,11 @@ Tell it your habits once, such as a weekly McDonald's or a monthly Netflix bill.
 
 You see each stock and its cost before anything happens, then approve the basket in your own wallet. One approval covers it when your wallet can sign the purchases together, and the app says first if it needs more. The tokens stay in your wallet, and you can sell them back to USDC in the app if your wallet can sign without sending. If it cannot, the app says so before you buy.
 
-Before your wallet opens, each purchase is quoted through Jupiter and checked against CoinGecko's price. A stock that fails a check is left out with the reason shown.
+Before your wallet opens, each purchase is quoted through Jupiter and checked against CoinGecko's price. A stock that fails a check is left out with the reason shown. Every review links the issuer's legal documents. Prices and company names by CoinGecko.
 
 Tokenized stocks follow share prices. They are not shares, carry no shareholder rights and can lose value. Their issuers can freeze, pause or move tokens. The app never holds your money and adds no fee of its own. You need USDC for a basket and a little SOL for network costs, including about 5 cents for each stock new to your wallet, which the app does not return.
 
-Offered outside restricted countries. Residents of the United States, the United Kingdom, Canada, Australia, India and the other countries listed in the terms are excluded, and buying is refused when your country cannot be read. Ondo tokens are not offered in some countries where xStocks tokens are, including the European Economic Area, Switzerland, Brazil and Singapore.
+Offered outside restricted countries. Residents of the United States, the United Kingdom, Canada, Australia, India, Switzerland and the other countries listed in the terms are excluded, and buying is refused when your country cannot be read. Ondo tokens are not offered in some countries where xStocks tokens are, including the European Economic Area, Brazil and Singapore.
 
 ## What's new
 The weekly basket: record spending, review Friday's split and approve it in your wallet. Sell holdings back to USDC from a wallet that can sign without sending.
