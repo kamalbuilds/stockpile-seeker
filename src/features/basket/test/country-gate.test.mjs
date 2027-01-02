@@ -127,6 +127,7 @@ test('the screens are told buying is off for a blocked or unread country, and no
   ]) {
     service(answer)
     const got = await countryRefusal('AE')
-    said ? assert.match(got, said) : assert.equal(got, null)
+    if (said) assert.match(got, said)
+    else assert.equal(got, null)
   }
 })
