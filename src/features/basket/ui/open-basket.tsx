@@ -1,3 +1,5 @@
+import { buyWords, sellHeld } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useQuery } from '@tanstack/react-query'
 import { router } from 'expo-router'
 import { useMemo, useRef, useState } from 'react'
@@ -19,12 +21,10 @@ import { Label, Leader, Mono, Receipt, Rule, Serif, usePaper } from '@/features/
 import { buyProblem, needsNewQuote } from '@/features/basket/ui/problems'
 import { SellConsent } from '@/features/basket/ui/sell-consent'
 import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
-import { useBuyRefusal } from '@/features/basket/ui/use-buy-refusal'
 import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { BasketError, buyBasket, isFeeRise, quoteBasket, type QuotedBasket } from '@/features/basket/util/buy-basket'
 import {
   basketOpensAt,
-  buyBlock,
   INDEX_LEG,
   INDEX_NAME,
   planAgain,
@@ -86,7 +86,10 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   const quoted = review.s === 'quoted' || review.s === 'signing' ? review.q : null
   const [agreed, setAgreed] = useUnwrapAgreed(quoted)
   const [sellAgreed, setSellAgreed] = useUnwrapAgreed(review.s === 'quoted' || review.s === 'signing' ? review.q : null)
-  const blocked = useBuyRefusal()
+  const gate = useBuyGate()
+  const words = buyWords(gate)
+  // Only a clear yes shows prices, buttons and purchases to come.
+  const closed = gate.state !== 'allowed'
   const damaged = orderStore.damaged?.() ?? false
   const skipped = spend.skippedWeeks.includes(week)
   // A refusal or a review was about the old wallet. A sale already with the wallet is left alone.
@@ -111,17 +114,32 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   const localLegs = [...plan.legs.map((l) => ({ assetId: l.assetId, micros: l.micros })), ...(plan.indexMicros ? [{ assetId: INDEX_LEG, micros: plan.indexMicros }] : [])]
 
   const preview = useQuery({
-    enabled: !blocked && !skipped && !empty,
+    enabled: !closed && !skipped && !empty,
     queryFn: () => previewPlan(plan, spend.country),
     queryKey: ['basket-preview', week, plan, spend.country],
     retry: 1,
     staleTime: 60_000,
   })
 
+  // Said before anything else, on every branch below.
+  const notice =
+    gate.state === 'allowed' ? null : !spend.country ? (
+      <Receipt>
+        <Label>Where you live</Label>
+        <Mono style={{ fontSize: 14, lineHeight: 20 }}>Where do you live? Baskets are not offered in every country.</Mono>
+        <CountryPicker onPick={setCountry} value={spend.country} />
+      </Receipt>
+    ) : gate.state === 'refused' ? (
+      <Notice title="Buying is off" tone="warn">{gate.reason}</Notice>
+    ) : (
+      <Notice title="Not checked yet" tone="ink">Your country could not be checked yet. It is checked again, and your spending is still recorded.</Notice>
+    )
+
   if (skipped) {
     return (
       <View style={{ gap: 12 }}>
-        <Notice title="You skipped this basket" tone="ink">{`Nothing is bought. The next basket opens ${dayLabel(basketOpensAt(now))}.`}</Notice>
+        {notice}
+        <Notice title="You skipped this basket" tone="ink">{words.skipped(dayLabel(basketOpensAt(now)))}</Notice>
         <LineButton label="Undo skip" onPress={() => unskipWeek(week)} />
       </View>
     )
@@ -130,7 +148,8 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   if (empty) {
     return (
       <View style={{ gap: 12 }}>
-        <Notice title="Nothing to buy yet" tone="ink">{`Add a brand you pay for and it counts every week. What you record now goes in the basket that opens ${dayLabel(basketOpensAt(now))}.`}</Notice>
+        {notice}
+        <Notice title={words.emptyTitle} tone="ink">{words.emptyBody(dayLabel(basketOpensAt(now)))}</Notice>
         <InkButton label="Add what you spend on" onPress={() => router.push('/basket/spend')} />
       </View>
     )
@@ -186,15 +205,16 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   }
 
   const reviewing = review.s === 'quoted' || review.s === 'signing'
-  const refusedPrices = preview.isError && /not available in your country/.test(formatError(preview.error))
-  const offline = preview.isError && !preview.data && !refusedPrices
+  const offline = preview.isError && !preview.data
+  const recorded = spendMoney(spend.entries.filter((e) => weekKey(e.at) === weekKey(now)).reduce((sum, e) => sum + e.amountCents, 0), currency)
   const leftOut = leftOutView({
     dropped: quoted ? quoted.dropped : (preview.data?.dropped ?? []),
     finalPlan: quoted ? quoted.plan : preview.data?.plan,
     input: { budgetMicros: spend.budgetMicros, currency, entries: spend.entries, excluded: spend.never, habits: spend.habits, week },
     nameOf,
+    again,
+    last,
     plan,
-    previous: again ? last : null,
   })
   const toIndex = preview.data ? whereItWent(quoted ? quoted.plan : preview.data.plan).toIndex : 0
 
@@ -202,26 +222,18 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
     <View style={{ gap: 14 }}>
       {damaged ? <DamagedNotice /> : null}
 
-      {blocked && !spend.country && blocked === buyBlock(null) ? (
-        <Receipt>
-          <Label>Before your first buy</Label>
-          <Mono style={{ fontSize: 14, lineHeight: 20 }}>Where do you live? Baskets are not offered in every country.</Mono>
-          <CountryPicker onPick={setCountry} value={spend.country} />
-        </Receipt>
-      ) : blocked || refusedPrices ? (
-        <Notice title="Buying is off" tone="warn">{blocked ?? formatError(preview.error)}</Notice>
-      ) : null}
+      {notice}
 
-      {!blocked && last.length > 0 ? (
+      {!closed && last.length > 0 ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <Chip label="From my spending" on={!again} onPress={() => { setAgain(false); setReview({ s: 'idle' }) }} />
           <Chip label="Same as last time" on={again} onPress={() => { setAgain(true); setReview({ s: 'idle' }) }} />
         </View>
       ) : null}
 
-      {blocked || refusedPrices ? null : (
+      {closed ? null : (
         <Receipt>
-          <Label>This Friday&apos;s basket</Label>
+          <Label>{words.basketLabel}</Label>
           {preview.isPending && !offline ? <Mono style={{ color: p.mute, fontSize: 14 }}>Pricing every company...</Mono> : null}
           {offline ? (
             <View style={{ gap: 8 }}>
@@ -266,17 +278,16 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
               />
             </View>
           ) : null}
-          {leftOut.rows.length > 0 || leftOut.squeezed.length > 0 ? (
+          {leftOut.rows.length > 0 || leftOut.lines.length > 0 ? (
             <View style={{ gap: 6 }}>
               <Rule />
               <Label>Left out</Label>
               {leftOut.rows.map((d) => (
                 <Leader key={d.assetId} label={d.name} sub={[d.micros ? `${usdc(d.micros)} planned` : null, d.reason].filter(Boolean).join('. ')} tone="warn" value="not bought" />
               ))}
-              {leftOut.where ? <Mono style={{ fontSize: 13, lineHeight: 19 }}>{leftOut.where}</Mono> : null}
-              {leftOut.squeezed.length > 0 ? (
-                <Mono style={{ color: p.mute, fontSize: 13, lineHeight: 19 }}>{`${leftOut.squeezed.join('\n')}\nTheir share is split over what is bought above.`}</Mono>
-              ) : null}
+              {leftOut.lines.map((line) => (
+                <Mono key={line} style={{ fontSize: 13, lineHeight: 19 }}>{line}</Mono>
+              ))}
             </View>
           ) : null}
           <Rule dashed={false} />
@@ -316,16 +327,16 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
       {quoted && quoted.approvals > 1 ? (
         <Notice title={`Your wallet will ask ${quoted.approvals} times`} tone="ink">{`It takes ${quoted.maxPerRequest} transaction${quoted.maxPerRequest > 1 ? 's' : ''} per approval. Approve each one.`}</Notice>
       ) : null}
-      <SellConsent agreed={sellAgreed} needed={!!quoted && quoted.mode === 'signAndSend'} onChange={setSellAgreed} />
+      <SellConsent agreed={sellAgreed} mode={quoted?.mode} onChange={setSellAgreed} />
 
       {quoted ? <UnwrapConsent agreed={agreed} lamports={quoted.cost.unwrapsLamports} onChange={setAgreed} /> : null}
 
       {reviewing ? <Notice title="A tokenized stock follows a company's share price. Its value can fall, and it may not carry voting rights." tone="ink" /> : null}
 
-      {blocked || refusedPrices ? null : reviewing && quoted ? (
+      {closed ? null : reviewing && quoted ? (
         <InkButton
           busy={review.s === 'signing'}
-          disabled={damaged || quoted.balances.usdcMicros < quoted.budgetMicros || quoted.balances.lamports < quoted.cost.totalLamports || (quoted.cost.unwrapsLamports > 0 && !agreed) || (quoted.mode === 'signAndSend' && !sellAgreed)}
+          disabled={damaged || quoted.balances.usdcMicros < quoted.budgetMicros || quoted.balances.lamports < quoted.cost.totalLamports || (quoted.cost.unwrapsLamports > 0 && !agreed) || sellHeld(quoted.mode, sellAgreed)}
           hint="Opens your wallet to approve the purchase"
           label={review.s === 'signing' ? 'Waiting for your wallet' : quoted.approvals > 1 ? `Approve in ${quoted.approvals} steps` : 'Approve and buy'}
           onPress={() => void approve(quoted)}
@@ -339,13 +350,9 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
         />
       )}
       {reviewing ? <LineButton disabled={review.s === 'signing'} label="Back to the basket" onPress={() => setReview({ s: 'idle' })} /> : null}
-      {!blocked && !reviewing ? <LineButton label="Skip this week" onPress={() => skipWeek(week)} /> : null}
-      {blocked ? null : (
-        <Mono style={{ color: p.mute, fontSize: 12, lineHeight: 17 }}>
-          {`Recorded for the next basket: ${spendMoney(spend.entries.filter((e) => weekKey(e.at) === weekKey(now)).reduce((s, e) => s + e.amountCents, 0), currency)}, plus your habits. It opens ${dayLabel(basketOpensAt(now))}.`}
-        </Mono>
-      )}
-      {blocked || refusedPrices ? null : <Serif style={{ color: p.mute, fontSize: 12 }}>You hold what you buy in your own wallet. Stockpile never holds it.</Serif>}
+      {!closed && !reviewing ? <LineButton label="Skip this week" onPress={() => skipWeek(week)} /> : null}
+      {words.footer(recorded, dayLabel(basketOpensAt(now))) ? <Mono style={{ color: p.mute, fontSize: 12, lineHeight: 17 }}>{words.footer(recorded, dayLabel(basketOpensAt(now)))}</Mono> : null}
+      {words.holdings ? <Serif style={{ color: p.mute, fontSize: 12 }}>{words.holdings}</Serif> : null}
     </View>
   )
 }

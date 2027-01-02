@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { matchCompany, searchCompanies } from './lib/match.js'
 import { lastCloseMs, sessionAt } from './lib/session.js'
 import { getAsset } from './lib/asset.js'
+import { buyer } from './lib/countries.js'
 import { getInsights } from './lib/insights.js'
 import { getDiscover, getWallet } from './lib/wallet.js'
 import { quote, sell } from './lib/jupiter.js'
@@ -24,6 +25,7 @@ assert.equal(sessionAt(Date.UTC(2026, 11, 14, 15)), 'OPEN') // Mon 10:00 ET
 assert.equal(new Date(lastCloseMs(sat)).toISOString(), '2026-12-11T21:00:00.000Z') // Fri 16:00 ET
 assert.equal(new Date(lastCloseMs(Date.UTC(2026, 11, 28, 15))).toISOString(), '2026-12-24T18:00:00.000Z') // skips Christmas
 
+const DE = buyer({ headers: { 'x-vercel-ip-country': 'DE' }, query: {} })
 // Route validation answers 400 before any network call.
 const call = async (route, query, country) => {
   const out = {}
@@ -106,7 +108,7 @@ if (!process.env.COINGECKO_API_KEY) {
   process.exit(0)
 }
 
-const nv = await getAsset('nvidia')
+const nv = await getAsset('nvidia', DE)
 assert.ok(nv.issuers.length >= 2, 'nvidia has several Solana issuers')
 assert.ok(nv.best, 'a liquid issuer is picked')
 assert.ok(nv.chart.length > 100 && nv.close, 'chart and last close present')
@@ -118,7 +120,7 @@ const KO = {
   pool: 'HwFVDs5f79oZk1J8QH9oc8t3VA5VrWDCGWHihj747xGC',
   cur: 'inr',
 }
-const ko = await getAsset(KO.id)
+const ko = await getAsset(KO.id, DE)
 assert.ok(
   ko.issuers.some((i) => i.mint === KO.mint && i.pool === KO.pool),
   'asset exposes the top pool per issuer',
@@ -201,7 +203,7 @@ assert.equal((await call(walletRoute, { address: '../etc' })).status, 400)
 assert.equal((await call(insightsRoute, KO)).status, 200)
 
 // Everything the API returns is per share. NFLXx has a 10x multiplier, so a raw price would be ten times the reference.
-const nf = await getAsset('netflix')
+const nf = await getAsset('netflix', DE)
 const nfx = nf.issuers.find((i) => i.mint === NFLXX)
 assert.equal(nfx.multiplier, 10)
 assert.ok(near(nfx.price, nf.reference.price, 10), 'asset issuer price is per share')

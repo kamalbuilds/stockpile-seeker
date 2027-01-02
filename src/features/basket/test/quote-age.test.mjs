@@ -40,3 +40,14 @@ test('sale: a quote that passes 45 seconds on the way to the wallet is refused',
   await assert.rejects(sell.sellToken(q, ctx.wallet), /quote is out of date/)
   assert.equal(opened(ctx), 0)
 })
+
+test('a wallet that takes one transaction at a time is not asked again once the quote has aged out', async () => {
+  for (const features of [['solana:signTransactions'], ['solana:signAndSendTransaction']]) {
+    const ctx = await setup({ wallet: { caps: { features, max_transactions_per_request: 1 }, behaviour: () => ((clock.now += 70_000), features[0] === 'solana:signTransactions' ? 'sign' : 'send') } })
+    const q = await quote(ctx)
+    assert.equal(q.legs.length, 3)
+    await ctx.app.buy.buyBasket(q, ctx.wallet)
+    // Asked at 0 s and 70 s; at 140 s the quote is past its two minutes.
+    assert.equal(opened(ctx), 2, features[0])
+  }
+})

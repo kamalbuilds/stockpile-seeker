@@ -43,16 +43,19 @@ export function leftOutView({
   finalPlan,
   input,
   plan,
-  previous,
+  again,
+  last,
   nameOf,
 }: {
   dropped: readonly Dropped[]
   finalPlan: BasketPlan | undefined
   input: PlanInput
   plan: BasketPlan
-  previous: readonly { assetId: string }[] | null
+  again: boolean
+  last: readonly { assetId: string }[]
   nameOf: (assetId: string) => string
-}): { rows: (Dropped & { name: string })[]; where: string | null; squeezed: string[] } {
+}): { rows: (Dropped & { name: string })[]; lines: string[] } {
+  const previous = again && last.length ? last : null
   const rows = dropped.map((d) => ({ ...d, name: nameOf(d.assetId) }))
   const went = finalPlan ? whereItWent(finalPlan) : { toCompanies: 0, toIndex: 0 }
   const bought = !!finalPlan && (finalPlan.legs.length > 0 || finalPlan.indexMicros > 0)
@@ -60,13 +63,19 @@ export function leftOutView({
     went.toIndex > 0 ? `${money(went.toIndex)} to the ${INDEX_NAME}` : null,
     went.toCompanies > 0 && finalPlan && finalPlan.legs.length > 0 ? `${money(went.toCompanies)} spread over the companies above` : null,
   ].filter(Boolean)
-  const where = !finalPlan || !rows.length ? null : !bought ? 'Nothing is bought, so nothing is spent.' : parts.length ? `Where that money goes: ${parts.join(', ')}.` : null
   const planned = new Set(plan.legs.map((l) => l.assetId))
   const listed = new Set(rows.map((r) => r.assetId))
+  const never = (id: string) => `${nameOf(id)}: you chose never to buy this company.`
   const squeezed = previous
-    ? previous
-        .filter((l) => l.assetId !== INDEX_LEG && !planned.has(l.assetId) && !listed.has(l.assetId))
-        .map((l) => (input.excluded?.includes(l.assetId) ? `${nameOf(l.assetId)}: you chose never to buy this company.` : tooSmall(nameOf(l.assetId), input.budgetMicros)))
+    ? previous.flatMap((l) => {
+        if (listed.has(l.assetId)) return []
+        if (l.assetId === INDEX_LEG) return plan.indexMicros > 0 ? [] : [`${INDEX_NAME}: a basket under $5 has no index share. Raise the amount to include it.`]
+        if (planned.has(l.assetId)) return []
+        return [input.excluded?.includes(l.assetId) ? never(l.assetId) : tooSmall(nameOf(l.assetId), input.budgetMicros)]
+      })
     : leftOutLines(input, plan, nameOf).filter((line) => !rows.some((r) => line.startsWith(r.name + ':')))
-  return { rows, squeezed, where }
+  const left = rows.length > 0 || squeezed.length > 0
+  const where = !finalPlan || !left ? null : !bought ? 'Nothing is bought, so nothing is spent.' : rows.length && parts.length ? `Where that money goes: ${parts.join(', ')}.` : null
+  const lines = [where, ...squeezed, squeezed.length && bought ? 'Their share is split over what is bought above.' : null].filter((line): line is string => !!line)
+  return { lines, rows }
 }

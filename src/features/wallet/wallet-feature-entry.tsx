@@ -1,4 +1,5 @@
-import { useBuyRefusal } from '@/features/basket/ui/use-buy-refusal'
+import { buyWords } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { Linking, View } from 'react-native'
 
@@ -13,7 +14,7 @@ export function WalletFeatureEntry() {
   const { account, connect } = wallet
   const p = usePaper()
 
-  const refused = useBuyRefusal()
+  const words = buyWords(useBuyGate())
 
   return (
     <ShellUiPage contentClassName="gap-4">
@@ -25,9 +26,7 @@ export function WalletFeatureEntry() {
             <Label>What a wallet is for</Label>
             <Serif style={{ fontSize: 24, fontWeight: '700', lineHeight: 30 }}>Your stocks live in your wallet.</Serif>
             <Mono style={{ fontSize: 14, lineHeight: 21 }}>
-              {refused
-                ? 'A wallet is a free app that keeps your USDC and your tokenized stocks. Anything you sell is signed there.'
-                : 'A wallet is a free app that keeps your USDC and every stock you buy. Each Friday basket is bought straight into it, and nothing moves until you approve it there.'}
+              {words.walletIntro}
             </Mono>
             <Rule />
             <Label>No wallet yet?</Label>

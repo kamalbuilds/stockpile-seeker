@@ -54,7 +54,7 @@ test('the service cannot be reached: refused with a retry message, nothing signe
     () => {
       throw new TypeError('Network request failed')
     },
-    () => json(503, { error: 'Your country could not be read' }),
+    () => json(503, { error: 'down' }),
     () => json(502, { error: 'down' }),
     () => new Response('<html>', { status: 404 }),
   ]) {
@@ -103,7 +103,8 @@ test('a token whose issuer is not offered here is refused before the wallet: Ond
 test('a basket is asked about again right before the wallet: blocked, unreadable or Ondo in a limited country signs nothing', async () => {
   for (const [answer, said] of [
     [() => json(451, { error: 'blocked', country: 'IN' }), /Buying is not available in your country/],
-    [() => json(503, { error: 'Your country could not be read' }), /Could not check that buying is available/],
+    [() => json(503, { error: 'Your country could not be read' }), /Your country could not be read, so buying is off/],
+    [() => json(500, { error: 'down' }), /Could not check that buying is available/],
     [() => json(200, { country: 'DE', issuers: ['Ondo Finance'] }), /cannot be bought where you are/],
   ]) {
     const ctx = await setup()
@@ -116,18 +117,46 @@ test('a basket is asked about again right before the wallet: blocked, unreadable
   }
 })
 
-test('the screens are told buying is off for a blocked or unread country, and nothing when nobody answers', async () => {
-  const { ctx } = await buyCtx()
-  const { countryRefusal } = await load(ctx, 'features/shelf/util/buy.ts')
-  for (const [answer, said] of [
-    [() => json(451, { error: 'blocked', country: 'IN' }), /not available in your country/],
-    [() => json(503, { error: 'Your country could not be read' }), /could not be read/],
-    [() => json(200, { country: 'DE', issuers: ['xStocks'] }), null],
-    [() => { throw new TypeError('Network request failed') }, null],
+test('the one shared answer: only a clear 200 allows, a failed check keeps the last clear one, and the wallet step records a refusal', async () => {
+  const { ctx, q, wallet } = await buyCtx()
+  const { askCountry, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
+  const { $answers, gateOf } = await load(ctx, 'features/basket/util/buy-gate.ts')
+  const now = () => gateOf(null, $answers.get().AE).state
+  $answers.set({})
+  assert.equal(now(), 'unknown')
+  const dropped = () => {
+    throw new TypeError('Network request failed')
+  }
+  for (const [answer, state] of [
+    [dropped, 'unknown'],
+    [() => json(500, { error: 'down' }), 'unknown'],
+    [() => json(429, {}), 'unknown'],
+    [() => new Response('<html>', { status: 503 }), 'unknown'],
+    [() => json(200, { country: 'DE' }), 'unknown'],
+    [() => json(200, { country: 'DE', issuers: ['xStocks'] }), 'allowed'],
+    [dropped, 'allowed'],
+    [() => json(451, { error: 'blocked', country: 'IN' }), 'refused'],
+    [dropped, 'refused'],
+    [() => json(500, {}), 'refused'],
+    [() => json(503, { error: 'Your country could not be read' }), 'refused'],
+    [() => json(200, { country: 'DE', issuers: ['xStocks'] }), 'allowed'],
   ]) {
     service(answer)
-    const got = await countryRefusal('AE')
-    if (said) assert.match(got, said)
-    else assert.equal(got, null)
+    await askCountry('AE')
+    assert.equal(now(), state)
   }
+  // The buy itself hears a refusal: every screen has it at once, with no further check.
+  service(() => json(451, { error: 'blocked', country: 'IN' }))
+  await assert.rejects(executeBuy(wallet, ctx.wallet.account.address, q), /not available/)
+  assert.equal(now(), 'refused')
+  // The phone's own blocked country refuses whatever the service last said.
+  assert.equal(gateOf('blocked here', { state: 'allowed' }).state, 'refused')
+})
+
+test('a wallet that only sends is recognised on a single buy', async () => {
+  const { ctx } = await buyCtx()
+  const { singleBuyWallet } = await load(ctx, 'features/shelf/util/buy.ts')
+  const sends = { chain: 'solana:mainnet', account: ctx.wallet.account, signAndSendTransaction: async () => [] }
+  assert.equal(await singleBuyWallet(sends, ctx.wallet.account.address), 'signAndSend')
+  assert.equal(await singleBuyWallet(ctx.wallet, ctx.wallet.account.address), 'sign')
 })

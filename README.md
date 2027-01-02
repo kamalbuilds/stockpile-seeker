@@ -71,10 +71,8 @@ The APK holds no API key. All CoinGecko calls go through `server/`, a set of Ver
 ```bash
 npm install
 npx expo prebuild -p android
-cd android && ./gradlew assembleRelease   # needs JDK 17
+npx expo run:android   # builds and opens it on your phone, needs JDK 17
 ```
-
-A local build is signed with your own debug key. The published APK is signed with the Stockpile release key.
 
 Server:
 

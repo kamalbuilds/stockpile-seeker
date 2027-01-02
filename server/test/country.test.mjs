@@ -53,6 +53,8 @@ test('an unknown country is refused: no header, a blank, a placeholder, Ukraine 
 test('a region that is not an ISO code is unknown, and choosing Ukraine from elsewhere is unknown', async () => {
   for (const r of ['Kyiv', '99', 'none', '4'])  assert.equal((await call(country, from('UA', r))).status, 503, r)
   assert.equal((await call(country, from('KE'), { country: 'UA' })).status, 503)
+  // A region header means Ukraine only for a request that is itself from Ukraine.
+  assert.equal((await call(country, from('KE', '30'), { country: 'UA' })).status, 503)
   assert.equal((await call(country, from('UA', '30'), { country: 'UA' })).status, 200)
   assert.equal((await call(country, from('UA', '43'), { country: 'UA' })).status, 451)
   for (const c of ['JE', 'GG', 'IM', 'GI', 'KY']) assert.equal((await call(country, from(c))).status, 200, c)

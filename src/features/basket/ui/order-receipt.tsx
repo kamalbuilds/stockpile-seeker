@@ -1,4 +1,5 @@
-import { useBuyRefusal } from '@/features/basket/ui/use-buy-refusal'
+import { buyWords, sellHeld } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useState } from 'react'
 import { Linking, View } from 'react-native'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
@@ -51,7 +52,8 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
   const bought = rows.filter((r) => r.l.status === 'confirmed')
   const pending = rows.filter((r) => isPending(r.l))
   const unknown = rows.filter((r) => isUnknown(r.l))
-  const refused = useBuyRefusal()
+  const gate = useBuyGate()
+  const words = buyWords(gate)
   const retryable = rows.filter((r) => canRetry(r.l) && !inFlight(r.l))
   const total = rows.reduce((s, r) => s + r.l.micros, 0)
   const paid = bought.reduce((s, r) => s + r.l.micros, 0)
@@ -121,13 +123,14 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
     setBusy(null)
   }
 
-  // No retry is offered where buying is refused: the legs stay on the receipt.
-  const retryOrders = refused ? [] : orders.filter((o) => legsToRetry(o).length > 0)
+  // A retry is a buy: offered only on a clear yes, and the screen says why when legs wait for it.
+  const waiting = orders.filter((o) => legsToRetry(o).length > 0)
+  const retryOrders = gate.state === 'allowed' ? waiting : []
 
   return (
     <View style={{ gap: 14 }}>
       <Receipt>
-        <Label>This Friday&apos;s basket</Label>
+        <Label>{words.basketLabel}</Label>
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700' }}>{headline}</Serif>
         <Mono style={{ color: p.mute, fontSize: 13 }}>{`${state}${usdc(paid)} of ${usdc(total)} bought`}</Mono>
         <Rule />
@@ -167,7 +170,11 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
       {signing ? <WindowNotice noun="purchase" until={until} /> : null}
       {look ? <RetryReview note={look.note} quote={look.quote} /> : null}
       {look ? <UnwrapConsent agreed={agreed} lamports={look.quote.cost.unwrapsLamports} onChange={setAgreed} /> : null}
-      <SellConsent agreed={sellAgreed} needed={look?.quote.mode === 'signAndSend'} onChange={setSellAgreed} />
+      <SellConsent agreed={sellAgreed} mode={look?.quote.mode} onChange={setSellAgreed} />
+
+      {waiting.length > 0 && gate.state !== 'allowed' ? (
+        <Notice title={gate.state === 'refused' ? 'Buying is off' : 'Not checked yet'} tone="warn">{gate.state === 'refused' ? gate.reason : 'A retry is offered once your country has been checked.'}</Notice>
+      ) : null}
 
       {retryOrders.map((o) => {
         const n = legsToRetry(o).length
@@ -177,7 +184,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
             <View key={o.id} style={{ gap: 10 }}>
               <InkButton
                 busy={busy === o.id}
-                disabled={busy !== null || shortOf(reviewed) !== null || (reviewed.cost.unwrapsLamports > 0 && !agreed) || (reviewed.mode === 'signAndSend' && !sellAgreed)}
+                disabled={busy !== null || shortOf(reviewed) !== null || (reviewed.cost.unwrapsLamports > 0 && !agreed) || sellHeld(reviewed.mode, sellAgreed)}
                 hint="Opens your wallet to approve the retry"
                 label={reviewed.approvals > 1 ? `Approve in ${reviewed.approvals} steps` : 'Approve and retry'}
                 onPress={() => void retry(o, reviewed)}

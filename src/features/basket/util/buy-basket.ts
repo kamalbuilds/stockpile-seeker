@@ -643,7 +643,7 @@ export interface SignOptions {
   onWindow?: (window: ApprovalWindow) => void
   // Sign mode only: runs after each approval is saved, to send what was signed.
   afterGroup?: () => Promise<void>
-  // Runs right before the first wallet request, after everything that can wait on the network. Throwing stops it.
+  // Runs right before every wallet request, after everything that can wait on the network. Throwing stops it.
   beforeWallet?: () => void
 }
 
@@ -822,7 +822,7 @@ export async function signAndRecord(
     for (const [gi, group0] of groups.entries()) {
       try {
         const group = opts.refresh ? await opts.refresh(group0) : group0
-        if (first) opts.beforeWallet?.()
+        opts.beforeWallet?.()
         announce(opts.onWindow, group)
         const txs = group.map((b) => txFrom(b.txBase64))
         const signed = await withinApproval(wallet.signTransactions(txs))
@@ -869,7 +869,7 @@ export async function signAndRecord(
     const ids = group0.map((b) => b.spec.assetId)
     try {
       const group = opts.refresh ? await opts.refresh(group0) : group0
-      if (gi === 0) opts.beforeWallet?.()
+      opts.beforeWallet?.()
       announce(opts.onWindow, group)
       const sigs = await withinApproval(
         wallet.signAndSendTransactions(
@@ -1285,7 +1285,7 @@ async function referencesFor(specs: LegSpec[]): Promise<{ refs: Map<string, numb
       getSpend().country,
     )
     .catch((e: unknown) => {
-      throw new BasketError(/not available in your country/.test(message(e)) ? message(e) : 'Could not check current prices, so nothing was bought.')
+      throw new BasketError(/your country/.test(message(e)) ? message(e) : 'Could not check current prices, so nothing was bought.')
     })
   const refs = new Map<string, number | null>()
   const served = new Map<string, BasketLeg>(res.legs.map((l) => [l.id, l]))

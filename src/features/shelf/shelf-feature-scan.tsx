@@ -1,3 +1,5 @@
+import { buyWords } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useQuery } from '@tanstack/react-query'
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera'
@@ -198,6 +200,7 @@ export function ShelfFeatureScan() {
 function ScanResult({ scan, onRetry, onOpen }: { scan: ScanState; onRetry: () => void; onOpen: (company: Company, from: Lookup) => void }) {
   const spend = useSpend()
   const p = usePaper()
+  const words = buyWords(useBuyGate())
   const [asking, setAsking] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)
   if (scan.status === 'idle') return null
@@ -238,7 +241,7 @@ function ScanResult({ scan, onRetry, onOpen }: { scan: ScanState; onRetry: () =>
         </Pressable>
       </View>
       {saved ? (
-        <Notice title="Added" tone="good">{`${saved} added to this Friday's basket.`}</Notice>
+        <Notice title="Added" tone="good">{words.scanSaved(saved)}</Notice>
       ) : asking && currency ? (
         <AmountForm
           action="Add"
@@ -256,7 +259,7 @@ function ScanResult({ scan, onRetry, onOpen }: { scan: ScanState; onRetry: () =>
       ) : currency ? (
         <InkButton label="I bought this" onPress={() => setAsking(true)} hint={`Record a purchase from ${name}`} />
       ) : (
-        <InkButton label="Set up your basket to record this" onPress={() => router.push('/basket')} />
+        <InkButton label={words.scanSetup} onPress={() => router.push('/basket')} />
       )}
       {company?.onSolana ? <LineButton label={`Open ${company.name} stock`} onPress={() => onOpen(company, scan.result)} /> : null}
     </Receipt>

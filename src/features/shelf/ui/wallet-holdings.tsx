@@ -1,3 +1,4 @@
+import { createMMKV } from 'react-native-mmkv'
 import { useQuery } from '@tanstack/react-query'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { router } from 'expo-router'
@@ -10,8 +11,10 @@ import { shelfApi } from '@/features/shelf/data-access/shelf-api'
 import { tokenBalances } from '@/features/shelf/data-access/wallet-balances'
 import { pct, usd } from '@/features/shelf/util/format'
 import { sharesFromRaw } from '@/features/shelf/util/shares'
-import { heldStocks } from '@/features/shelf/util/stock-mints'
+import { heldStocks, loadStockMints } from '@/features/shelf/util/stock-mints'
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
+
+const stockStore = createMMKV({ id: 'stock-mints' })
 
 export function WalletHoldings() {
   const wallet = useMobileWallet()
@@ -21,9 +24,9 @@ export function WalletHoldings() {
     queryFn: async () => {
       const bal = await tokenBalances(owner!).catch(() => null)
       // Only stock tokens are named to the service: with no list, none are, and swap history still finds holdings.
-      const stocks = await shelfApi.mints().catch(() => null)
-      const pnl = await shelfApi.wallet(owner!, heldStocks(bal, stocks?.mints ?? null))
-      return { pnl, bal }
+      const stocks = await loadStockMints(shelfApi.mints, stockStore)
+      const pnl = await shelfApi.wallet(owner!, heldStocks(bal, stocks.mints))
+      return { pnl, bal, listFailed: stocks.failed }
     },
     queryKey: ['wallet-pnl', owner],
     refetchInterval: 60_000,
@@ -65,7 +68,8 @@ export function WalletHoldings() {
       </Text>
       {q.isPending ? <Text className="text-muted">Reading your wallet…</Text> : null}
       {q.isError ? <Text className="text-sm text-danger">Could not read this wallet right now.</Text> : null}
-      {q.data && held.length === 0 ? (
+      {q.data?.listFailed ? <Text className="text-sm text-danger">The list of stock tokens could not be loaded, so a stock received by transfer may be missing. It is checked again.</Text> : null}
+      {q.data && !q.data.listFailed && held.length === 0 ? (
         <Text className="text-muted">
           No tokenized stocks in this wallet.
         </Text>

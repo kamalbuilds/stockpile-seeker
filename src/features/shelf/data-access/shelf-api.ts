@@ -1,3 +1,5 @@
+import { heard } from '@/features/basket/util/buy-gate'
+
 export const SHELF_API_URL = 'https://shelf-api-rose.vercel.app'
 
 export interface Issuer {
@@ -189,8 +191,9 @@ async function get<T>(path: string): Promise<T> {
     throw new Error('The Stockpile service did not answer in time. Try again.')
   })
   const body = await res.json().catch(() => null)
-  if (res.status === 451)
-    throw new Error('Baskets are not available in your country. You can still view and sell holdings.')
+  // A country refusal, whichever call hears it, changes every screen at once.
+  const refusal = heard(/[?&]country=([A-Z]{2})/.exec(path)?.[1] ?? null, res.status, body)
+  if (refusal?.state === 'refused') throw new Error(refusal.reason)
   if (!res.ok) throw Object.assign(new Error(body?.error || 'The Stockpile service did not answer'), { status: res.status })
   const servedAt = Date.parse(res.headers.get('date') ?? '')
   return (body && Number.isFinite(servedAt) ? { ...body, servedAt, heardAt: performance.now(), heardWall: Date.now() } : body) as T

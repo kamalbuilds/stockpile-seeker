@@ -1,3 +1,4 @@
+import { heard, walletMode, type WalletMode } from '@/features/basket/util/buy-gate'
 import {
   getBase58Decoder,
   getBase64EncodedWireTransaction,
@@ -281,30 +282,29 @@ trackStore(shelfStore)
 export const resumeShelfBuys = () => resume(shelfStore, chain)
 
 const UNCHECKED = 'Could not check that buying is available in your country, so nothing was signed. Try again.'
-const NOT_HERE = 'Buying is not available in your country. You can still view and sell holdings.'
 
-// The country picked on the phone is only a setting, so it goes along and can only tighten the answer.
-const askCountry = (country: string | null) =>
-  fetch(SHELF_API_URL + '/api/country' + (country ? `?country=${country}` : ''), { cache: 'no-store', signal: net() }).catch(() => null)
-
-// What the screens show: why nothing is offered for buying here, or null. The buy paths ask again before the wallet,
-// so a question nobody answers leaves the screens as they are.
-export async function countryRefusal(country: string | null): Promise<string | null> {
-  const status = (await askCountry(country))?.status
-  if (status === 451) return NOT_HERE
-  return status === 503 ? 'Your country could not be read, so buying is off. You can still view and sell holdings.' : null
+// One question, one place. The country picked on the phone is only a setting, so it goes along and can only tighten the
+// answer. A clear answer is recorded for every screen; anything else leaves the last one standing.
+export async function askCountry(country: string | null) {
+  const res = await fetch(SHELF_API_URL + '/api/country' + (country ? `?country=${country}` : ''), { cache: 'no-store', signal: net() }).catch(() => null)
+  const body = (await res?.json().catch(() => null)) ?? null
+  return { answer: heard(country, res?.status, body), body: body as { issuers?: unknown } | null }
 }
 
-// Asked of our service, which reads the country from the request's IP: the country picked on the phone is only a setting the user can edit,
-// so it can only tighten the answer. Never remembered. A service that cannot be reached or does not answer clearly refuses the buy, so nothing
-// is signed on a guess. issuers are those of the tokens about to be signed: each must be one the service offers here.
+// The last question before the wallet: never remembered, and only a clear yes signs. issuers are those of the tokens about
+// to be signed: each must be one the service offers here.
 export async function assertCountryAllowed(issuers: readonly (string | null | undefined)[]) {
-  const res = await askCountry(getSpend().country)
-  if (res?.status === 451) throw new Error(NOT_HERE)
-  const allowed: unknown = res?.ok ? (await res.json().catch(() => null))?.issuers : null
+  const { answer, body } = await askCountry(getSpend().country)
+  if (answer?.state === 'refused') throw new Error(answer.reason)
+  const allowed = answer && body?.issuers
   if (!Array.isArray(allowed)) throw new Error(UNCHECKED)
   if (issuers.some((i) => !i || !allowed.includes(i)))
     throw new Error('This token cannot be bought where you are, so nothing was signed. You can still view and sell holdings.')
+}
+
+// How this wallet will be asked for a single buy.
+export async function singleBuyWallet(wallet: Wallet, owner: string): Promise<WalletMode> {
+  return typeof wallet.signTransactions === 'function' ? walletMode(true, (await walletSupport(wallet, owner)).mode) : walletMode(false, 'none')
 }
 
 let busy = false
@@ -352,7 +352,7 @@ export async function executeBuy(
     await assertCountryAllowed(asset ? [asset.issuer] : [])
     // The wallet is asked what it supports first: opening it can take a long time, and the time limit is read after.
     // A wallet that can only sign leaves the sending to the app, so leaving the wallet in any way sent nothing. One that signs and sends may have sent when it is closed.
-    const signOnly = typeof wallet.signTransactions === 'function' && (await walletSupport(wallet, owner)).mode === 'sign'
+    const signOnly = (await singleBuyWallet(wallet, owner)) === 'sign'
     const read = await mainnetRpc
       .getLatestBlockhash({ commitment: 'confirmed' })
       .send({ abortSignal: net() })
