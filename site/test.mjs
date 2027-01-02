@@ -1,7 +1,7 @@
 // node site/test.mjs : the page's split must equal the app's planBasket on 3000 random weeks.
 import assert from 'node:assert/strict'
 import { planBasket, weekKey } from '../src/features/basket/util/basket.ts'
-import { split } from './basket.js'
+import { inCents, split } from './basket.js'
 
 let seed = 7
 const rand = (n) => (seed = (seed * 48271) % 2147483647) % n
@@ -18,6 +18,8 @@ for (let run = 0; run < 3000; run++) {
     currency: 'USD',
   })
   const page = split(spend, budget)
+  const micros = [...page.legs.map((l) => l.micros), page.index].filter(Boolean)
+  assert.equal(inCents(micros).reduce((s, c) => s + c, 0), Math.round(micros.reduce((s, m) => s + m, 0) / 10000))
   assert.deepEqual(
     page,
     { legs: app.legs.map((l) => ({ id: l.assetId, micros: l.micros })), index: app.indexMicros },

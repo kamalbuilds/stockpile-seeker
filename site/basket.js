@@ -50,3 +50,12 @@ export function split(spend, budget) {
   }
   return { legs: [], index }
 }
+
+// Leg amounts in cents for display, rounded so the lines add up to the total shown.
+export function inCents(micros) {
+  const cents = micros.map((m) => Math.floor(m / 10000))
+  let left = Math.round(micros.reduce((s, m) => s + m, 0) / 10000) - cents.reduce((s, c) => s + c, 0)
+  const order = micros.map((_, i) => i).sort((i, j) => (micros[j] % 10000) - (micros[i] % 10000))
+  for (const i of order) if (left-- > 0) cents[i] += 1
+  return cents
+}

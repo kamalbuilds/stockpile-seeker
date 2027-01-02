@@ -1,4 +1,4 @@
-import { split } from './basket.js'
+import { inCents, split } from './basket.js'
 
 const spend = [
   { id: 'amazon', name: 'Amazon', cents: 2300 },
@@ -37,18 +37,19 @@ function draw() {
   rows.forEach((r) => r())
   $('#budget').textContent = '$' + budget
   const { legs, index } = split(spend, budget * 1e6)
-  const line = (name, note, micros) => {
+  const shown = inCents([...legs.map((l) => l.micros), index].filter(Boolean))
+  const line = (name, note, cents) => {
     const li = el('li', '')
     const left = el('span', name)
     left.append(el('small', note))
-    li.append(left, el('b', money(micros / 1e6)))
+    li.append(left, el('b', money(cents / 100)))
     return li
   }
-  const items = legs.map((l) => {
+  const items = legs.map((l, i) => {
     const s = spend.find((x) => x.id === l.id)
-    return line(s.name, `you spent ${money(s.cents / 100)}`, l.micros)
+    return line(s.name, `you spent ${money(s.cents / 100)}`, shown[i])
   })
-  if (index) items.push(line('S&P 500 index', 'for spending with no listed company', index))
+  if (index) items.push(line('S&P 500 index', 'for spending with no listed company', shown.at(-1)))
   $('#basket').replaceChildren(...items)
   const total = legs.reduce((a, l) => a + l.micros, index)
   $('#total').textContent = money(total / 1e6)
