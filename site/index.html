@@ -73,10 +73,10 @@
 <div class="slip rules">
 <dl>
 <div><dt><span>Price impact</span><b>max 1%</b></dt><dd>A buy that would move the token's price by more is refused, with the reason shown.</dd></div>
-<div><dt><span>Gap to CoinGecko</span><b>max 5%</b></dt><dd>In a basket, a quote this far from CoinGecko's price for the same stock, or with nothing to compare, is left out. A single buy refuses a price this far above it.</dd></div>
-<div><dt><span>Selling straight back</span><b>max 2%</b></dt><dd>In a basket, a token that would lose more on a round trip is left out.</dd></div>
+<div><dt><span>Gap to CoinGecko</span><b>max 5%</b></dt><dd>A quote further than this from CoinGecko's price for the same stock, either way, or with nothing to compare, is refused.</dd></div>
+<div><dt><span>Selling straight back</span><b>max 2%</b></dt><dd>The app also quotes selling straight back. If that round trip would lose more, the stock is left out of a basket, and a single buy is refused.</dd></div>
 </dl>
-<p>The tokens land in your wallet. You can sell them back to USDC in the app if your wallet can sign without sending.</p>
+<p>The tokens land in your wallet. You can sell them back to USDC in the app if your wallet can sign without sending. If it cannot, the app says so before you buy.</p>
 </div>
 </section>
 

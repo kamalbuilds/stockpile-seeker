@@ -14,7 +14,7 @@ The app turns what you spent this week into a small basket of tokenized stocks.
 
 Tell it your habits once, such as a weekly McDonald's or a monthly Netflix bill. Add one-off buys, scan a product barcode, or paste lines from a bank statement, which is read on your phone. On Friday the app splits the amount you chose across the companies you paid, in proportion to what you spent. Spending with no listed company can go to an S&P 500 token.
 
-You see each stock and its cost before anything happens, then approve the basket in your own wallet. One approval covers it when your wallet can sign the purchases together, and the app says first if it needs more. The tokens stay in your wallet, and you can sell them back to USDC in the app if your wallet can sign without sending.
+You see each stock and its cost before anything happens, then approve the basket in your own wallet. One approval covers it when your wallet can sign the purchases together, and the app says first if it needs more. The tokens stay in your wallet, and you can sell them back to USDC in the app if your wallet can sign without sending. If it cannot, the app says so before you buy.
 
 Before your wallet opens, each purchase is quoted through Jupiter and checked against CoinGecko's price. A stock that fails a check is left out with the reason shown.
 
