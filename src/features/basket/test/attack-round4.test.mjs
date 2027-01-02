@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import * as kit from '@solana/kit'
 
-import { ataOf, clock, diskOrders, legStates, MINT, makeWallet, proc, quote, RENT, restart, retry, setup, SRC, submit, tick, until, USDC } from './harness.mjs'
+import { ataOf, clock, diskOrders, legStates, MINT, makeWallet, onBuild, proc, quote, rebuild, RENT, restart, retry, setup, SRC, submit, tick, until, USDC } from './harness.mjs'
 
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const TOKEN22 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
@@ -46,18 +46,6 @@ function lie(method, change) {
     if (req.method !== method) return res
     const body = await res.json()
     return reply((await change(body, req.params)) ?? body)
-  }
-}
-// Rewrites the transaction Jupiter hands out.
-function rebuild(change) {
-  const real = globalThis.fetch
-  globalThis.fetch = async (url, init) => {
-    const res = await real(url, init)
-    if (!String(url).endsWith('/swap')) return res
-    const body = await res.json()
-    const compiled = kit.getCompiledTransactionMessageDecoder().decode(kit.getTransactionDecoder().decode(kit.getBase64Encoder().encode(body.swapTransaction)).messageBytes)
-    const message = kit.decompileTransactionMessage(compiled, { lastValidBlockHeight: BigInt(body.lastValidBlockHeight) })
-    return reply({ ...body, swapTransaction: kit.getBase64EncodedWireTransaction(kit.compileTransaction({ ...message, instructions: change([...message.instructions]) })) })
   }
 }
 const acct = (lamports, owner, data = new Uint8Array()) => ({ data: [Buffer.from(data).toString('base64'), 'base64'], executable: false, lamports: Number(lamports), owner, rentEpoch: 0, space: data.length })
@@ -292,10 +280,14 @@ test('retry: a stock that split ten for one since the first try can still be ret
   assert.deepEqual([leg('aapl').status, leg('aapl').multiplier], ['confirmed', 10])
 })
 
-test('retry: the review shows the round trip loss the service reports today, so the person sees what selling back costs', async () => {
+test('retry: the review shows the round trip loss measured now, so the person sees what selling back costs, and over 2% is refused', async () => {
   const { ctx, review } = await failedLeg()
-  Object.assign(ctx.world.shelf.aapl, { roundTripPct: 1.25 })
+  ctx.world.cfg('aapl').sellRate = 0.9875
   assert.equal((await review()).legs[0].roundTripPct, 1.25)
+  ctx.world.cfg('aapl').sellRate = 0.9799
+  await assert.rejects(review(), /straight back would lose 2\.0%, over the 2% limit/)
+  ctx.world.cfg('aapl').sellRate = 0.98
+  assert.equal((await review()).legs[0].roundTripPct, 2)
 })
 
 test('retry: a service that answers for another amount than the leg was bought for is not bought by Retry', async () => {
@@ -795,7 +787,7 @@ test('ordinary: someone who already holds the stock is not stopped because the n
   ctx.world.existing.add(await ataOf(ctx.wallet.account.address, TOKEN22, ctx.world.mintOf('aapl')))
   const q = await quote(ctx)
   assert.deepEqual([q.cost.feeLamports, q.cost.rentLamports], [5090, 0])
-  rebuild((ixs) => ixs.map((ix) => (ix.programAddress === COMPUTE && ix.data[0] === 3 ? { ...ix, data: Uint8Array.from([3, ...le(20_000, 8)]) } : ix)))
+  onBuild((body) => ({ ...body, computeBudgetInstructions: [{ programId: COMPUTE, accounts: [], data: Buffer.from([3, ...le(5142, 8)]).toString('base64') }] }))
   lie('getFeeForMessage', (body) => void (body.result.value = 6800))
   lie('simulateTransaction', (body) => void (body.result.value.accounts[0].lamports -= 1710))
   const res = await ctx.app.buy.buyBasket(q, ctx.wallet)

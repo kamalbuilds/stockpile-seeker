@@ -341,7 +341,7 @@ test('a company with no route or no live quote is dropped with the reason, never
   })
   const q = await quote(ctx)
   const why = Object.fromEntries(q.dropped.map((d) => [d.assetId, d.reason]))
-  assert.match(why.nflx, /Could not find any route/)
+  assert.match(why.nflx, /^No route for this token right now/)
   assert.equal(why.aapl, 'Pool is too thin')
   assert.equal(why.tsla, 'No live quote for this company right now')
   assert.equal(q.legs.reduce((s, l) => s + l.micros, 0), 5_000_000)

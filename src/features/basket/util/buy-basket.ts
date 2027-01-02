@@ -15,7 +15,7 @@ import {
 } from '@solana/kit'
 import type { useMobileWallet } from '@wallet-ui/react-native-kit'
 
-import { shelfApi, type BasketLeg } from '@/features/shelf/data-access/shelf-api'
+import { shelfApi, type BasketLeg, type BasketQuote } from '@/features/shelf/data-access/shelf-api'
 import { assertCountryAllowed } from '@/features/shelf/util/buy'
 import { rawUiAmount, sharesFromRaw, validMultiplier } from '@/features/shelf/util/shares'
 import { friendlyError } from '@/features/shell/util/friendly-error'
@@ -23,9 +23,10 @@ import { sentences } from '@/features/shell/util/sentences'
 import { mainnetRpc } from '@/features/wallet/data-access/mainnet-rpc'
 
 import { chain, getOrders, orderStore, settleOrder } from '../data-access/basket-orders'
-import { windowSeconds } from '@/features/sell/util/sell-math'
+import { judgeQuote, windowSeconds } from '@/features/sell/util/sell-math'
 
 import { getSpend } from '../data-access/spend-store'
+import { assemble, askJupiter, JupiterBusy, JupiterDown, type JupBuild } from './jupiter'
 import { buyBlock, dropLegs, INDEX_LEG, INDEX_NAME, openWeek, plannedMicros, resolvePlan, type BasketPlan } from './basket'
 import {
   adoptSignatures,
@@ -60,7 +61,6 @@ import {
   type SwapExpectation,
 } from './verify-swap'
 
-const JUP = 'https://lite-api.jup.ag/swap/v1'
 const WSOL = 'So11111111111111111111111111111111111111112'
 export const MAX_IMPACT_PCT = 1
 // A quote older than this is never signed: the prices behind it have moved.
@@ -191,31 +191,6 @@ function supportOf(caps: Capabilities): Support {
 
 const approvalsFor = (legs: number, s: Support) => Math.ceil(legs / s.maxPerRequest)
 
-async function jup(path: string, init?: RequestInit): Promise<Response> {
-  for (let i = 0; i < 4; i++) {
-    const res = await fetch(JUP + path, { ...init, signal: AbortSignal.timeout(NET_TIMEOUT_MS) }).catch(
-      (e: unknown) => {
-        throw new BasketError(
-          e instanceof Error && e.name === 'TimeoutError'
-            ? 'Jupiter did not answer in time. Try again.'
-            : 'Could not reach Jupiter. ' + friendlyError(e),
-        )
-      },
-    )
-    if (res.status !== 429) return res
-    await sleep(700 * 2 ** i)
-  }
-  throw new BasketError('Jupiter is busy right now. Try again in a minute.')
-}
-
-interface JupQuote {
-  inAmount: string
-  outAmount: string
-  priceImpactPct: string
-  routePlan?: { swapInfo?: { inputMint?: string; outputMint?: string } }[]
-  [k: string]: unknown
-}
-
 // Reference prices older than this are not used: four days covers a long market weekend.
 const MAX_REFERENCE_AGE_MS = 4 * 24 * 3_600_000
 
@@ -247,31 +222,35 @@ async function referenceOf(s: BasketLeg, servedAt: number | undefined): Promise<
   return s.reference
 }
 
-async function jupQuote(inputMint: string, outputMint: string, amount: bigint): Promise<JupQuote> {
-  const res = await jup(
-    `/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amount}&slippageBps=${SWAP_SLIPPAGE_BPS}&restrictIntermediateTokens=true`,
-  )
-  const body = await res.json().catch(() => null)
-  if (!res.ok || !body?.outAmount) throw new LegRefused(body?.error || 'No route for this token right now')
-  assertQuoteMatches(body, { inputMint, outputMint, amount })
-  return body as JupQuote
+// One call: the price and the swap itself. A limit on this connection (JupiterBusy) passes through as it is: it says nothing about the token, so no leg is dropped for it.
+async function jupBuild(inputMint: string, outputMint: string, amount: bigint, taker: string): Promise<JupBuild> {
+  const { status, body } = await askJupiter({ amount, inputMint, outputMint, taker }).catch((e: unknown) => {
+    throw e instanceof JupiterDown ? new BasketError(e.message) : e
+  })
+  const b = body as (JupBuild & { error?: string }) | null
+  const verdict = judgeQuote(status, b)
+  if (!b || verdict !== 'ok') throw new LegRefused((verdict !== 'no-route' && b?.error) || 'No route for this token right now')
+  assertQuoteMatches(b, { inputMint, outputMint, amount })
+  return b
 }
 
-async function jupSwap(q: JupQuote, owner: string): Promise<{ swapTransaction: string; lastValidBlockHeight: number }> {
-  const res = await jup('/swap', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      quoteResponse: q,
-      userPublicKey: owner,
-      dynamicComputeUnitLimit: true,
-      prioritizationFeeLamports: { priorityLevelWithMaxLamports: { maxLamports: 20000, priorityLevel: 'medium' } },
-    }),
+// The way out has to exist: selling what a purchase gets straight back to USDC may cost at most 2%. Asked for every review, basket, retry and single buy alike.
+const MAX_ROUND_TRIP_PCT = 2
+export async function assertWayBack(mint: string, rawAmount: string, micros: number, taker: string): Promise<number> {
+  const back = await jupBuild(mint, USDC, BigInt(rawAmount), taker).catch((e: unknown) => {
+    throw e instanceof JupiterBusy ? e : new LegRefused('There is no route to sell this stock back right now, so it is not offered.')
   })
-  const body = await res.json().catch(() => null)
-  if (!res.ok || !body?.swapTransaction || !Number.isInteger(body.lastValidBlockHeight))
-    throw new LegRefused(body?.error || 'Jupiter could not build this swap')
-  return body
+  const lossPct = ((micros - Number(back.outAmount)) / micros) * 100
+  if (!(lossPct <= MAX_ROUND_TRIP_PCT))
+    throw new LegRefused(`Selling this straight back would lose ${lossPct.toFixed(1)}%, over the ${MAX_ROUND_TRIP_PCT}% limit, so it is not offered.`)
+  return lossPct
+}
+
+// Which leg is being checked, for the screens: a full basket takes some seconds.
+export interface LegProgress {
+  name: string
+  n: number
+  of: number
 }
 
 export interface LegSpec {
@@ -298,19 +277,22 @@ interface Prepared {
   rentLamports: number
   newAccounts: number
   unwrapsLamports: number
+  // Percent lost by selling straight back, read for a review. Null on the rebuild just before the wallet.
+  roundTripPct: number | null
   // What the static check needs to run again on the same swap once the blockhash has been replaced.
   expect: Omit<SwapExpectation, 'txBase64' | 'rpc'>
 }
 
-// Quote, build, verify and dry-run one buy. Anything the verifier refuses throws SwapVerifyError; anything else that stops only this leg throws LegRefused.
+// Price, build, verify and dry-run one buy. review: the way back is checked too. Anything the verifier refuses throws SwapVerifyError; anything else that stops only this leg throws LegRefused.
 // The static check and the simulated balances both have to agree before a leg is offered; rent and fee come from that simulation.
 async function prepareLeg(
   owner: string,
   spec: LegSpec,
   reference: number | null | undefined,
-  minOut?: bigint,
+  minOut: bigint | undefined,
+  review: boolean,
 ): Promise<Prepared> {
-  const q = await jupQuote(USDC, spec.mint, BigInt(spec.micros))
+  const q = await jupBuild(USDC, spec.mint, BigInt(spec.micros), owner)
   const impact = Number(q.priceImpactPct) * 100
   if (!Number.isFinite(impact)) throw new LegRefused('The price impact of this leg is unknown')
   if (impact > MAX_IMPACT_PCT)
@@ -326,10 +308,10 @@ async function prepareLeg(
   } catch (e) {
     throw new LegRefused(message(e))
   }
-  const swap = await jupSwap(q, owner)
+  const swap = assemble(q, owner)
   const expect = { owner, outMint: spec.mint, micros: spec.micros, outAmount: q.outAmount, routeMints: routeMintsOf(q) }
-  const verified = await verifyBuySwap({ ...expect, txBase64: swap.swapTransaction, rpc: mainnetRpc })
-  const truth = await checkGroundTruth({ ...expect, txBase64: swap.swapTransaction, rpc: mainnetRpc }, verified).catch(
+  const verified = await verifyBuySwap({ ...expect, txBase64: swap.txBase64, rpc: mainnetRpc })
+  const truth = await checkGroundTruth({ ...expect, txBase64: swap.txBase64, rpc: mainnetRpc }, verified).catch(
     (e: unknown) => {
       throw e instanceof SimulationFailed ? new LegRefused(e.message) : e
     },
@@ -338,12 +320,13 @@ async function prepareLeg(
     spec,
     outAmount: q.outAmount,
     priceImpactPct: impact,
-    txBase64: swap.swapTransaction,
+    txBase64: swap.txBase64,
     lastValidBlockHeight: swap.lastValidBlockHeight,
     feeLamports: Number(truth.fee),
     rentLamports: Number(truth.rent),
     newAccounts: truth.newAccounts,
     unwrapsLamports: Number(truth.unwrapped),
+    roundTripPct: review ? await assertWayBack(spec.mint, q.outAmount, spec.micros, owner) : null,
     expect,
   }
 }
@@ -470,7 +453,7 @@ function specOf(id: string, micros: number, s: BasketLeg): LegSpec | string {
 }
 
 // Builds the quote the user approves: every leg priced, built, verified and dry-run, the real total cost, and how many wallet approvals it takes.
-export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Wallet): Promise<QuotedBasket> {
+export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Wallet, onLeg?: (p: LegProgress) => void): Promise<QuotedBasket> {
   const now = Date.now()
   const week = openWeek(now)
   if (plan.week !== week) throw new BasketError('This basket was planned for an earlier period. Plan it again.')
@@ -485,6 +468,7 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
   const server = new Map<string, BasketLeg>()
   const prepared = new Map<string, Prepared>()
   const references = new Map<string, number>()
+  let solReference: BasketQuote['solReference']
   const dropped: QuotedBasket['dropped'] = []
 
   const never = plan.legs.map((l) => l.assetId).filter((id) => spend.never.includes(id))
@@ -504,13 +488,14 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
       p.indexMicros || undefined,
       spend.country,
     )
+    solReference = res.solReference
     const byId = new Map(res.legs.map((l) => [l.id, l]))
     const asked = [
       ...p.legs.map((l) => ({ id: l.assetId, micros: l.micros })),
       ...(p.indexMicros ? [{ id: INDEX_LEG, micros: p.indexMicros }] : []),
     ]
     const out: Record<string, string | null> = {}
-    for (const { id, micros } of asked) {
+    for (const [i, { id, micros }] of asked.entries()) {
       const s = id === INDEX_LEG ? res.index : byId.get(id)
       if (s) names.set(id, s.name ?? s.symbol ?? id)
       if (!s) out[id] = 'No live quote for this company right now'
@@ -524,7 +509,8 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
           try {
             if (!prepared.has(key)) {
               const reference = await referenceOf(s, res.servedAt)
-              prepared.set(key, await prepareLeg(owner, spec, reference))
+              onLeg?.({ n: i + 1, name: spec.name, of: asked.length })
+              prepared.set(key, await prepareLeg(owner, spec, reference, undefined, true))
               references.set(id, reference)
             }
             server.set(id, s)
@@ -553,7 +539,6 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
 
   const legs: QuotedLeg[] = ids.map(({ id, micros }) => {
     const p = prepared.get(id + ':' + micros)!
-    const s = server.get(id)!
     const shares = sharesFromRaw(rawUiAmount(p.outAmount, p.spec.decimals), p.spec.multiplier)
     if (shares === null) throw new BasketError('The share size of ' + p.spec.name + ' could not be read.')
     return {
@@ -562,7 +547,7 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
       reference: references.get(id)!,
       shares,
       priceImpactPct: p.priceImpactPct,
-      roundTripPct: s.roundTripPct ?? null,
+      roundTripPct: p.roundTripPct,
       feeLamports: p.feeLamports,
       rentLamports: p.rentLamports,
       newAccounts: p.newAccounts,
@@ -570,8 +555,7 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
     }
   })
   const budgetMicros = ids.reduce((s, l) => s + l.micros, 0)
-  const sol = await jupQuote(WSOL, USDC, 1_000_000_000n)
-  const cost = totalCost(legs, budgetMicros, Number(sol.outAmount))
+  const cost = totalCost(legs, budgetMicros, await solUsdMicros(solReference, owner))
   const bal = await balances(owner)
   return {
     week,
@@ -588,6 +572,10 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
     at: now,
   }
 }
+
+// Only shows SOL costs in dollars. Our service sends the price with the basket, which saves a call to Jupiter.
+const solUsdMicros = async (ref: BasketQuote['solReference'], owner: string) =>
+  ref && Number.isFinite(ref.price) && ref.price > 0 ? Math.round(ref.price * 1e6) : Number((await jupBuild(WSOL, USDC, 1_000_000_000n, owner)).outAmount)
 
 function totalCost(
   legs: { feeLamports: number; rentLamports: number; newAccounts: number; unwrapsLamports: number }[],
@@ -920,13 +908,16 @@ async function buildLegs(
   percent: bigint,
   was: Map<string, string>,
   refs: Map<string, number | null>,
+  review: boolean,
+  onLeg?: (p: LegProgress) => void,
 ): Promise<{ built: Prepared[]; skipped: Skipped[] }> {
   const built: Prepared[] = []
   const skipped: Skipped[] = []
-  for (const spec of specs) {
+  for (const [i, spec] of specs.entries()) {
     try {
+      onLeg?.({ n: i + 1, name: spec.name, of: specs.length })
       built.push(
-        await prepareLeg(owner, spec, refs.get(spec.assetId), (BigInt(was.get(spec.assetId) ?? '0') * percent) / 100n),
+        await prepareLeg(owner, spec, refs.get(spec.assetId), (BigInt(was.get(spec.assetId) ?? '0') * percent) / 100n, review),
       )
     } catch (e) {
       if (e instanceof LegRefused || e instanceof SwapVerifyError) skipped.push({ assetId: spec.assetId, reason: e.message })
@@ -997,7 +988,7 @@ function assertCanPay(have: { usdcMicros: number; lamports: number }, micros: nu
 export async function buyBasket(
   quoted: QuotedBasket,
   wallet: Wallet,
-  opts: { onWindow?: (window: ApprovalWindow) => void } = {},
+  opts: { onWindow?: (window: ApprovalWindow) => void; onLeg?: (p: LegProgress) => void } = {},
 ): Promise<BuyResult> {
   if (busy) throw new BasketError('A purchase is already running.')
   busy = true
@@ -1017,7 +1008,7 @@ export async function buyBasket(
       throw new BasketError('Your wallet cannot sign transactions for a basket, so it cannot start.')
     const was = new Map(quoted.legs.map((l) => [l.assetId, l.outAmount]))
     const refs = new Map(quoted.legs.map((l) => [l.assetId, l.reference]))
-    const { built, skipped } = await buildLegs(quoted.owner, quoted.legs, MIN_OUT_PERCENT, was, refs)
+    const { built, skipped } = await buildLegs(quoted.owner, quoted.legs, MIN_OUT_PERCENT, was, refs, false, opts.onLeg)
     if (!built.length)
       throw new BasketError('No leg could be bought right now: ' + sentences(skipped.map((s) => s.reason)))
     assertUnwrapAgreed(Math.max(0, ...built.map((b) => b.unwrapsLamports)), quoted.unwrapOk, quoted.cost.unwrapsLamports)
@@ -1130,12 +1121,12 @@ const specOfLeg = (l: OrderLeg): LegSpec => ({
 
 // The review of a retry: the chain is read first (a leg that may still land is never offered), then each chosen leg is priced, built, verified and dry-run like a basket leg.
 // Nothing here opens the wallet. retryLegs buys only what this returned, and only while it is fresh.
-export async function quoteRetry(order: Order, ids: string[], wallet: Wallet): Promise<QuotedRetry> {
+export async function quoteRetry(order: Order, ids: string[], wallet: Wallet, onLeg?: (p: LegProgress) => void): Promise<QuotedRetry> {
   const now = Date.now()
   const { support, mode, open: all } = await retryScope(order.id, wallet)
   const open = all.filter((l) => ids.includes(l.assetId))
   if (!open.length) throw new BasketError('Nothing to retry in this basket.')
-  const { refs, served } = await referencesFor(open.map(specOfLeg))
+  const { refs, served, solReference } = await referencesFor(open.map(specOfLeg))
   // Each leg is held to what the service says now, as in a new basket: buyable, the amount asked, and today's share size (a split since the first try changes it).
   const refused: Skipped[] = []
   const specs: LegSpec[] = []
@@ -1158,7 +1149,7 @@ export async function quoteRetry(order: Order, ids: string[], wallet: Wallet): P
     else specs.push({ ...specOfLeg(l), ...(moved ? { mint: s!.mint!, decimals: s!.decimals!, symbol: s!.symbol ?? l.symbol } : {}), issuer: s!.issuer ?? undefined, multiplier: multiplier! })
   }
   // The review shows today's price and cost, whatever the first attempt cost: only retryLegs holds a purchase to what the person saw here.
-  const { built, skipped: unbuilt } = await buildLegs(order.owner, specs, MIN_OUT_PERCENT, new Map(), refs)
+  const { built, skipped: unbuilt } = await buildLegs(order.owner, specs, MIN_OUT_PERCENT, new Map(), refs, true, onLeg)
   const skipped = [...refused, ...unbuilt]
   if (!built.length)
     throw new BasketError('No leg could be bought right now: ' + sentences(skipped.map((s) => s.reason)))
@@ -1171,7 +1162,7 @@ export async function quoteRetry(order: Order, ids: string[], wallet: Wallet): P
       reference: refs.get(p.spec.assetId) ?? null,
       shares,
       priceImpactPct: p.priceImpactPct,
-      roundTripPct: served.get(p.spec.assetId)?.roundTripPct ?? null,
+      roundTripPct: p.roundTripPct,
       feeLamports: p.feeLamports,
       rentLamports: p.rentLamports,
       newAccounts: p.newAccounts,
@@ -1180,7 +1171,6 @@ export async function quoteRetry(order: Order, ids: string[], wallet: Wallet): P
     }
   })
   const budgetMicros = legs.reduce((s, l) => s + l.micros, 0)
-  const sol = await jupQuote(WSOL, USDC, 1_000_000_000n)
   return {
     orderId: order.id,
     week: order.week,
@@ -1188,7 +1178,7 @@ export async function quoteRetry(order: Order, ids: string[], wallet: Wallet): P
     budgetMicros,
     legs,
     dropped: skipped.map((s) => ({ assetId: s.assetId, name: open.find((l) => l.assetId === s.assetId)?.name ?? s.assetId, reason: s.reason })),
-    cost: totalCost(legs, budgetMicros, Number(sol.outAmount)),
+    cost: totalCost(legs, budgetMicros, await solUsdMicros(solReference, order.owner)),
     approvals: approvalsFor(legs.length, support),
     mode,
     maxPerRequest: support.maxPerRequest,
@@ -1202,7 +1192,7 @@ export async function retryLegs(
   orderId: string,
   wallet: Wallet,
   quoted: QuotedRetry,
-  opts: { onWindow?: (window: ApprovalWindow) => void } = {},
+  opts: { onWindow?: (window: ApprovalWindow) => void; onLeg?: (p: LegProgress) => void } = {},
 ): Promise<BuyResult> {
   if (busy) throw new BasketError('A purchase is already running.')
   busy = true
@@ -1228,6 +1218,8 @@ export async function retryLegs(
       MIN_OUT_PERCENT,
       new Map(pairs.map((p) => [p.q.assetId, p.q.outAmount])),
       new Map(pairs.map((p) => [p.q.assetId, p.q.reference])),
+      false,
+      opts.onLeg,
     )
     if (!built.length)
       throw new BasketError('No leg could be bought right now: ' + sentences([...skipped.map((s) => s.reason), 'Review the retry again']))
@@ -1274,7 +1266,7 @@ export async function retryLegs(
 }
 
 // What the service says now about each leg of a retry: the independent price per share (a missing price refuses that leg) and the leg itself.
-async function referencesFor(specs: LegSpec[]): Promise<{ refs: Map<string, number | null>; served: Map<string, BasketLeg> }> {
+async function referencesFor(specs: LegSpec[]): Promise<{ refs: Map<string, number | null>; served: Map<string, BasketLeg>; solReference: BasketQuote['solReference'] }> {
   const companies = specs.filter((s) => s.assetId !== INDEX_LEG)
   const index = specs.find((s) => s.assetId === INDEX_LEG)
   const res = await shelfApi
@@ -1294,5 +1286,5 @@ async function referencesFor(specs: LegSpec[]): Promise<{ refs: Map<string, numb
     refs.set(INDEX_LEG, res.index ? await referenceOf(res.index, res.servedAt).catch(() => null) : null)
     if (res.index) served.set(INDEX_LEG, res.index)
   }
-  return { refs, served }
+  return { refs, served, solReference: res.solReference }
 }

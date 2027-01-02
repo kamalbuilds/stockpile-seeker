@@ -24,12 +24,14 @@ import {
   MAX_IMPACT_PCT,
   assertSignedByOwner,
   assertUnwrapAgreed,
+  assertWayBack,
   quoteStale,
   signedNothing,
   walletSupport,
   walletWords,
   withinApproval,
 } from '@/features/basket/util/buy-basket'
+import { askJupiter, assemble, NO_WALLET_YET, type JupBuild } from '@/features/basket/util/jupiter'
 import {
   adoptSignatures,
   assertReadable,
@@ -52,18 +54,16 @@ import {
   checkGroundTruth,
   routeMintsOf,
   SimulationFailed,
-  SWAP_SLIPPAGE_BPS,
   verifyBuySwap,
   withBlockhash,
 } from '@/features/basket/util/verify-swap'
-import { windowSeconds } from '@/features/sell/util/sell-math'
+import { judgeQuote, windowSeconds } from '@/features/sell/util/sell-math'
 import { SHELF_API_URL } from '@/features/shelf/data-access/shelf-api'
 import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { mainnetRpc } from '@/features/wallet/data-access/mainnet-rpc'
 
 export const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
 export const SOL_MINT = 'So11111111111111111111111111111111111111112'
-const JUP = 'https://lite-api.jup.ag/swap/v1'
 const NET_TIMEOUT_MS = 10_000
 const MAX_SAVED_BUYS = 50
 
@@ -75,8 +75,9 @@ export interface Quote {
   inAmount: string
   outAmount: string
   priceImpactPct: string
-  contextSlot?: number
   routePlan: { swapInfo: { label: string; inputMint?: string; outputMint?: string } }[]
+  // The purchase Jupiter built with this price, for the wallet in owner.
+  txBase64?: string
   // The dollar amount the person asked to spend, in millionths.
   usdMicros: number
   // The clock when the quote was made: an old one is never signed.
@@ -160,47 +161,24 @@ function assertShareValue(q: Pick<Quote, 'outAmount' | 'usdMicros'>, asset: Pick
 
 const net = () => AbortSignal.timeout(NET_TIMEOUT_MS)
 
-// The way out has to exist: selling what this buy gets straight back to USDC may cost at most 2%, as on a basket leg.
-const MAX_ROUND_TRIP_PCT = 2
-async function assertWayBack(q: Pick<Quote, 'outputMint' | 'outAmount' | 'usdMicros'>) {
-  const back = await quote(q.outputMint, USDC_MINT, BigInt(q.outAmount)).catch(() => {
-    throw new Error('There is no route to sell this stock back right now, so it is not offered.')
-  })
-  const lossPct = ((q.usdMicros - Number(back.outAmount)) / q.usdMicros) * 100
-  if (!(lossPct <= MAX_ROUND_TRIP_PCT))
-    throw new Error(`Selling this straight back would lose ${lossPct.toFixed(1)}%, over the ${MAX_ROUND_TRIP_PCT}% limit, so it is not offered.`)
-}
-
-async function quote(inputMint: string, outputMint: string, amount: bigint): Promise<Omit<Quote, 'usdMicros'>> {
-  const res = await fetch(
-    `${JUP}/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amount}&slippageBps=${SWAP_SLIPPAGE_BPS}`,
-    { signal: net() },
-  )
-  const body = await res.json()
-  if (!res.ok || !body.outAmount) throw new Error(body?.error || 'Jupiter has no route for this token right now')
-  assertQuoteMatches(body, { inputMint, outputMint, amount })
-  return body
+// The price and the swap in one answer. With no wallet yet it is a price only.
+async function build(inputMint: string, outputMint: string, amount: bigint, taker?: string): Promise<JupBuild> {
+  const { status, body } = await askJupiter({ amount, inputMint, outputMint, taker })
+  const b = body as (JupBuild & { error?: string }) | null
+  const verdict = judgeQuote(status, b)
+  if (!b || verdict !== 'ok') throw new Error((verdict !== 'no-route' && b?.error) || 'Jupiter has no route for this token right now')
+  assertQuoteMatches(b, { inputMint, outputMint, amount })
+  return b
 }
 
 // What this buy takes from the wallet, as the screen shows it: dollars of USDC, or the SOL amount.
 export const amountPaid = (q: Pick<Quote, 'inputMint' | 'inAmount'>) =>
   q.inputMint === SOL_MINT ? `${Number(q.inAmount) / 1e9} SOL` : `$${(Number(q.inAmount) / 1e6).toFixed(2)} USDC`
 
-// Builds the swap for this quote and proves it twice: the bytes by position, then the balances by simulation. Nothing is signed.
+// Proves the swap this quote came with, twice: the bytes by position, then the balances by simulation. Nothing is signed.
+// The same transaction is proven when the quote is made and again before the wallet opens, so what is signed is what was reviewed.
 async function proven(owner: string, q: Quote) {
-  const res = await fetch(`${JUP}/swap`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      quoteResponse: q,
-      userPublicKey: owner,
-      dynamicComputeUnitLimit: true,
-      prioritizationFeeLamports: { priorityLevelWithMaxLamports: { maxLamports: 20000, priorityLevel: 'medium' } },
-    }),
-    signal: net(),
-  })
-  const body = await res.json()
-  if (!res.ok || !body.swapTransaction) throw new Error(body?.error || 'Jupiter could not build the swap')
+  if (!q.txBase64) throw new Error('This quote has no purchase to sign, so nothing was sent. Get a new one.')
   const expect = {
     owner,
     inMint: q.inputMint,
@@ -208,7 +186,7 @@ async function proven(owner: string, q: Quote) {
     micros: BigInt(q.inAmount),
     outAmount: q.outAmount,
     routeMints: routeMintsOf(q),
-    txBase64: body.swapTransaction as string,
+    txBase64: q.txBase64,
     rpc: mainnetRpc,
   }
   const truth = await checkGroundTruth(expect, await verifyBuySwap(expect))
@@ -222,14 +200,17 @@ export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: 
   const once = async (): Promise<Quote> => {
     const usdMicros = Math.round(usdAmount * 1e6)
     const at = Date.now()
-    const base =
+    const b =
       payWith === 'USDC'
-        ? { ...(await quote(USDC_MINT, outputMint, BigInt(usdMicros))), usdMicros, at }
-        : { ...(await quote(SOL_MINT, outputMint, BigInt((await quote(USDC_MINT, SOL_MINT, BigInt(usdMicros))).outAmount))), usdMicros, at }
+        ? await build(USDC_MINT, outputMint, BigInt(usdMicros), owner)
+        : await build(SOL_MINT, outputMint, BigInt((await build(USDC_MINT, SOL_MINT, BigInt(usdMicros), owner)).outAmount), owner)
+    const base: Quote = { at, inAmount: b.inAmount, inputMint: b.inputMint, outAmount: b.outAmount, outputMint: b.outputMint, priceImpactPct: b.priceImpactPct, routePlan: b.routePlan, usdMicros }
     if (asset) await assertSolPrice(base, asset)
     if (asset?.decimals !== undefined) assertShareValue(base, { decimals: asset.decimals, multiplier: asset.multiplier ?? null, reference: asset.reference ?? null })
-    await assertWayBack(base)
-    return owner ? { ...base, owner, cost: (await proven(owner, base)).cost } : base
+    await assertWayBack(base.outputMint, base.outAmount, usdMicros, owner ?? NO_WALLET_YET)
+    if (!owner) return base
+    const ready = { ...base, owner, txBase64: assemble(b, owner).txBase64 }
+    return { ...ready, cost: (await proven(owner, ready)).cost }
   }
   // A pool that moved between the quote and the check fails the simulation, about 1 SOL buy in 20. One whole new quote settles most of them. Nothing has been shown or signed yet.
   return once().catch((e) => {
@@ -430,7 +411,7 @@ export async function executeBuy(
     let sig: Uint8Array | undefined
     try {
       announce()
-      ;[sig] = await withinApproval(wallet.signAndSendTransaction([tx], BigInt(q.contextSlot ?? 0)))
+      ;[sig] = await withinApproval(wallet.signAndSendTransaction([tx], 0n))
     } catch (e) {
       if (e instanceof ApprovalTimeout) throw new Error(e.message + ' Check your wallet before buying again.')
       if (signedNothing(e)) releaseIntents(shelfStore, id, [q.outputMint], walletWords(e))

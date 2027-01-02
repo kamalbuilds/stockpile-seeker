@@ -1,4 +1,5 @@
 import { heard } from '@/features/basket/util/buy-gate'
+import { APP_VERSION } from '@/features/shelf/util/version'
 
 export const SHELF_API_URL = 'https://shelf-api-rose.vercel.app'
 
@@ -154,6 +155,8 @@ export interface BasketLeg {
 export interface BasketQuote {
   legs: BasketLeg[]
   index?: BasketLeg | null
+  // The independent SOL price, to show fees in dollars.
+  solReference?: { price: number; source: string; at: string } | null
   // The service's own clock when it answered (its Date header), in milliseconds. The phone clock is never used to judge how old a price is.
   servedAt?: number
 }
@@ -203,7 +206,7 @@ async function get<T>(path: string): Promise<T> {
 const chosen = (country: string | null | undefined) => (country ? `&country=${country}` : '')
 
 export const shelfApi = {
-  asset: (id: string, country?: string | null) => get<Asset>(`/api/asset?id=${encodeURIComponent(id)}${chosen(country)}`),
+  asset: (id: string, country?: string | null) => get<Asset>(`/api/asset?id=${encodeURIComponent(id)}${chosen(country)}&app=${APP_VERSION}`),
   lookup: (code: string) => get<Lookup>(`/api/lookup?code=${encodeURIComponent(code)}`),
   search: (q: string) => get<{ results: Company[] }>(`/api/search?q=${encodeURIComponent(q)}`),
   catalog: () => get<{ companies: Company[] }>('/api/catalog'),
@@ -215,6 +218,6 @@ export const shelfApi = {
   discover: () => get<{ assets: DiscoverAsset[] }>('/api/discover'),
   mints: () => get<{ mints: string[] }>('/api/mints'),
   basket: (ids: string[], micros: number[], index?: number, country?: string | null) =>
-    get<BasketQuote>(`/api/basket?ids=${ids.join(',')}&micros=${micros.join(',')}${index ? `&index=${index}` : ''}${chosen(country)}`),
+    get<BasketQuote>(`/api/basket?ids=${ids.join(',')}&micros=${micros.join(',')}${index ? `&index=${index}` : ''}${chosen(country)}&app=${APP_VERSION}`),
   prices: (ids: string[]) => get<{ prices: Record<string, number | null> }>(`/api/prices?ids=${ids.join(',')}`),
 }

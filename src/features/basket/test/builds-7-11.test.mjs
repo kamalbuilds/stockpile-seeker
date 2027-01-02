@@ -5,7 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 
-import { ataOf, SRC, setup } from './harness.mjs'
+import { ataOf, builtSwap, SRC, setup } from './harness.mjs'
 
 const TOKEN22 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
 const load = (ctx, rel) => import(pathToFileURL(path.join(SRC, rel)).href + '?gen=' + ctx.app.gen)
@@ -30,13 +30,8 @@ async function build(asset, micros, { existing, wsol }) {
     load(ctx, 'features/basket/util/verify-swap.ts'),
     load(ctx, 'features/wallet/data-access/mainnet-rpc.ts'),
   ])
-  const swap = await (
-    await fetch('https://lite-api.jup.ag/swap/v1/swap', {
-      method: 'POST',
-      body: JSON.stringify({ quoteResponse: { outputMint: mint, inAmount: String(micros), outAmount: String(micros) }, userPublicKey: owner }),
-    })
-  ).json()
-  const x = { txBase64: swap.swapTransaction, owner, outMint: mint, micros, outAmount: String(micros), rpc: mainnetRpc }
+  const { txBase64, outAmount } = await builtSwap(ctx, mint, micros)
+  const x = { txBase64, owner, outMint: mint, micros, outAmount, rpc: mainnetRpc }
   try {
     const got = await checkGroundTruth(x, await verifyBuySwap(x))
     assert.equal(got.received, BigInt(micros))

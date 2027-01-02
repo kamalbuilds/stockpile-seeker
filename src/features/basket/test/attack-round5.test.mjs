@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import * as kit from '@solana/kit'
 
-import { ataOf, clock, diskOrders, MINT, makeWallet, quote, RENT, retry, setup, SRC, until } from './harness.mjs'
+import { ataOf, clock, diskOrders, MINT, makeWallet, quote, rebuild, RENT, retry, setup, SRC, until } from './harness.mjs'
 
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const WSOL = 'So11111111111111111111111111111111111111112'
@@ -39,15 +39,7 @@ const acct = (lamports, owner, data) => ({ data: [Buffer.from(data).toString('ba
 async function holdsWrapped(ctx, held) {
   const owner = ctx.wallet.account.address
   const ata = await ataOf(owner, TOKEN, WSOL)
-  const real = globalThis.fetch
-  globalThis.fetch = async (url, init) => {
-    const res = await real(url, init)
-    if (!String(url).endsWith('/swap')) return res
-    const body = await res.json()
-    const message = kit.decompileTransactionMessage(kit.getCompiledTransactionMessageDecoder().decode(kit.getTransactionDecoder().decode(kit.getBase64Encoder().encode(body.swapTransaction)).messageBytes))
-    const close = { programAddress: TOKEN, data: Uint8Array.from([9]), accounts: [{ address: ata, role: W }, { address: owner, role: W }, { address: owner, role: WS }] }
-    return reply({ ...body, swapTransaction: kit.getBase64EncodedWireTransaction(kit.compileTransaction({ ...message, instructions: [...message.instructions, close] })) })
-  }
+  rebuild((ixs) => [...ixs, { programAddress: TOKEN, data: Uint8Array.from([9]), accounts: [{ address: ata, role: W }, { address: owner, role: W }, { address: owner, role: WS }] }])
   const account = () => {
     const d = new Uint8Array(165)
     d.set(kit.getAddressEncoder().encode(kit.address(WSOL)), 0)

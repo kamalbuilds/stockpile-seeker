@@ -140,7 +140,8 @@ const cat = (...p) => Uint8Array.from(p.flatMap((x) => [...x]))
 const addr = (n) => getBase58Decoder().decode(Uint8Array.from({ length: 32 }, (_, i) => (i === 0 ? n : i * 7 + n)))
 
 export const RENT = 2_039_280
-const ROUTE_DISCRIMINATOR = [0xe5, 0x17, 0xcb, 0x97, 0x7a, 0xe3, 0xad, 0x2a]
+const ROUTE_V2 = [0xbb, 0x64, 0xfa, 0xcc, 0x31, 0xc4, 0xaf, 0x14]
+const EVENTS = address('D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf')
 const FEE_LAMPORTS = 5000n
 const PRIORITY_LAMPORTS = 90n
 const addrBytes = (a) => Uint8Array.from(getAddressEncoder().encode(address(a)))
@@ -194,6 +195,7 @@ export function makeWorld() {
     swaps: new Map(),
     swapCount: 0,
     swapByMint: new Map(),
+    swapByRoute: new Map(),
     fresh: new Map(),
     freshCount: 0,
     traps: [],
@@ -252,13 +254,101 @@ function swapOfMessage(w, m) {
   if (direct) return direct
   const limit = w.fresh.get(m.lifetimeToken)
   if (limit === undefined) return undefined
+  const route = m.instructions.find((ix) => m.staticAccounts[ix.programAddressIndex] === JUP)
+  const exact = route && w.swapByRoute.get(routeKey(...[3, 4].map((i) => m.staticAccounts[route.accountIndices[i]]), route.data))
+  if (exact) return { ...exact, lastValidBlockHeight: limit }
   const mint = m.staticAccounts.find((a) => w.swapByMint.has(a))
   return mint ? { ...w.swapByMint.get(mint), lastValidBlockHeight: limit } : undefined
 }
+// A purchase and the sale that checks its way back share their two mints and can share their amounts: the direction tells them apart.
+const routeKey = (inMint, outMint, data) => inMint + ':' + outMint + ':' + Buffer.from(data).toString('hex')
 
-async function buildSwap(w, body) {
-  const q = body.quoteResponse
-  const owner = body.userPublicKey
+// ---------- Jupiter's /build answer ----------
+
+export const toWire = (ix) => ({
+  programId: ix.programAddress,
+  accounts: (ix.accounts ?? []).map((a) => ({ pubkey: a.address, isSigner: a.role >= AccountRole.READONLY_SIGNER, isWritable: (a.role & 1) === 1 })),
+  data: getBase64Decoder().decode(ix.data ?? new Uint8Array()),
+})
+export const fromWire = (ix) => ({
+  programAddress: address(ix.programId),
+  accounts: ix.accounts.map((a) => ({ address: address(a.pubkey), role: (a.isSigner ? 2 : 0) + (a.isWritable ? 1 : 0) })),
+  data: Uint8Array.from(getBase64Encoder().encode(ix.data)),
+})
+// One step over one pool: in, out, slippage 1%, no platform fee, nothing kept of a better price.
+export const routeData = (inAmount, outAmount) =>
+  cat(ROUTE_V2, u64(inAmount), u64(outAmount), [100, 0], [0, 0], [0, 0], u32(1), [0, 0x10, 0x27, 0, 1])
+export const routeAccounts = ({ owner, from, to, inMint, outMint, inProgram, outProgram }) => [
+  { address: owner, role: WS },
+  { address: from, role: W },
+  { address: to, role: W },
+  { address: inMint, role: RO },
+  { address: outMint, role: RO },
+  { address: inProgram, role: RO },
+  { address: outProgram, role: RO },
+  { address: JUP, role: RO },
+  { address: EVENTS, role: RO },
+  { address: JUP, role: RO },
+]
+// The app sets the limit for one step to 350,000 units, so this price is the 90 lamports of PRIORITY_LAMPORTS.
+const PRICE_IX = { programAddress: COMPUTE, data: cat([3], u64(257n)) }
+export function wireBuild(w, { inputMint, outputMint, inAmount, outAmount }, { setup, route, cleanup = null, impact = '0.002', validFor = 150 }, built) {
+  const n = ++w.swapCount
+  const bytes = Uint8Array.from({ length: 32 }, (_, i) => (i < 4 ? [n & 255, (n >> 8) & 255, 7, 9][i] : i * 3 + 1))
+  const lastValidBlockHeight = w.height + validFor
+  const record = { ...built, lastValidBlockHeight, inMint: inputMint, inAmount: BigInt(inAmount), outAmount: BigInt(outAmount) }
+  w.swaps.set(getBase58Decoder().decode(bytes), record)
+  w.swapByRoute.set(routeKey(inputMint, outputMint, route.data), record)
+  if (!built.wayBack) w.swapByMint.set(built.mint, record)
+  return {
+    inputMint,
+    outputMint,
+    inAmount: String(inAmount),
+    outAmount: String(outAmount),
+    otherAmountThreshold: String((BigInt(outAmount) * 99n) / 100n),
+    swapMode: 'ExactIn',
+    slippageBps: 100,
+    priceImpactPct: impact,
+    routePlan: [{ percent: 100, bps: 10000, swapInfo: { label: 'Pool', inputMint, outputMint } }],
+    computeBudgetInstructions: [toWire(PRICE_IX)],
+    setupInstructions: setup.map(toWire),
+    swapInstruction: toWire(route),
+    cleanupInstruction: cleanup && toWire(cleanup),
+    otherInstructions: [],
+    tipInstruction: null,
+    addressesByLookupTableAddress: {},
+    blockhashWithMetadata: { blockhash: [...bytes], lastValidBlockHeight },
+    transactionVersion: 0,
+  }
+}
+export const isBuild = (url) => new URL(String(url)).pathname.endsWith('/build')
+// Changes every swap Jupiter hands out from now on. setup() installs a clean network again.
+export function onBuild(change) {
+  const real = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    const res = await real(url, init)
+    if (!isBuild(url) || res.status !== 200) return res
+    const body = await res.json()
+    return json(body.swapInstruction ? ((await change(body)) ?? body) : body)
+  }
+}
+// Changes the instructions themselves: setup, route and whatever follows, in order.
+export const rebuild = (change) =>
+  onBuild((body) => {
+    const all = [...body.setupInstructions, body.swapInstruction, ...(body.cleanupInstruction ? [body.cleanupInstruction] : []), ...body.otherInstructions].map(fromWire)
+    const next = change(all).map(toWire)
+    const at = next.findIndex((ix) => ix.programId === JUP)
+    return { ...body, setupInstructions: next.slice(0, at), swapInstruction: next[at], cleanupInstruction: null, otherInstructions: next.slice(at + 1) }
+  })
+// One purchase built and put together by the app's own code, for tests that run the checks on their own.
+export async function builtSwap(ctx, mint, micros) {
+  const J = await import(pathToFileURL(path.join(SRC, 'features/basket/util/jupiter.ts')).href + '?gen=' + ctx.app.gen)
+  const owner = ctx.wallet.account.address
+  const { body } = await J.askJupiter({ amount: BigInt(micros), inputMint: USDC, outputMint: mint, taker: owner })
+  return { ...J.assemble(body, owner), outAmount: body.outAmount }
+}
+
+async function buildSwap(w, q, owner) {
   const cfg = w.mints[q.outputMint]
   const usdcAta = await ataOf(owner, TOKEN, USDC)
   const outAta = await ataOf(owner, TOKEN22, q.outputMint)
@@ -267,25 +357,9 @@ async function buildSwap(w, body) {
   const wsolAta = await ataOf(owner, TOKEN, WSOL)
   const route = {
     programAddress: JUP,
-    data: cat(
-      ROUTE_DISCRIMINATOR,
-      u32(1),
-      Uint8Array.from([0, 100, 0, 1]),
-      u64(tamper === 'amount' ? BigInt(q.inAmount) + 1n : q.inAmount),
-      u64(q.outAmount),
-      Uint8Array.from([100 & 255, 100 >> 8]),
-      Uint8Array.from([0]),
-    ),
+    data: routeData(tamper === 'amount' ? BigInt(q.inAmount) + 1n : q.inAmount, q.outAmount),
     accounts: [
-      { address: TOKEN, role: RO },
-      { address: owner, role: WS },
-      { address: usdcAta, role: W },
-      { address: outAta, role: W },
-      { address: JUP, role: RO },
-      { address: q.outputMint, role: RO },
-      { address: JUP, role: RO },
-      { address: addr(150), role: RO },
-      { address: JUP, role: RO },
+      ...routeAccounts({ owner, from: usdcAta, to: outAta, inMint: USDC, outMint: q.outputMint, inProgram: TOKEN, outProgram: TOKEN22 }),
       ...(cfg.sim === 'otherTokenDrop' || cfg.sim === 'shortAccounts' ? [{ address: drainAta, role: W }] : []),
       ...(cfg.wsol ? [{ address: wsolAta, role: W }] : []),
       ...(cfg.pool ? [{ address: addr(151), role: W }] : []),
@@ -295,7 +369,7 @@ async function buildSwap(w, body) {
     programAddress: ATAP,
     data: Uint8Array.from([1]),
     accounts: [
-      { address: owner, role: WS },
+      { address: tamper === 'payer' ? addr(200) : owner, role: WS },
       { address: outAta, role: W },
       { address: owner, role: WS },
       { address: q.outputMint, role: RO },
@@ -303,71 +377,22 @@ async function buildSwap(w, body) {
       { address: TOKEN22, role: RO },
     ],
   }
-  const ixs = [
-    { programAddress: COMPUTE, data: cat([2], u32(90_000)) },
-    { programAddress: COMPUTE, data: cat([3], u64(1000n)) },
-    ...(cfg.creates ? [create] : []),
-    route,
-  ]
-  const n = ++w.swapCount
-  const bytes = Uint8Array.from({ length: 32 }, (_, i) => (i < 4 ? [n & 255, (n >> 8) & 255, 7, 9][i] : i * 3 + 1))
-  const bh = getBase58Decoder().decode(bytes)
-  const lastValidBlockHeight = w.height + (cfg.validFor ?? 150)
-  const m = pipe(
-    createTransactionMessage({ version: 0 }),
-    (x) => setTransactionMessageFeePayer(address(tamper === 'payer' ? addr(200) : owner), x),
-    (x) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: bh, lastValidBlockHeight: BigInt(lastValidBlockHeight) }, x),
-    (x) => appendTransactionMessageInstructions(ixs, x),
-  )
   w.accts.set(usdcAta, { kind: 'usdc' })
   w.accts.set(outAta, { kind: 'out', mint: q.outputMint })
   w.accts.set(drainAta, { kind: 'other', mint: addr(190), amount: 5_000_000n })
   if (cfg.wsol) w.accts.set(wsolAta, { kind: 'other', mint: WSOL, amount: 3_000_000_000n })
-  const built = {
-    id: cfg.id,
-    mint: q.outputMint,
-    lastValidBlockHeight,
-    creates: cfg.creates ? [outAta] : [],
-    inAmount: BigInt(q.inAmount),
-    inMint: q.inputMint,
-    outAmount: BigInt(q.outAmount),
-  }
-  w.swaps.set(bh, built)
-  w.swapByMint.set(q.outputMint, built)
-  return { swapTransaction: getBase64EncodedWireTransaction(compileTransaction(m)), lastValidBlockHeight }
+  return wireBuild(w, q, { impact: cfg.impact, route, setup: cfg.creates ? [create] : [], validFor: cfg.validFor }, { creates: cfg.creates ? [outAta] : [], id: cfg.id, mint: q.outputMint })
 }
 
 // A sale of a held stock for USDC, shaped like Jupiter's: the route spends from the owner's stock account and pays the owner's USDC account.
-// The stock mint is the last account, so a sale whose blockhash was replaced is still matched to its swap.
-async function buildSale(w, body) {
-  const q = body.quoteResponse
-  const owner = body.userPublicKey
+async function buildSale(w, q, owner) {
   const cfg = w.mints[q.inputMint]
   const stockAta = await ataOf(owner, TOKEN22, q.inputMint)
   const usdcAta = await ataOf(owner, TOKEN, USDC)
   const route = {
     programAddress: JUP,
-    data: cat(
-      ROUTE_DISCRIMINATOR,
-      u32(1),
-      Uint8Array.from([0, 100, 0, 1]),
-      u64(q.inAmount),
-      u64(q.outAmount),
-      Uint8Array.from([100 & 255, 100 >> 8]),
-      Uint8Array.from([0]),
-    ),
-    accounts: [
-      { address: TOKEN, role: RO },
-      { address: owner, role: WS },
-      { address: stockAta, role: W },
-      { address: usdcAta, role: W },
-      { address: JUP, role: RO },
-      { address: USDC, role: RO },
-      { address: JUP, role: RO },
-      { address: addr(150), role: RO },
-      { address: JUP, role: RO },
-      { address: q.inputMint, role: RO },
-    ],
+    data: routeData(q.inAmount, q.outAmount),
+    accounts: routeAccounts({ owner, from: stockAta, to: usdcAta, inMint: q.inputMint, outMint: USDC, inProgram: TOKEN22, outProgram: TOKEN }),
   }
   const create = {
     programAddress: ATAP,
@@ -381,37 +406,12 @@ async function buildSale(w, body) {
       { address: TOKEN, role: RO },
     ],
   }
-  const ixs = [
-    { programAddress: COMPUTE, data: cat([2], u32(90_000)) },
-    { programAddress: COMPUTE, data: cat([3], u64(1000n)) },
-    ...(w.noUsdcAta ? [create] : []),
-    route,
-  ]
-  const n = ++w.swapCount
-  const bytes = Uint8Array.from({ length: 32 }, (_, i) => (i < 4 ? [n & 255, (n >> 8) & 255, 7, 9][i] : i * 3 + 1))
-  const bh = getBase58Decoder().decode(bytes)
-  const lastValidBlockHeight = w.height + (cfg.validFor ?? 150)
-  const m = pipe(
-    createTransactionMessage({ version: 0 }),
-    (x) => setTransactionMessageFeePayer(address(owner), x),
-    (x) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: bh, lastValidBlockHeight: BigInt(lastValidBlockHeight) }, x),
-    (x) => appendTransactionMessageInstructions(ixs, x),
-  )
   w.accts.set(usdcAta, { kind: 'usdc' })
-  w.accts.set(stockAta, { kind: 'held', mint: q.inputMint })
-  const built = {
-    id: cfg.id,
-    sale: true,
-    mint: q.inputMint,
-    lastValidBlockHeight,
-    creates: w.noUsdcAta ? [usdcAta] : [],
-    inAmount: BigInt(q.inAmount),
-    inMint: q.inputMint,
-    outAmount: BigInt(q.outAmount),
-  }
-  w.swaps.set(bh, built)
-  w.swapByMint.set(q.inputMint, built)
-  return { swapTransaction: getBase64EncodedWireTransaction(compileTransaction(m)), lastValidBlockHeight }
+  // Selling exactly what the last purchase pays out is the app pricing its way back: nobody signs it, and the purchase stays the swap this stock is known by.
+  const bought = w.swapByMint.get(q.inputMint)
+  const wayBack = !!bought && !bought.sale && bought.outAmount === BigInt(q.inAmount)
+  if (!wayBack) w.accts.set(stockAta, { kind: 'held', mint: q.inputMint })
+  return wireBuild(w, q, { impact: cfg.impact, route, setup: w.noUsdcAta ? [create] : [], validFor: cfg.validFor }, { creates: w.noUsdcAta ? [usdcAta] : [], id: cfg.id, mint: q.inputMint, sale: true, wayBack })
 }
 
 async function validSignature(tx) {
@@ -655,32 +655,25 @@ async function route(w, url, init) {
       throw e
     }
   }
-  if (u.host === 'lite-api.jup.ag') {
-    if (u.pathname.endsWith('/quote')) {
-      const q = Object.fromEntries(u.searchParams)
-      w.capture.quote.push(q)
-      if (q.inputMint === WSOL) return json({ inputMint: q.inputMint, outputMint: q.outputMint, inAmount: q.amount, outAmount: String(w.solUsdMicros), priceImpactPct: '0' })
-      if (q.outputMint === USDC && w.mints[q.inputMint]) {
-        const c = w.mints[q.inputMint]
-        if (c.noRoute) return json({ errorCode: 'COULD_NOT_FIND_ANY_ROUTE', error: 'Could not find any route' }, 400)
-        const out = BigInt(Math.floor(Number(q.amount) * (c.sellRate ?? c.usdPerRaw ?? 1)))
-        return json({ ...q, inAmount: q.amount, outAmount: String(out), otherAmountThreshold: String((out * 99n) / 100n), priceImpactPct: c.impact, routePlan: [], ...(c.saleQuoteLies ?? {}) })
-      }
-      const cfg = w.mints[q.outputMint]
-      if (!cfg || cfg.noRoute) return json({ error: 'Could not find any route' }, 400)
-      const out = BigInt(Math.floor(Number(q.amount) * cfg.rate * (cfg.outScale ?? 1)))
-      const paidMicros = q.inputMint === WSOL ? (Number(q.amount) * w.solUsdMicros) / 1e9 : Number(q.amount)
-      if (out > 0n) cfg.usdPerRaw = paidMicros / Number(out)
-      return json({ ...q, ...(cfg.quoteLies ?? {}), inAmount: cfg.quoteLies?.inAmount ?? q.amount, outAmount: String(out), priceImpactPct: cfg.impact })
+  if (u.host === 'api.jup.ag' && u.pathname === '/swap/v2/build') {
+    const q = Object.fromEntries(u.searchParams)
+    w.capture.quote.push(q)
+    if (q.inputMint === WSOL && q.outputMint === USDC) return json({ inputMint: q.inputMint, outputMint: q.outputMint, inAmount: q.amount, outAmount: String(w.solUsdMicros), priceImpactPct: '0' })
+    const ask = { inputMint: q.inputMint, outputMint: q.outputMint, inAmount: q.amount }
+    const sale = q.outputMint === USDC && w.mints[q.inputMint]
+    const cfg = sale || w.mints[q.outputMint]
+    if (!cfg || cfg.noRoute) return json({ error: 'No routes found' }, 400)
+    if (cfg.noSwap) return json({ error: 'Cannot build swap' }, 500)
+    if (sale) {
+      const out = BigInt(Math.floor(Number(q.amount) * (cfg.sellRate ?? cfg.usdPerRaw ?? 1)))
+      return json({ ...(await buildSale(w, { ...ask, outAmount: String(out) }, q.taker)), ...(cfg.saleQuoteLies ?? {}) })
     }
-    if (u.pathname.endsWith('/swap')) {
-      const body = JSON.parse(init.body)
-      if (body.quoteResponse.outputMint === USDC && w.mints[body.quoteResponse.inputMint])
-        return w.mints[body.quoteResponse.inputMint].noSwap ? json({ error: 'Cannot build swap' }, 500) : json(await buildSale(w, body))
-      if (w.cfgByMint(body.quoteResponse.outputMint).noSwap) return json({ error: 'Cannot build swap' }, 500)
-      return json(await buildSwap(w, body))
-    }
+    const out = BigInt(Math.floor(Number(q.amount) * cfg.rate * (cfg.outScale ?? 1)))
+    const paidMicros = q.inputMint === WSOL ? (Number(q.amount) * w.solUsdMicros) / 1e9 : Number(q.amount)
+    if (out > 0n) cfg.usdPerRaw = paidMicros / Number(out)
+    return json({ ...(await buildSwap(w, { ...ask, outAmount: String(out) }, q.taker)), ...(cfg.quoteLies ?? {}) })
   }
+  if (u.host === 'shelf-api-rose.vercel.app' && u.pathname === '/api/app') return json(w.appConfig ?? { jupiter: { host: 'api.jup.ag', version: 2 }, minVersion: null })
   if (u.host === 'shelf-api-rose.vercel.app' && u.pathname === '/api/country') return json({ country: 'AE', issuers: w.issuers ?? ['xStocks', 'Ondo Finance'] })
   if (u.host === 'shelf-api-rose.vercel.app' && u.pathname === '/api/basket') {
     const ids = u.searchParams.get('ids').split(',').filter(Boolean)
