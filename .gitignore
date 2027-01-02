@@ -45,3 +45,4 @@ app-example
 # Vercel
 .vercel
 demo/
+.progress/
