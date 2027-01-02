@@ -52,11 +52,14 @@ section { padding: clamp(56px, 8vw, 128px) var(--edge); }
 .week > div:nth-child(3) { grid-column: 3 / 10; }
 .week h3 { font-size: clamp(1.6rem, 2.6vw, 2.4rem); }
 .week p { max-width: 42ch; }
-.checks { background: var(--paper); display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 40px; }
+.checks { background: var(--paper); padding-top: 0; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 40px; }
 .checks dt { font: 700 clamp(2.6rem, 6vw, 5rem)/1 var(--serif); color: var(--red); }
 .checks dd { margin: 6px 0 36px; max-width: 44ch; }
-.shots { display: flex; gap: 20px; overflow-x: auto; scroll-snap-type: x mandatory; }
-.shots img { width: min(280px, 72vw); height: auto; scroll-snap-align: start; }
+.screens { background: var(--paper); }
+.shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 32px 20px; }
+.shots img { display: block; width: 100%; height: auto; }
+.shots figcaption { margin-top: 10px; font-size: 1rem; }
+@media (max-width: 720px) { .shots { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .faq { background: var(--red); color: #fff; }
 .faq a:focus-visible, .faq summary:focus-visible { outline-color: #fff; }
 .faq details { grid-column: 2; max-width: 70ch; }
