@@ -21,9 +21,9 @@ Buying is offered only where the token issuer's published country rules allow it
 1. **Barcode to product.** The camera reads EAN/UPC codes. The product comes from Open Food Facts, Open Beauty Facts, Open Products Facts or UPCitemdb.
 2. **Product to company.** A brand graph maps 296 brand names to 76 companies, for example Sprite to Coca-Cola, Cadbury to Mondelez and Gatorade to PepsiCo. 62 of those companies have tokenized stock on Solana (checked against `/rwas/{id}?tokens=true`).
 3. **Company to tokenized stock.** CoinGecko's RWA endpoints list every issuer's token for that company: xStocks, Ondo, Backpack Securities, Securitize and the pre-IPO issuers.
-4. **Issuer comparison.** For each Solana token, Stockpile shows the onchain price, the premium or discount against the all-issuer price, pool liquidity, 24h volume and a live $5 Jupiter route probe with its price impact.
+4. **Issuer comparison.** For each Solana token, Stockpile shows the onchain price, the premium or discount against the all-issuer price, pool liquidity, 24h volume and whether Jupiter prices it right now. The price impact of your own amount is on the review before you approve.
 5. **Wall Street is closed, Solana isn't.** Outside NYSE hours, Stockpile shows how far the token has moved since the last 4:00 PM ET close, so you can act hours before a broker opens.
-6. **Buy.** Jupiter builds the swap (pay with USDC or SOL). Your wallet signs it through Mobile Wallet Adapter. Stockpile then polls mainnet until the transaction is confirmed.
+6. **Buy.** Jupiter Swap API V2 returns the swap (pay with USDC or SOL). The app puts the transaction together, proves every account and amount in it, simulates it on mainnet and checks what selling straight back would cost. Your wallet signs it through Mobile Wallet Adapter. Stockpile then polls mainnet until the transaction is confirmed.
 7. **Your shelf.** Every scan is saved with the price at the moment you scanned it. The Shelf tab shows what $5 in each scanned brand would be worth now.
 
 ## Live on mainnet
@@ -64,7 +64,9 @@ Every screen that shows CoinGecko data credits CoinGecko with a link.
 
 ## API key handling
 
-The APK holds no API key. All CoinGecko calls go through `server/`, a set of Vercel functions at `https://shelf-api-rose.vercel.app`. The key lives only in the Vercel environment. The proxy only answers fixed routes (`/api/asset`, `/api/insights`, `/api/wallet`, `/api/discover`, `/api/lookup`, `/api/search`, `/api/prices`, `/api/catalog`, `/api/basket`, `/api/country`, `/api/mints`), validates every parameter, isolates each CoinGecko call so one slow endpoint never blanks a screen, so it cannot be used as an open CoinGecko relay.
+The APK holds no API key. All CoinGecko calls go through `server/`, a set of Vercel functions at `https://shelf-api-rose.vercel.app`. The key lives only in the Vercel environment. The proxy only answers fixed routes (`/api/asset`, `/api/insights`, `/api/wallet`, `/api/discover`, `/api/lookup`, `/api/search`, `/api/prices`, `/api/catalog`, `/api/basket`, `/api/country`, `/api/mints`, `/api/app`), validates every parameter, isolates each CoinGecko call so one slow endpoint never blanks a screen, so it cannot be used as an open CoinGecko relay.
+
+The phone asks Jupiter directly and without a key, one price check at a time, at the pace Jupiter reports. `/api/app` tells installed apps which Jupiter host and API version to use, from a list of Jupiter hosts compiled into the app.
 
 ## Run it
 

@@ -160,8 +160,7 @@ function Verdict({ asset, best }: { asset: Asset & { serverBest: string | null }
           <Text className="font-bold">{best.symbol}</Text> from {best.issuer}:{' '}
           {sharePrice(best) != null ? `${usd(sharePrice(best))} a share, ` : ''}
           {sharePremium(best) != null ? `${pct(sharePremium(best))} vs the all-issuer price, ` : ''}
-          {compactUsd(best.liquidityUsd)} in pools
-          {best.priceImpactPct != null ? `, ${best.priceImpactPct.toFixed(2)}% impact on $5` : ''}.
+          {compactUsd(best.liquidityUsd)} in pools.
         </Text>
       ) : asset.buyRefusal === 'unknown' ? (
         <Text className="text-base text-foreground">Your country could not be read, so nothing is offered for buying.</Text>

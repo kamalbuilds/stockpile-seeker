@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '../../../..')
-// MUTATE_FILES (comma separated) runs only those test files.
+// MUTATE_FILES (comma separated) runs only those test files. MUTATE_ON plants only the faults in the source file that ends this way.
 const FILES = globalThis.process.env.MUTATE_FILES?.split(',') ?? [
   'src/features/basket/test/buy-*.test.mjs',
   'src/features/basket/test/jupiter-v2.test.mjs',
@@ -292,7 +292,7 @@ const base = run(null)
 console.log('baseline: ' + base.red.size + ' red (known bugs and gaps)')
 let bad = 0
 const [shard, shards] = (globalThis.process.env.MUTATE_SHARD ?? '0/1').split('/').map(Number)
-for (const m of MUTATIONS.filter((x, i) => (!filter || x.name.includes(filter)) && i % shards === shard)) {
+for (const m of MUTATIONS.filter((x) => x.file.endsWith(globalThis.process.env.MUTATE_ON ?? '')).filter((x, i) => (!filter || x.name.includes(filter)) && i % shards === shard)) {
   const { red, out } = run(m)
   if (/MUTATION-NO-MATCH/.test(out) || !out.includes('MUTATION-APPLIED')) {
     console.log('NOT APPLIED  ' + m.name)
