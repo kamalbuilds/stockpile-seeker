@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.kamalbuilds.shelf",
+      "sha256_cert_fingerprints": ["1B:7B:0F:44:2C:E8:BE:22:48:74:75:2D:76:2E:70:7A:2C:9F:E9:2B:20:35:A5:C8:0E:4C:48:E1:3A:28:38:20"]
+    }
+  }
+]
