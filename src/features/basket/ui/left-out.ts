@@ -24,7 +24,7 @@ export function leftOutLines(input: PlanInput, plan: BasketPlan, nameOf: (assetI
     if (bought.has(id)) return []
     const name = nameOf(id)
     return rank >= room
-      ? [`${name}: you spend more on ${room} other companies, and a basket buys at most ${MAX_LEGS} stocks${plan.indexMicros > 0 ? ', with the S&P 500 share counting as one' : ''}.`]
+      ? [`${name}: you spend more on ${room} other companies, and a basket buys at most ${MAX_LEGS} stocks${plan.indexMicros > 0 ? ', with the S&P 500 token counting as one' : ''}.`]
       : [tooSmall(name, budget)]
   })
 }
@@ -34,7 +34,7 @@ export const planToQuote = (preview: { plan: BasketPlan } | undefined, plan: Bas
 
 const money = (micros: number) => '$' + (micros / MICROS).toFixed(2)
 const tooSmall = (name: string, budget: number) =>
-  `${name}: its share of a $${budget / MICROS} basket is under the $${MIN_LEG_MICROS / MICROS} a stock needs. Raise the amount to buy it too.`
+  `${name}: its part of a $${budget / MICROS} basket is under the $${MIN_LEG_MICROS / MICROS} a stock needs. Raise the amount to buy it too.`
 
 // The Left out section: every leg found unbuyable with its dollars, where those dollars went, and every company that
 // never made it into the plan. previous is the last basket when the person asked for the same again.
@@ -69,13 +69,13 @@ export function leftOutView({
   const squeezed = previous
     ? previous.flatMap((l) => {
         if (listed.has(l.assetId)) return []
-        if (l.assetId === INDEX_LEG) return plan.indexMicros > 0 ? [] : [`${INDEX_NAME}: a basket under $5 has no index share. Raise the amount to include it.`]
+        if (l.assetId === INDEX_LEG) return plan.indexMicros > 0 ? [] : [`${INDEX_NAME}: a basket under $5 has no S&P 500 part. Raise the amount to include it.`]
         if (planned.has(l.assetId)) return []
         return [input.excluded?.includes(l.assetId) ? never(l.assetId) : tooSmall(nameOf(l.assetId), input.budgetMicros)]
       })
     : leftOutLines(input, plan, nameOf).filter((line) => !rows.some((r) => line.startsWith(r.name + ':')))
   const left = rows.length > 0 || squeezed.length > 0
   const where = !finalPlan || !left ? null : !bought ? 'Nothing is bought, so nothing is spent.' : rows.length && parts.length ? `Where that money goes: ${parts.join(', ')}.` : null
-  const lines = [where, ...squeezed, squeezed.length && bought ? 'Their share is split over what is bought above.' : null].filter((line): line is string => !!line)
+  const lines = [where, ...squeezed, squeezed.length && bought ? 'Their money is split over what is bought above.' : null].filter((line): line is string => !!line)
   return { lines, rows }
 }

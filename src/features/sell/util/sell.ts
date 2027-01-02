@@ -292,7 +292,7 @@ export async function quoteSale(owner: string, mint: string, ref: Reference, por
   let rawIn: bigint
   if (portion.kind === 'percent') {
     rawIn = rawForPercent(hold.balance, portion.percent)
-    if (rawIn === 0n) throw new SellError('That is too small a part of what you hold. Choose a larger share or All.')
+    if (rawIn === 0n) throw new SellError('That is too small a part of what you hold. Choose a larger part or All.')
   } else {
     const target = portion.micros
     const worth = BigInt((await jupQuote(mint, hold.balance)).outAmount)

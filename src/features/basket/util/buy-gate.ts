@@ -70,7 +70,7 @@ export function buyWords(gate: Gate) {
     nextBasket: (day: string) => pick(`The next basket opens ${day}.`, null),
     scanSaved: (what: string) => pick(`${what} added to this Friday's basket.`, `${what} recorded.`),
     scanSetup: pick('Set up your basket to record this', 'Set up to record this'),
-    setupBrands: pick('Tap the brands in your week. Each Friday you buy a little of their stock.', 'Tap the brands in your week. You can follow their stock prices.'),
+    setupBrands: pick('Tap the brands in your week. Each Friday you buy a little of their stock token.', 'Tap the brands in your week. You can follow their stock prices.'),
     skipped: (day: string) => pick(`Nothing is bought. The next basket opens ${day}.`, 'Nothing is bought.'),
     spendNext: (day: string) => pick({ sub: `Opens ${day}.`, title: 'Waiting for the next basket' }, { sub: `Dated from ${day}.`, title: 'Recorded for next week' }),
     spendNow: pick({ sub: 'Spending dated this week. It is bought on the next approval.', title: 'In the basket open now' }, { sub: 'Spending dated this week.', title: 'Recorded this week' }),
@@ -86,7 +86,7 @@ export function buyWords(gate: Gate) {
     statementOld: pick('A basket only counts the week it belongs to. These stay out.', 'Older than this week. These stay out.'),
     walletSol: pick('A little SOL pays the network fee each time you approve a basket.', 'A little SOL pays network fees.'),
     walletIntro: pick(
-      'A wallet is a free app that keeps your USDC and every stock you buy. Each Friday basket is bought straight into it, and nothing moves until you approve it there.',
+      'A wallet is a free app that keeps your USDC and every stock token you buy. Each Friday basket is bought straight into it, and nothing moves until you approve it there.',
       'A wallet is a free app that keeps your USDC and your tokenized stocks. Anything you sell is signed there.',
     ),
     weeklyNote: pick('USDC, split across your companies each Friday.', null),

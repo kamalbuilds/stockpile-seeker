@@ -154,7 +154,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700' }}>{`Sell ${name}`}</Serif>
         {h && h.balance !== 0n ? (
           <Mono style={{ color: p.mute, fontSize: 13 }}>
-            {held !== null ? `You hold ${sharesText(held)}${heldWorth !== null ? `, about ${usdc(heldWorth * 1e6)}` : ''}.` : 'You hold this token.'}
+            {held !== null ? `Your tokens follow ${sharesText(held)}${heldWorth !== null ? `, about ${usdc(heldWorth * 1e6)}` : ''}.` : 'You hold this token.'}
           </Mono>
         ) : null}
       </View>

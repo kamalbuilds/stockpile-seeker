@@ -91,7 +91,7 @@ export function WalletHoldings() {
                 {h.company} <Text className="font-normal text-muted">· {h.symbol}</Text>
               </Text>
               <Text className="text-xs text-muted">
-                {qty != null ? `${qty.toFixed(6)} shares held` : 'Share count unreadable'} ·{' '}
+                {qty != null ? `${qty.toFixed(6)} × share price` : 'Amount unreadable'} ·{' '}
                 {h.avgBuyUsd != null
                   ? `avg cost ${usd(h.avgBuyUsd)}`
                   : h.multiplier == null

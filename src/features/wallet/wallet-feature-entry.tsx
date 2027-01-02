@@ -24,7 +24,7 @@ export function WalletFeatureEntry() {
         <>
           <Receipt>
             <Label>What a wallet is for</Label>
-            <Serif style={{ fontSize: 24, fontWeight: '700', lineHeight: 30 }}>Your stocks live in your wallet.</Serif>
+            <Serif style={{ fontSize: 24, fontWeight: '700', lineHeight: 30 }}>Your stock tokens live in your wallet.</Serif>
             <Mono style={{ fontSize: 14, lineHeight: 21 }}>
               {words.walletIntro}
             </Mono>

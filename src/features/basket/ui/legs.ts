@@ -21,6 +21,7 @@ export function solscanUrl(l: Pick<OrderLeg, 'status' | 'signature' | 'seen'>): 
   return onChain(l) ? 'https://solscan.io/tx/' + l.signature : null
 }
 
+// A token follows a share's price and is not a share, so an amount is said as so many times that price.
 export function sharesText(n: number | null) {
-  return n === null ? null : `${n.toLocaleString(undefined, { maximumFractionDigits: n < 1 ? 5 : 3 })} shares`
+  return n === null ? null : `${n.toLocaleString(undefined, { maximumFractionDigits: n < 1 ? 5 : 3 })} × share price`
 }

@@ -52,7 +52,7 @@ test('same as last time: a company the smaller budget squeezes out is named', ()
   const last = ['a', 'b', 'c', 'd', 'e'].map((assetId) => ({ assetId }))
   const { lines } = view({ last, plan })
   assert.equal(lines.length, 3)
-  assert.match(lines[0], /^A: its share of a \$3 basket is under the \$1/)
+  assert.match(lines[0], /^A: its part of a \$3 basket is under the \$1/)
   assert.match(lines[1], /^B: /)
   assert.match(lines[2], /split over what is bought/)
   // The same plan made from spending, not from the last basket, names nothing it did not drop.
@@ -62,7 +62,7 @@ test('same as last time: a company the smaller budget squeezes out is named', ()
 test('same as last time: an index share the smaller budget loses is named too', () => {
   const plan = { legs: [leg('a')], indexMicros: 0, unmatchedCents: 0 }
   const { lines } = view({ last: [{ assetId: 'a' }, { assetId: 'sp500' }], plan })
-  assert.match(lines[0], /^S&P 500 index: a basket under \$5 has no index share/)
+  assert.match(lines[0], /^S&P 500 index: a basket under \$5 has no S&P 500 part/)
 })
 
 test('when nothing can be bought the screen says so once and claims nothing else', () => {

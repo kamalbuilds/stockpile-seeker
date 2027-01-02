@@ -1,3 +1,4 @@
+import { IssuerDocs } from '@/features/basket/ui/issuer-docs'
 import { buyWords, sellHeld } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useState } from 'react'
@@ -171,6 +172,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
       {look ? <RetryReview note={look.note} quote={look.quote} /> : null}
       {look ? <UnwrapConsent agreed={agreed} lamports={look.quote.cost.unwrapsLamports} onChange={setAgreed} /> : null}
       <SellConsent agreed={sellAgreed} mode={look?.quote.mode} onChange={setSellAgreed} />
+      {look ? <IssuerDocs issuers={look.quote.legs.map((l) => l.issuer)} /> : null}
 
       {waiting.length > 0 && gate.state !== 'allowed' ? (
         <Notice title={gate.state === 'refused' ? 'Buying is off' : 'Not checked yet'} tone="warn">{gate.state === 'refused' ? gate.reason : 'A retry is offered once your country has been checked.'}</Notice>

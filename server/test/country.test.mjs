@@ -18,7 +18,7 @@ const from = (c, region) => ({ 'x-vercel-ip-country': c, ...(region ? { 'x-verce
 
 // Written out here on purpose, from the two issuer pages read on 2027-01-02 plus the product decision: dropping a
 // country from countries.js has to fail this file.
-const BLOCKED = 'AF AS AU BY CA CC CD CF CU CX ET GB GU HM HT IN IQ IR KP LB LY ML MM MP MZ NF NG NI PH PR RU SD SO SS SY UM US VE VI YE ZW'.split(' ')
+const BLOCKED = 'AF AS AU BY CA CC CD CF CH CU CX ET GB GU HM HT IN IQ IR KP LB LY ML MM MP MZ NF NG NI PH PR RU SD SO SS SY UM US VE VI YE ZW'.split(' ')
 const EEA = 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IS IE IT LV LI LT LU MT NL NO PL PT RO SK SI ES SE'.split(' ')
 const LIMITED = [...EEA, 'AX', 'GF', 'GP', 'MQ', 'RE', 'YT', 'MF', 'SJ', 'BR', 'HK', 'MY', 'SG', 'CH', 'GB']
 const ONDO_OUT = 'AF BY CA CU KP IR LY MM RU SO SS SD SY US PR GU VI AS MP UM VE'.split(' ')
@@ -68,7 +68,7 @@ test('the occupied regions of Ukraine are blocked, the rest of Ukraine is not', 
 
 test('Ondo is never offered where Ondo limits or bars buyers; xStocks is offered in a limited country', () => {
   for (const c of [...LIMITED, ...ONDO_OUT]) assert.equal(issuerAllowed('Ondo Finance', c), false, c)
-  for (const c of LIMITED.filter((c) => c !== 'GB')) assert.equal(buyer({ headers: from(c), query: {} }).allows('xStocks'), true, c)
+  for (const c of LIMITED.filter((c) => c !== 'GB' && c !== 'CH')) assert.equal(buyer({ headers: from(c), query: {} }).allows('xStocks'), true, c)
   assert.equal(issuerAllowed('Ondo Finance', 'KE'), true)
 })
 
@@ -82,4 +82,11 @@ test('every list names its source and the date it was read', () => {
   for (const [name, l] of Object.entries(LISTS)) {
     assert.ok(l.source && /^\d{4}-\d{2}-\d{2}$/.test(l.read) && l.codes.every((c) => /^[A-Z]{2}$/.test(c)), name)
   }
+})
+
+test('Switzerland: the xStocks prospectus allows professional investors only, so nothing is sold there', async () => {
+  assert.deepEqual(LISTS.backedProspectus.codes, ['CH'])
+  assert.equal((await call(country, from('CH'))).status, 451)
+  assert.equal((await call(country, from('KE'), { country: 'CH' })).status, 451)
+  assert.deepEqual(buyer({ headers: from('CH'), query: {} }).issuers, [])
 })

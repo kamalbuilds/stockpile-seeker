@@ -39,5 +39,5 @@ test('spending recorded this week that is too small for a stock is named as left
   assert.equal(ctx.app.basket.weekKey(at), week)
   const plan = ctx.app.basket.planBasket(input)
   assert.equal(plan.legs.some((l) => l.assetId === 'nflx'), false)
-  assert.match(leftOutLines(input, plan, (id) => id).join('\n'), /^nflx: its share of a \$5 basket is under the \$1/)
+  assert.match(leftOutLines(input, plan, (id) => id).join('\n'), /^nflx: its part of a \$5 basket is under the \$1/)
 })

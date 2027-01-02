@@ -1,3 +1,4 @@
+import { IssuerDocs } from '@/features/basket/ui/issuer-docs'
 import { buyWords, sellHeld } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useQuery } from '@tanstack/react-query'
@@ -258,7 +259,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
                 : reasonFor(l.assetId, spend.entries, spend.habits, week, currency)
             const bits = [
               why,
-              shares !== null && shares !== undefined ? (q ? '' : '~') + shares.toLocaleString(undefined, { maximumFractionDigits: shares < 1 ? 4 : 2 }) + ' shares' : null,
+              shares !== null && shares !== undefined ? (q ? '' : '~') + shares.toLocaleString(undefined, { maximumFractionDigits: shares < 1 ? 4 : 2 }) + ' × share price' : null,
               typeof impact === 'number' ? 'price impact ' + impact.toFixed(2) + '%' : null,
               typeof trip === 'number' ? 'round trip ' + (Math.abs(trip) < 0.05 ? 0 : trip).toFixed(1) + '%' : null,
             ].filter(Boolean)
@@ -332,6 +333,8 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
       {quoted ? <UnwrapConsent agreed={agreed} lamports={quoted.cost.unwrapsLamports} onChange={setAgreed} /> : null}
 
       {reviewing ? <Notice title="A tokenized stock follows a company's share price. Its value can fall, and it may not carry voting rights." tone="ink" /> : null}
+
+      {!closed && reviewing && quoted ? <IssuerDocs issuers={quoted.legs.map((l) => l.issuer)} /> : null}
 
       {closed ? null : reviewing && quoted ? (
         <InkButton

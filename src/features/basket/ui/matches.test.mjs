@@ -26,7 +26,7 @@ test('a purchase paid in USDC reads only the owner own balance change', () => {
   assert.equal(m.stock, 500_000n)
   assert.equal(m.money, -1_000_000n)
   assert.equal(m.at, 1_700_000_000_000)
-  assert.equal(movedLine(m, { decimals: 6, multiplier: 2 }, false), 'Bought 1 shares for $1.00 USDC')
+  assert.equal(movedLine(m, { decimals: 6, multiplier: 2 }, false), 'Bought 1 × share price for $1.00 USDC')
 })
 
 test('a purchase paid in SOL counts the lamports the wallet gave up', () => {
@@ -44,7 +44,7 @@ test('a purchase paid in SOL counts the lamports the wallet gave up', () => {
   const m = readMoved(tx, OWNER, STOCK, WSOL, true)
   assert.equal(m.money, -10_000_000n)
   assert.equal(m.at, null)
-  assert.equal(movedLine(m, { decimals: 6, multiplier: 1 }, true), 'Bought 0.25 shares for 0.01000 SOL')
+  assert.equal(movedLine(m, { decimals: 6, multiplier: 1 }, true), 'Bought 0.25 × share price for 0.01000 SOL')
 })
 
 test('a sale shows the stock leaving and the USDC arriving', () => {
@@ -59,7 +59,7 @@ test('a sale shows the stock leaving and the USDC arriving', () => {
     transaction: { message: { accountKeys: [OWNER] } },
   }
   const m = readMoved(tx, OWNER, STOCK, USDC, false)
-  assert.equal(movedLine(m, { decimals: 6, multiplier: 1 }, false), 'Sold 2 shares for $4.50 USDC')
+  assert.equal(movedLine(m, { decimals: 6, multiplier: 1 }, false), 'Sold 2 × share price for $4.50 USDC')
 })
 
 test('a failed transaction, an unreadable one and an unknown share size say nothing', () => {

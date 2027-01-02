@@ -14,6 +14,10 @@ export const LISTS = {
   backedProhibited: list(BACKED, '2027-01-02', 'IR KP SY US'),
   // xStocks: "Non-Serviceable Countries" on the Backed page. Its "Occupied regions of Ukraine" are UKRAINE below.
   backedNotServiced: list(BACKED, '2027-01-02', 'AF BY CF CD CU ET HT IQ LB LY ML MZ MM NI NG PH RU SO SS SD VE YE ZW'),
+  // xStocks: Base Prospectus of 27 July 2026 (Backed Assets (JE) Limited), section XXV "Selling Restrictions". In
+  // Switzerland the securities "may be offered exclusively to professional investors", a status the app cannot check.
+  // Its other limits are the US, the UK and sanctioned places, all above. EEA states are covered by its FMA notification.
+  backedProspectus: list('https://assets.backed.fi/legal-documentation', '2027-01-02', 'CH'),
   // Ondo: "Jurisdiction-Based Prohibitions". Its Ukraine regions are UKRAINE below.
   ondoProhibited: list(ONDO, '2027-01-02', 'AF BY CA CU KP IR LY MM RU SO SS SD SY US PR GU VI AS MP UM VE'),
   // Ondo: "Jurisdiction-Based Restrictions". Ondo tokens are not offered in these countries:
@@ -38,7 +42,7 @@ export const ISSUERS = {
 }
 
 export const BLOCKED_COUNTRIES = [
-  ...new Set([...LISTS.stockpile.codes, ...LISTS.backedProhibited.codes, ...LISTS.backedNotServiced.codes]),
+  ...new Set([...LISTS.stockpile.codes, ...LISTS.backedProhibited.codes, ...LISTS.backedNotServiced.codes, ...LISTS.backedProspectus.codes]),
 ]
 
 // Every ISO 3166-2:UA region. A value outside this list says nothing about where the request is.

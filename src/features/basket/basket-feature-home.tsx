@@ -1,3 +1,4 @@
+import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
 import { buyWords } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { router } from 'expo-router'
@@ -73,6 +74,7 @@ function Basket({ currency }: { currency: string }) {
         <LineButton label="Past Fridays" onPress={() => router.push('/basket/history')} />
         <TextAction label="Paste a statement" onPress={() => router.push('/basket/statement')} />
       </View>
+      <CoinGeckoAttribution what="Company names, logos and prices" />
     </ShellUiPage>
   )
 }

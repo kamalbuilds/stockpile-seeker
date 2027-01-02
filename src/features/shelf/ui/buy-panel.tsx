@@ -1,3 +1,4 @@
+import { IssuerDocs } from '@/features/basket/ui/issuer-docs'
 import { sellHeld, type WalletMode } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
@@ -146,7 +147,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
       <Receipt torn={false}>
         <Label>{`You already bought ${name}`}</Label>
         {past.map(({ l, o }) => (
-          <Leader key={o.id + l.mint} label={shortDate(o.createdAt)} sub={`${l.symbol}, issued by ${asset.issuers.find((i) => i.mint === l.mint)?.issuer ?? 'another issuer'}`} value={sharesText(legShares(l)) ?? 'shares unknown'} />
+          <Leader key={o.id + l.mint} label={shortDate(o.createdAt)} sub={`${l.symbol}, issued by ${asset.issuers.find((i) => i.mint === l.mint)?.issuer ?? 'another issuer'}`} value={sharesText(legShares(l)) ?? 'amount unknown'} />
         ))}
       </Receipt>
     ) : null
@@ -231,6 +232,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
       ) : null}
       {wallet.account ? <Mono selectable style={{ color: p.mute, fontSize: 12 }}>{`Paying from ${wallet.account.address}`}</Mono> : null}
 
+      {st.s === 'quoted' ? <IssuerDocs issuers={[issuer.issuer]} /> : null}
       {st.s === 'quoted' ? (
         <InkButton disabled={off || !st.q.cost || (unwraps > 0 && !agreed) || sellHeld(mode, sellAgreed)} hint="Opens your wallet to approve the purchase" label="Approve and buy" onPress={() => void buy(st.q, st.snap)} />
       ) : (

@@ -190,7 +190,7 @@ function IssuerRow({ issuer: i, isBest, minLiquidity }: { issuer: Issuer; isBest
   const premium = sharePremium(i)
   const status = !price
     ? i.multiplier == null
-      ? 'Share ratio unreadable'
+      ? 'Price per share unreadable'
       : 'No onchain price'
     : i.liquidityUsd < minLiquidity
       ? 'Too thin'
