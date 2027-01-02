@@ -1,3 +1,4 @@
+import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
 import { buyWords } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { router } from 'expo-router'
@@ -85,6 +86,7 @@ export function BasketFeatureHistory() {
           })}
         </Receipt>
       ))}
+      <CoinGeckoAttribution what="Company names and logos" />
     </ShellUiPage>
   )
 }

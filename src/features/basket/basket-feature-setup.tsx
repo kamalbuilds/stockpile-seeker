@@ -1,3 +1,4 @@
+import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
 import { buyWords } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { getLocales } from 'expo-localization'
@@ -212,6 +213,7 @@ export function BasketFeatureSetup() {
           <LineButton label="Back" onPress={() => setStep(1)} />
         </View>
       ) : null}
+      <CoinGeckoAttribution what="Company names and logos" />
     </ShellUiPage>
   )
 }

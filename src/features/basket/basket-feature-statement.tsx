@@ -1,3 +1,4 @@
+import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
 import { buyWords } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { router } from 'expo-router'
@@ -204,6 +205,7 @@ export function BasketFeatureStatement() {
           <InkButton label={`Add ${chosen.length} for ${spendMoney(total, currency)}`} onPress={save} />
         </>
       ) : null}
+      <CoinGeckoAttribution what="Company names and logos" />
     </ShellUiPage>
   )
 }

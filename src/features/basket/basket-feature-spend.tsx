@@ -1,3 +1,4 @@
+import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
 import { buyWords } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { router } from 'expo-router'
@@ -113,6 +114,7 @@ export function BasketFeatureSpend() {
         <Mono style={{ color: p.mute, fontSize: 12 }}>{`Your spending never leaves this phone. Only company ids are sent to price a basket.`}</Mono>
         <TextAction label="Change amount, currency or country in Settings" onPress={() => router.navigate('/settings')} />
       </View>
+      <CoinGeckoAttribution what="Company names and logos" />
     </ShellUiPage>
   )
 }

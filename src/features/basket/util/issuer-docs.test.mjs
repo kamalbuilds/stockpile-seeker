@@ -24,4 +24,5 @@ test('no screen calls a token amount shares, or says the buyer owns the company'
   assert.deepEqual(files.filter((f) => bad.test(read(f))), [])
   assert.doesNotMatch(fs.readFileSync(path.join(SRC, '../README.md'), 'utf8'), bad)
   assert.match(read('features/basket/basket-feature-home.tsx'), /<CoinGeckoAttribution what="Company names, logos and prices" \/>/)
+  for (const screen of ['setup', 'spend', 'history', 'statement']) assert.match(read(`features/basket/basket-feature-${screen}.tsx`), /<CoinGeckoAttribution /, screen)
 })
