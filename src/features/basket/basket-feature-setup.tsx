@@ -51,7 +51,7 @@ export function BasketFeatureSetup() {
   const words = buyWords(gate)
   // The weekly amount is only about buying, so it is left out only where buying is refused. A country still being
   // checked keeps all three steps.
-  const short = gate.state === 'refused'
+  const short = gate.state === 'refused' && !!country
   const step = at === 2 && short ? 1 : at
 
   function save(write: () => void) {

@@ -140,7 +140,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
     } catch (e) {
       if (mine !== attempt.current) return
       if (e instanceof SaleFeeRise) return void quote(FEES_NOTE, want)
-      if (needsNewQuote(e)) return void quote('The price moved since you looked. This is a new review. Check it, then approve.', want)
+      if (needsNewQuote(e)) return void quote('The price moved or the review ran out of time, so this is a new one. Check it, then approve.', want)
       setReview({ message: formatError(e), s: 'error' })
     }
   }
