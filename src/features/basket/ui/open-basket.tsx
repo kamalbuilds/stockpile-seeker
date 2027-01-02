@@ -31,6 +31,7 @@ import {
   type BasketPlan,
 } from '@/features/basket/util/basket'
 import { shelfApi, type BasketLeg } from '@/features/shelf/data-access/shelf-api'
+import { track } from '@/features/usage/data-access/usage-store'
 import { formatError } from '@/features/wallet/util/format-error'
 
 type Review =
@@ -146,6 +147,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
       const account = await connect()
       const q = await quoteBasket(preview.data?.plan ?? plan, account.address, wallet)
       setReview({ note, q, s: 'quoted' })
+      track('basket_reviewed')
     } catch (e) {
       fail(e)
     }

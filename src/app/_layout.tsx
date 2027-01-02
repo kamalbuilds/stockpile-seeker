@@ -12,6 +12,7 @@ import { AppProviders } from '@/features/core/data-access/app-providers'
 import { resumeSells } from '@/features/sell/data-access/sell-orders'
 import { resumeShelfBuys } from '@/features/shelf/util/buy'
 import { useTheme } from '@/features/shell/data-access/use-theme'
+import { useCountUsage } from '@/features/usage/data-access/usage-store'
 
 export const unstable_settings = { initialRouteName: 'basket' }
 
@@ -31,6 +32,8 @@ function AppTabs() {
   const { width } = useWindowDimensions()
   // Each tab keeps 5 dp of padding either side, and a mono letter is about 0.6 of its size wide.
   const labelSize = Math.max(9, Math.min(11, Math.floor((width / TABS - 10) / (LONGEST_LABEL * 0.6))))
+
+  useCountUsage()
 
   useEffect(() => {
     // Each runs alone: one failing store never stops the others from resuming.
@@ -126,6 +129,7 @@ function AppTabs() {
         }}
       />
       <Tabs.Screen name="index" options={{ href: null }} />
+      <Tabs.Screen name="s" options={{ href: null }} />
     </Tabs>
   )
 }

@@ -17,6 +17,7 @@ import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
 import { BasketError, isFeeRise, quoteRetry, retryLegs, type QuotedRetry } from '@/features/basket/util/buy-basket'
 import { canRetry, dropOrder, inFlight, isPending } from '@/features/basket/util/order'
+import { ShareCard } from '@/features/share/ui/share-card'
 import { sentences } from '@/features/shell/util/sentences'
 import { formatError } from '@/features/wallet/util/format-error'
 
@@ -184,6 +185,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
       })}
       {pending.length > unknown.length ? <LineButton disabled={busy !== null} label="Check again" onPress={() => void check()} /> : null}
       {retryable.length === 0 && pending.length === 0 && bought.length > 0 ? <Mono style={{ color: p.mute, fontSize: 12 }}>In your wallet now.</Mono> : null}
+      {bought.length > 0 && !signing ? <ShareCard companies={bought.map(({ l }) => ({ id: l.assetId, name: displayName(l.assetId, l.name) }))} kind="basket" /> : null}
     </View>
   )
 }

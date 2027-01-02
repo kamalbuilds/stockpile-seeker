@@ -5,6 +5,7 @@ import { Preferences } from '@/features/basket/ui/preferences'
 import { ReminderCard } from '@/features/basket/ui/reminder-card'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import { ShellUiThemeSwitcher } from '@/features/shell/ui/shell-ui-theme-switcher'
+import { UsageCard } from '@/features/usage/ui/usage-card'
 
 export function SettingsFeatureEntry() {
   const p = usePaper()
@@ -15,6 +16,7 @@ export function SettingsFeatureEntry() {
     <ShellUiPage contentClassName="gap-4">
       <Preferences />
       <ReminderCard />
+      <UsageCard />
       <Receipt>
         <Label>Theme</Label>
         <ShellUiThemeSwitcher />
