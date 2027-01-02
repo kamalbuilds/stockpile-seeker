@@ -51,3 +51,21 @@ test('a wallet that takes one transaction at a time is not asked again once the 
     assert.equal(opened(ctx), 2, features[0])
   }
 })
+
+test('retry: a review that passes two minutes on the way to the wallet is refused, and the same review in time is asked', async () => {
+  for (const [slow, asked] of [[15_000, 0], [5_000, 1]]) {
+    const ctx = await setup({ worldTweaks: (w) => void (w.cfg('aapl').fate = 'fail') })
+    const res = await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
+    await ctx.app.orders.settleOrder(res.order.id)
+    ctx.world.cfg('aapl').fate = 'confirm'
+    const order = ctx.app.orders.getOrders()[0]
+    const review = await ctx.app.buy.quoteRetry(order, ['aapl'], ctx.wallet)
+    const before = opened(ctx)
+    clock.now += 110_000
+    slowBlockhash(ctx, slow)
+    const went = ctx.app.buy.retryLegs(order.id, ctx.wallet, review)
+    if (asked) await went
+    else await assert.rejects(went, /review is out of date/)
+    assert.equal(opened(ctx) - before, asked)
+  }
+})

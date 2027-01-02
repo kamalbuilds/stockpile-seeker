@@ -265,6 +265,7 @@ const MUTATIONS = [
   {"name": "v2: the way back of a basket leg is not checked", "file": "util/buy-basket.ts", "from": "roundTripPct: review ? await assertWayBack(spec.mint, q.outAmount, spec.micros, owner) : null", "to": "roundTripPct: null", "red": ["loses over 2% sold straight back"]},
   {"name": "v2: a way back may cost 3%", "file": "util/buy-basket.ts", "from": "const MAX_ROUND_TRIP_PCT = 2\n", "to": "const MAX_ROUND_TRIP_PCT = 3\n", "red": ["loses over 2% sold straight back"]},
   {"name": "v2: a single buy is not sold back", "file": "shelf/util/buy.ts", "from": "    await assertWayBack(base.outputMint, base.outAmount, usdMicros, owner ?? NO_WALLET_YET)\n", "to": "", "red": ["sold straight back is not offered"]},
+  {"name": "v2: a retry review that aged on the way opens the wallet", "file": "util/buy-basket.ts", "from": "          if (quoteStale(quoted.at)) throw new BasketError('This review is out of date. Review the retry again.')", "to": "", "red": ["retry: a review that passes two minutes on the way"]},
 ]
 
 function run(mutation) {
