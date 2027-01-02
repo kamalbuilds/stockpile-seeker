@@ -6,6 +6,7 @@ import { Card } from 'heroui-native/card'
 import { Chip } from 'heroui-native/chip'
 import { ActivityIndicator, Image, Text, useWindowDimensions, View } from 'react-native'
 
+import { useSpend } from '@/features/basket/data-access/spend-store'
 import { shelfApi, type Asset, type Issuer } from '@/features/shelf/data-access/shelf-api'
 import { addToShelf, useShelf } from '@/features/shelf/data-access/shelf-store'
 import { closeLabel, compactUsd, pct, usd } from '@/features/shelf/util/format'
@@ -23,7 +24,8 @@ import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import { formatError } from '@/features/wallet/util/format-error'
 
 export function ShelfFeatureAsset({ id }: { id: string }) {
-  const asset = useQuery({ queryFn: () => shelfApi.asset(id), queryKey: ['asset', id], refetchInterval: 30_000 })
+  const { country } = useSpend()
+  const asset = useQuery({ queryFn: () => shelfApi.asset(id, country), queryKey: ['asset', id, country], refetchInterval: 30_000 })
   const { width } = useWindowDimensions()
   const p = usePaper()
   const cur = deviceCurrency()
@@ -153,6 +155,12 @@ function Verdict({ asset, best }: { asset: Asset; best: Issuer | null }) {
           {sharePremium(best) != null ? `${pct(sharePremium(best))} vs the all-issuer price, ` : ''}
           {compactUsd(best.liquidityUsd)} in pools
           {best.priceImpactPct != null ? `, ${best.priceImpactPct.toFixed(2)}% impact on $5` : ''}.
+        </Text>
+      ) : asset.buyRefusal === 'unknown' ? (
+        <Text className="text-base text-foreground">Your country could not be read, so nothing is offered for buying.</Text>
+      ) : asset.issuers.some((i) => i.routable && i.buy === false) ? (
+        <Text className="text-base text-foreground">
+          Stockpile does not offer {asset.name} for buying where you are. Prices stay visible, and you can still sell what you hold.
         </Text>
       ) : (
         <Text className="text-base text-foreground">

@@ -122,7 +122,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
         wallet,
         account.address,
         agreed ? { ...q, unwrapOk: true } : q,
-        { decimals: i.decimals ?? 0, heardAt: a.heardAt, heardWall: a.heardWall, mint: i.mint, multiplier: i.multiplier, name: a.name, reference: a.reference.price, servedAt: a.servedAt, solReference: a.solReference, symbol: i.symbol },
+        { decimals: i.decimals ?? 0, heardAt: a.heardAt, heardWall: a.heardWall, issuer: i.issuer, mint: i.mint, multiplier: i.multiplier, name: a.name, reference: a.reference.price, servedAt: a.servedAt, solReference: a.solReference, symbol: i.symbol },
         (until) => setSt((s) => (s.s === 'signing' ? { ...s, until } : s)),
       )
       setSt({ s: 'confirming', snap })

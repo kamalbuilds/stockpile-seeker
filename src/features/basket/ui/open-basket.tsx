@@ -44,13 +44,14 @@ type Review =
 const FRESH_MS = 100_000
 
 // Pre-wallet look at the basket: the server prices each leg and says why a leg cannot be bought. A leg that cannot is dropped and the budget re-split.
-async function previewPlan(plan: BasketPlan) {
+async function previewPlan(plan: BasketPlan, country: string | null) {
   const quotes = new Map<string, BasketLeg>()
   const resolved = await resolvePlan(plan, async (p) => {
     const res = await shelfApi.basket(
       p.legs.map((l) => l.assetId),
       p.legs.map((l) => l.micros),
       p.indexMicros || undefined,
+      country,
     )
     const byId = new Map(res.legs.map((l) => [l.id, l]))
     const asked = [...p.legs.map((l) => ({ id: l.assetId, micros: l.micros })), ...(p.indexMicros ? [{ id: INDEX_LEG, micros: p.indexMicros }] : [])]
@@ -106,8 +107,8 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
 
   const preview = useQuery({
     enabled: !blocked && !skipped && !empty,
-    queryFn: () => previewPlan(plan),
-    queryKey: ['basket-preview', week, plan],
+    queryFn: () => previewPlan(plan, spend.country),
+    queryKey: ['basket-preview', week, plan, spend.country],
     retry: 1,
     staleTime: 60_000,
   })

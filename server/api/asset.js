@@ -1,8 +1,12 @@
 import { handle, send } from '../lib/cg.js'
 import { getAsset } from '../lib/asset.js'
+import { buyer } from '../lib/countries.js'
 
 export default handle(async (req, res) => {
   const id = String(req.query.id || '')
   if (!/^[a-z0-9-]{1,80}$/.test(id)) return send(res, 400, { error: 'id must be a CoinGecko RWA id' }, 0)
-  send(res, 200, await getAsset(id), 30)
+  const asset = await getAsset(id, buyer(req))
+  // The answer depends on the caller's country, so a shared cache would hand one country's answer to another.
+  res.setHeader('Cache-Control', 'private, no-store')
+  res.status(200).json(asset)
 })

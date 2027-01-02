@@ -296,10 +296,10 @@ test('same again: the last basket re-split over this budget, never-companies and
   }
 })
 
-test('buyBlock: US, GB, CA, AU and an unset country cannot buy, others can', () => {
-  for (const c of ['US', 'GB', 'CA', 'AU']) assert.match(buyBlock(c), /not available/, c)
+test('buyBlock: US, GB, CA, AU, IN, NG and an unset country cannot buy, others can', () => {
+  for (const c of ['US', 'GB', 'CA', 'AU', 'IN', 'NG', 'PH', 'PR']) assert.match(buyBlock(c), /not available/, c)
   for (const c of [null, undefined, '', 'us', 'USA', 'U']) assert.match(buyBlock(c), /Choose your country/, String(c))
-  for (const c of ['DE', 'IN', 'BR', 'NG', 'JP']) assert.equal(buyBlock(c), null, c)
+  for (const c of ['DE', 'KE', 'BR', 'AE', 'JP']) assert.equal(buyBlock(c), null, c)
 })
 
 // Independent oracle: calendar fields from Intl in the zone, Fridays found by a day loop on UTC dates (no DST).

@@ -16,6 +16,7 @@ import {
 import type { useMobileWallet } from '@wallet-ui/react-native-kit'
 
 import { shelfApi, type BasketLeg } from '@/features/shelf/data-access/shelf-api'
+import { assertCountryAllowed } from '@/features/shelf/util/buy'
 import { rawUiAmount, sharesFromRaw, validMultiplier } from '@/features/shelf/util/shares'
 import { friendlyError } from '@/features/shell/util/friendly-error'
 import { sentences } from '@/features/shell/util/sentences'
@@ -283,6 +284,8 @@ export interface LegSpec {
   decimals: number
   multiplier: number
   micros: number
+  // The service's name for the token's issuer, asked about again right before the wallet opens.
+  issuer?: string
 }
 
 interface Prepared {
@@ -380,10 +383,9 @@ export interface QuotedLeg extends LegSpec {
   rentLamports: number
   newAccounts: number
   unwrapsLamports: number
-  // A retry that buys today's token of the company instead of the one the first try bought: the review says so. issuer is the service's name for the new token's issuer.
+  // A retry that buys today's token of the company instead of the one the first try bought: the review says so.
   mintChanged?: boolean
   previousMint?: string
-  issuer?: string
 }
 
 export interface BasketCost {
@@ -431,6 +433,12 @@ async function recheck(owner: string, week: string) {
 }
 
 const NOT_SENT = 'Not sent to your wallet yet'
+
+// The last question before the wallet opens: is every one of these tokens still offered where this phone is now.
+const allowedHere = (built: readonly { spec: LegSpec }[]) =>
+  assertCountryAllowed(built.map((b) => b.spec.issuer)).catch((e: unknown) => {
+    throw new BasketError(message(e))
+  })
 const HELD = 'This basket is already bought or in progress. Retry failed legs from its order.'
 
 // One order per period: a basket already started is finished from its order (failed legs are retried), never quoted or bought again.
@@ -457,6 +465,7 @@ function specOf(id: string, micros: number, s: BasketLeg): LegSpec | string {
     decimals: s.decimals,
     multiplier,
     micros,
+    issuer: s.issuer ?? undefined,
   }
 }
 
@@ -487,6 +496,7 @@ export async function quoteBasket(plan: BasketPlan, owner: string, wallet: Walle
       p.legs.map((l) => l.assetId),
       p.legs.map((l) => l.micros),
       p.indexMicros || undefined,
+      spend.country,
     )
     const byId = new Map(res.legs.map((l) => [l.id, l]))
     const asked = [
@@ -1012,6 +1022,7 @@ export async function buyBasket(
       built.reduce((s, b) => s + b.spec.micros, 0),
       lamportsFor(built),
     )
+    await allowedHere(built)
     const expects = new Map(built.map((b) => [b.spec.assetId, b.expect]))
     for (const b of built) {
       const q = quoted.legs.find((l) => l.assetId === b.spec.assetId)!
@@ -1086,8 +1097,7 @@ async function retryScope(orderId: string, wallet: Wallet) {
   return { order, support, mode: support.mode, open }
 }
 
-const movedFrom = (l: OrderLeg, mint: string, s: BasketLeg | undefined) =>
-  mint === l.mint ? {} : { mintChanged: true, previousMint: l.mint, issuer: s?.issuer ?? undefined }
+const movedFrom = (l: OrderLeg, mint: string) => (mint === l.mint ? {} : { mintChanged: true, previousMint: l.mint })
 
 const specOfLeg = (l: OrderLeg): LegSpec => ({
   assetId: l.assetId,
@@ -1128,7 +1138,7 @@ export async function quoteRetry(order: Order, ids: string[], wallet: Wallet): P
               ? 'The share size of this token could not be read, so it is not offered'
               : null
     if (why !== null) refused.push({ assetId: l.assetId, reason: why })
-    else specs.push({ ...specOfLeg(l), ...(moved ? { mint: s!.mint!, decimals: s!.decimals!, symbol: s!.symbol ?? l.symbol } : {}), multiplier: multiplier! })
+    else specs.push({ ...specOfLeg(l), ...(moved ? { mint: s!.mint!, decimals: s!.decimals!, symbol: s!.symbol ?? l.symbol } : {}), issuer: s!.issuer ?? undefined, multiplier: multiplier! })
   }
   // The review shows today's price and cost, whatever the first attempt cost: only retryLegs holds a purchase to what the person saw here.
   const { built, skipped: unbuilt } = await buildLegs(order.owner, specs, MIN_OUT_PERCENT, new Map(), refs)
@@ -1149,7 +1159,7 @@ export async function quoteRetry(order: Order, ids: string[], wallet: Wallet): P
       rentLamports: p.rentLamports,
       newAccounts: p.newAccounts,
       unwrapsLamports: p.unwrapsLamports,
-      ...movedFrom(open.find((l) => l.assetId === p.spec.assetId)!, p.spec.mint, served.get(p.spec.assetId)),
+      ...movedFrom(open.find((l) => l.assetId === p.spec.assetId)!, p.spec.mint),
     }
   })
   const budgetMicros = legs.reduce((s, l) => s + l.micros, 0)
@@ -1192,7 +1202,7 @@ export async function retryLegs(
     })
     if (!pairs.length) throw new BasketError('Nothing to retry in this basket.')
     // The share size is the one the review read from the service today, not the one the first try stored.
-    const specs = pairs.map((p) => ({ ...specOfLeg(p.l), mint: p.q.mint, decimals: p.q.decimals, symbol: p.q.symbol, multiplier: p.q.multiplier }))
+    const specs = pairs.map((p) => ({ ...specOfLeg(p.l), mint: p.q.mint, decimals: p.q.decimals, symbol: p.q.symbol, multiplier: p.q.multiplier, issuer: p.q.issuer }))
     if (specs.some((s) => validMultiplier(s.multiplier) === null))
       throw new BasketError('The share size of a token in this basket could not be read.')
     const { built, skipped } = await buildLegs(
@@ -1217,6 +1227,7 @@ export async function retryLegs(
       b.feeLamports = reviewed[i].feeLamports
       b.rentLamports = reviewed[i].rentLamports
     })
+    await allowedHere(built)
     const expects = new Map(built.map((b) => [b.spec.assetId, b.expect]))
     const failed = await signAndRecord(
       wallet,
@@ -1247,6 +1258,7 @@ async function referencesFor(specs: LegSpec[]): Promise<{ refs: Map<string, numb
       companies.map((s) => s.assetId),
       companies.map((s) => s.micros),
       index?.micros,
+      getSpend().country,
     )
     .catch(() => {
       throw new BasketError('Could not check current prices, so nothing was bought.')

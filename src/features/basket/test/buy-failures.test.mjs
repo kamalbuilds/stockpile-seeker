@@ -391,7 +391,7 @@ test('gates: a blocked country, a skipped basket, a company set to never, a stal
   ctx.app.spend.setCountry('US')
   await refuses(ctx, ctx.app.buy.buyBasket(q, ctx.wallet), /Buying is not available in your country/)
   await refuses(ctx, quote(ctx), /Buying is not available in your country/)
-  ctx.app.spend.setCountry('IN')
+  ctx.app.spend.setCountry('AE')
 
   ctx.app.spend.skipWeek(q.week)
   await refuses(ctx, ctx.app.buy.buyBasket(q, ctx.wallet), /You skipped this basket/)

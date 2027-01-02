@@ -8,7 +8,7 @@ export type Steady = { id: string; best: string | null; order: string[] }
 
 type Page = Pick<Asset, 'id' | 'issuers' | 'best'>
 
-const buyable = (i: Issuer | undefined): i is Issuer => !!i && !!i.routable && sharePrice(i) != null
+const buyable = (i: Issuer | undefined): i is Issuer => !!i && !!i.routable && i.buy !== false && sharePrice(i) != null
 
 // The issuer the whole page shows and the row order it keeps. The server's best may flip on every 30 s refresh; this changes only when the shown issuer cannot be bought any more, or the server's best is cheaper by SWITCH_PCT. Returns prev itself when nothing moved.
 export function steady(prev: Steady | null, a: Page): Steady {

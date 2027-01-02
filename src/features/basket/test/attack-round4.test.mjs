@@ -22,7 +22,7 @@ const MIN = 60_000
 const HOUR = 3_600_000
 const DAY = 86_400_000
 const STOCK = 200_000_000n
-const APPLE = { mint: MINT('aapl'), name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
+const APPLE = { mint: MINT('aapl'), issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
 const REF = { assetId: null, name: 'Apple', symbol: 'AAPLx', price: null }
 const { WRITABLE: W, WRITABLE_SIGNER: WS } = kit.AccountRole
 

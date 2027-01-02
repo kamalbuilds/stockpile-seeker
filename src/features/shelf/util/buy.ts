@@ -100,6 +100,7 @@ export interface BuyCost {
 export interface BuyAsset {
   // The token the other fields describe. A quote for any other mint is refused, so one issuer's decimals and share size never value another issuer's token.
   mint: string
+  issuer: string
   name: string
   symbol: string
   decimals: number
@@ -267,12 +268,20 @@ trackStore(shelfStore)
 // Call on app open: looks again at every single-stock buy that was not finished.
 export const resumeShelfBuys = () => resume(shelfStore, chain)
 
-// Asked of our service, which reads the country from the request's IP: the country picked on the phone is only a setting the user can edit.
-// Never remembered. A service that cannot be reached or does not answer clearly refuses the buy, so nothing is signed on a guess.
-async function assertCountryAllowed() {
-  const res = await fetch(SHELF_API_URL + '/api/country', { cache: 'no-store', signal: net() }).catch(() => null)
+const UNCHECKED = 'Could not check that buying is available in your country, so nothing was signed. Try again.'
+
+// Asked of our service, which reads the country from the request's IP: the country picked on the phone is only a setting the user can edit,
+// so it can only tighten the answer. Never remembered. A service that cannot be reached or does not answer clearly refuses the buy, so nothing
+// is signed on a guess. issuers are those of the tokens about to be signed: each must be one the service offers here.
+export async function assertCountryAllowed(issuers: readonly (string | null | undefined)[]) {
+  const { country } = getSpend()
+  const url = SHELF_API_URL + '/api/country' + (country ? `?country=${country}` : '')
+  const res = await fetch(url, { cache: 'no-store', signal: net() }).catch(() => null)
   if (res?.status === 451) throw new Error('Buying is not available in your country. You can still view and sell holdings.')
-  if (!res?.ok) throw new Error('Could not check that buying is available in your country, so nothing was signed. Try again.')
+  const allowed: unknown = res?.ok ? (await res.json().catch(() => null))?.issuers : null
+  if (!Array.isArray(allowed)) throw new Error(UNCHECKED)
+  if (issuers.some((i) => !i || !allowed.includes(i)))
+    throw new Error('This token cannot be bought where you are, so nothing was signed. You can still view and sell holdings.')
 }
 
 let busy = false
@@ -317,7 +326,7 @@ export async function executeBuy(
     assertUnwrapAgreed(cost.unwrapsLamports, q.unwrapOk, q.cost?.unwrapsLamports ?? 0, Error)
     if (feesRoseOver(q.cost ? q.cost.feeLamports + q.cost.rentLamports : NaN, cost.feeLamports + cost.rentLamports))
       throw new FeeRise('Network fees and account rent are now higher than the purchase you approved. Get a new quote.')
-    await assertCountryAllowed()
+    await assertCountryAllowed(asset ? [asset.issuer] : [])
     // The wallet is asked what it supports first: opening it can take a long time, and the time limit is read after.
     // A wallet that can only sign leaves the sending to the app, so leaving the wallet in any way sent nothing. One that signs and sends may have sent when it is closed.
     const signOnly = typeof wallet.signTransactions === 'function' && (await walletSupport(wallet, owner)).mode === 'sign'

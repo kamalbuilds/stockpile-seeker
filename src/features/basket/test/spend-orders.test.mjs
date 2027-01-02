@@ -72,7 +72,7 @@ test('spend: nothing can be recorded before a currency is chosen, and a currency
 test('spend: a country is two letters, upper-cased', async () => {
   const { app } = await setup({ habits: [] })
   for (const bad of ['', 'I', 'IND', 'I1', 'India', '12']) rejects(() => app.spend.setCountry(bad), /Choose a country/)
-  assert.equal(diskSpend().country, 'IN')
+  assert.equal(diskSpend().country, 'AE')
   app.spend.setCountry('de')
   assert.equal(diskSpend().country, 'DE')
 })

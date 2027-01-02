@@ -239,7 +239,7 @@ test('retry gates: next period, another wallet, a blocked country and a company 
   await refuses(ctx, retry(ctx, res.order.id, { ...ctx.wallet, account: { address: ctx.world.mintOf('nflx') } }), /not the one this basket was made for/)
   ctx.app.spend.setCountry('GB')
   await refuses(ctx, retry(ctx, res.order.id, ctx.wallet), /Buying is not available in your country/)
-  ctx.app.spend.setCountry('IN')
+  ctx.app.spend.setCountry('AE')
   ctx.app.spend.neverBuy('aapl')
   await refuses(ctx, retry(ctx, res.order.id, ctx.wallet), /Nothing to retry in this basket/)
   ctx.app.spend.allowAgain('aapl')

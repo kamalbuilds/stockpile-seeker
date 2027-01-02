@@ -14,9 +14,12 @@ export interface Issuer {
   volume24hUsd: number
   routable?: boolean
   priceImpactPct?: number | null
+  // False when this issuer may not be bought from where the request came (server/lib/countries.js).
+  buy?: boolean
 }
 
 export interface Asset {
+  buyRefusal?: 'blocked' | 'unknown' | null
   id: string
   name: string
   symbol: string
@@ -193,8 +196,11 @@ async function get<T>(path: string): Promise<T> {
   return (body && Number.isFinite(servedAt) ? { ...body, servedAt, heardAt: performance.now(), heardWall: Date.now() } : body) as T
 }
 
+// The country chosen in the app goes with every buying question, so the service applies the stricter of it and the request's own.
+const chosen = (country: string | null | undefined) => (country ? `&country=${country}` : '')
+
 export const shelfApi = {
-  asset: (id: string) => get<Asset>(`/api/asset?id=${encodeURIComponent(id)}`),
+  asset: (id: string, country?: string | null) => get<Asset>(`/api/asset?id=${encodeURIComponent(id)}${chosen(country)}`),
   lookup: (code: string) => get<Lookup>(`/api/lookup?code=${encodeURIComponent(code)}`),
   search: (q: string) => get<{ results: Company[] }>(`/api/search?q=${encodeURIComponent(q)}`),
   catalog: () => get<{ companies: Company[] }>('/api/catalog'),
@@ -204,7 +210,7 @@ export const shelfApi = {
     ),
   wallet: (address: string, held: string[]) => get<WalletPnl>(`/api/wallet?address=${address}&held=${held.join(',')}`),
   discover: () => get<{ assets: DiscoverAsset[] }>('/api/discover'),
-  basket: (ids: string[], micros: number[], index?: number) =>
-    get<BasketQuote>(`/api/basket?ids=${ids.join(',')}&micros=${micros.join(',')}${index ? `&index=${index}` : ''}`),
+  basket: (ids: string[], micros: number[], index?: number, country?: string | null) =>
+    get<BasketQuote>(`/api/basket?ids=${ids.join(',')}&micros=${micros.join(',')}${index ? `&index=${index}` : ''}${chosen(country)}`),
   prices: (ids: string[]) => get<{ prices: Record<string, number | null> }>(`/api/prices?ids=${ids.join(',')}`),
 }
