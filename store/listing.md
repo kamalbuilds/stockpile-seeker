@@ -20,7 +20,7 @@ Before your wallet opens, each purchase is quoted through Jupiter and checked ag
 
 Tokenized stocks follow share prices. They are not shares, carry no shareholder rights and can lose value. Their issuers can pause or move tokens. Stockpile never holds your money and adds no fee of its own; network costs are paid in SOL.
 
-Offered outside restricted countries. Residents of the United States, the United Kingdom, Canada, Australia, India and the other countries listed in the terms are excluded.
+Offered outside restricted countries. Residents of the United States, the United Kingdom, Canada, Australia, India and the other countries listed in the terms are excluded. Ondo tokens are not offered in some countries where xStocks tokens are, including the European Economic Area, Switzerland, Brazil and Singapore.
 
 ## What's new
 The weekly basket: record spending, review Friday's split and approve it in your wallet. You can sell holdings back to USDC.

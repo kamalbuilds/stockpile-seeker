@@ -16,7 +16,7 @@
 <p>In short: there is no account, no advertising and no analytics code from us, and we keep no database of users. The app does need outside services to price and buy tokens, and they receive what is listed here.</p>
 <h2>What stays on your phone</h2>
 <ul>
-<li>Your spending entries and habits, weekly amount, currency, the country you state, companies you excluded and weeks you skipped.</li>
+<li>Your spending entries and habits, weekly amount, currency, the country you choose, companies you excluded and weeks you skipped.</li>
 <li>Records of your buys and sales, scanned products, text you pasted or typed and have not yet used, reminder settings, and your wallet's public address with its connection token.</li>
 <li>Reminders are scheduled on the phone itself. Statement text you paste is read on the phone and stays there.</li>
 </ul>
@@ -30,7 +30,8 @@
 <li>Company names you type into search, and the companies and dollar amounts of a basket you ask to be priced.</li>
 <li>Your wallet's public address and the tokenized stocks it holds, to show your holdings. The server passes the address to CoinGecko.</li>
 <li>Which stock you are viewing and your phone's currency, to fetch prices from CoinGecko.</li>
-<li>Your country, worked out by Vercel from your IP address, to refuse buying in restricted places.</li>
+<li>The country you choose in the app, sent when you open a stock, price a basket or are about to buy.</li>
+<li>Your country and region, worked out by Vercel from your IP address. Both this and your chosen country are used to apply the buying restrictions.</li>
 </ul>
 <p>We do not write these to a database. The server holds some answers in memory or cache for a short time (up to about a day for barcode lookups), and Vercel keeps request logs, which can include the address or barcode in the request, under its own retention rules.</p>
 <h2>What your phone sends to others</h2>
@@ -51,6 +52,6 @@
 <h2>Changes</h2>
 <p>If the app starts collecting something new, this page changes first and the date above is updated.</p>
 </main>
-<footer><span>Stockpile is not offered to residents of the United States and its territories, the United Kingdom, Canada, Australia or India. Tokenized stocks give price exposure, not shareholder rights.</span><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://github.com/kamalbuilds/stockpile-seeker/issues">Support</a></footer>
+<footer><span>Stockpile is not offered to residents of the United States and its territories, the United Kingdom, Canada, Australia, India and <a href="/terms#countries">other restricted countries</a>. Tokenized stocks give price exposure, not shareholder rights.</span><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://github.com/kamalbuilds/stockpile-seeker/issues">Support</a></footer>
 </body>
 </html>

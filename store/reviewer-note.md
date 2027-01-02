@@ -2,7 +2,7 @@
 
 Stockpile (com.kamalbuilds.shelf) buys tokenized stocks with real mainnet funds. You can review it without spending anything and without connecting a wallet.
 
-**Country restriction.** Buying and basket pricing serve supported countries only. By design, a connection from a restricted one (including the United States and its territories, the United Kingdom, Canada, Australia and India) gets a country message. If you connect from one of them, the basket shows that message. Scanning, search, stock pages, spending entry and the statement reader still work.
+**Country restriction.** Buying and basket pricing serve supported countries only. By design, a connection from a restricted one (including the United States and its territories, the United Kingdom, Canada, Australia and India) gets a country message. The full list is in the terms. From the European Economic Area, Switzerland, Brazil, Singapore and some other places, only xStocks tokens can be bought. If you connect from one of them, the basket shows that message. Scanning, search, stock pages, spending entry and the statement reader still work.
 
 Steps, with no money:
 

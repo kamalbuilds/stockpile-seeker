@@ -1,0 +1,35 @@
+// node site/check-countries.mjs [path/to/countries.js] : fails when the lists on /terms differ from the app and server rules.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { countryName } from '../src/features/basket/ui/countries.ts'
+
+const file = process.argv[2] ? resolve(process.argv[2]) : new URL('../server/lib/countries.js', import.meta.url).pathname
+const { BLOCKED_COUNTRIES, ISSUERS, LISTS, UKRAINE } = await import(pathToFileURL(file))
+const terms = readFileSync(new URL('terms/index.html', import.meta.url), 'utf8')
+
+const shown = (id) =>
+  [...(terms.match(new RegExp(`<ul class="countries" data-list="${id}">([\\s\\S]*?)</ul>`))?.[1] ?? '').matchAll(/<li>(.*?)<\/li>/g)].map((m) =>
+    m[1].replaceAll('&amp;', '&'),
+  )
+const REGIONS = { 43: 'Crimea', 40: 'Sevastopol', '14': 'Donetsk', '09': 'Luhansk', 65: 'Kherson', 23: 'Zaporizhzhia' }
+const ondoOnly = [...new Set(ISSUERS['Ondo Finance'].flatMap((n) => LISTS[n].codes))].filter((c) => !BLOCKED_COUNTRIES.includes(c))
+
+const problems = []
+for (const [id, want] of [
+  ['blocked', BLOCKED_COUNTRIES.map(countryName)],
+  ['ondo', ondoOnly.map(countryName)],
+  ['ukraine', UKRAINE.regions.map((r) => REGIONS[r] ?? `unnamed region ${r}`)],
+]) {
+  const have = shown(id)
+  for (const n of want) if (!have.includes(n)) problems.push(`${id}: ${n} is in the rules, missing on /terms`)
+  for (const n of have) if (!want.includes(n)) problems.push(`${id}: ${n} is on /terms, not in the rules`)
+}
+const issuers = Object.keys(ISSUERS).join(', ')
+if (issuers !== 'xStocks, Ondo Finance' || ISSUERS.xStocks.length) problems.push(`issuer rules changed (${issuers}): update /terms and this check`)
+// The short mentions on the home page, listing and reviewer note name these.
+for (const c of ['US', 'GB', 'CA', 'AU', 'IN']) if (!BLOCKED_COUNTRIES.includes(c)) problems.push(`${c} is named as restricted but no longer blocked`)
+
+for (const p of problems) console.log(`FAIL ${p}`)
+console.log(problems.length ? `${problems.length} difference(s)` : `ok: /terms matches ${BLOCKED_COUNTRIES.length} blocked and ${ondoOnly.length} Ondo-only countries`)
+process.exit(problems.length ? 1 : 0)

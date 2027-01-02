@@ -75,6 +75,8 @@ footer span { margin-right: auto; max-width: 60ch; }
 .legal p, .legal ul { max-width: 68ch; margin-bottom: 14px; }
 .legal ul { padding-left: 20px; }
 .legal li { margin-bottom: 8px; }
+.legal .countries { columns: 13rem; list-style: none; padding: 0; max-width: none; }
+.legal .countries li { margin-bottom: 2px; break-inside: avoid; }
 
 @media (max-width: 1100px) { .hero { grid-template-columns: 1fr; } }
 @media (max-width: 720px) {
