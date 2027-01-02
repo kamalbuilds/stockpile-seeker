@@ -228,7 +228,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
       )}
       {st.s === 'quoted' ? <LineButton label="Back" onPress={() => setSt({ s: 'idle' })} /> : null}
       <Mono style={{ color: p.mute, fontSize: 12, lineHeight: 17 }}>
-        Routed by Jupiter and approved in your wallet. A tokenized stock follows the company&apos;s share price, can lose value and may not carry voting rights. Not available to US persons.
+        Routed by Jupiter and approved in your wallet. A tokenized stock follows the company&apos;s share price, can lose value and may not carry voting rights. Not sold to residents of the US, India, the UK, Canada, Australia or other restricted countries.
       </Mono>
     </View>
   )
