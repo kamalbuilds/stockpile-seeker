@@ -27,7 +27,7 @@ test('the review quotes the preview plan, so what the preview left out is still 
   assert.deepEqual(view.rows.map((r) => [r.assetId, r.micros > 0]), [['nflx', true]])
   assert.match(view.lines[0], /^Where that money goes: \$[\d.]+/)
   // The screen has one quote call, and it goes through planToQuote.
-  assert.deepEqual(screen.match(/quoteBasket\([^\n]*/g), ['quoteBasket(planToQuote(preview.data, plan), account.address, wallet)'])
+  assert.deepEqual(screen.match(/quoteBasket\([^\n]*/g), ['quoteBasket(planToQuote(preview.data, plan), account.address, wallet, setChecking)'])
   assert.match(screen, /leftOut\.rows\.map\(/)
   assert.match(screen, /leftOut\.lines\.map\(/)
   assert.match(screen, /dropped: quoted \? quoted\.dropped : \(preview\.data\?\.dropped \?\? \[\]\),/)

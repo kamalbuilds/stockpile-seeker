@@ -11,6 +11,8 @@ import { lastBasket, orderStore, useOrders } from '@/features/basket/data-access
 import { neverBuy, setCountry, skipWeek, unskipWeek, useSpend } from '@/features/basket/data-access/spend-store'
 import { WindowNotice } from '@/features/basket/ui/approval-window'
 import { InkButton, LineButton, Notice, TextAction, Chip } from '@/features/basket/ui/buttons'
+import { CheckProgress } from '@/features/basket/ui/check-progress'
+import { checkLabel } from '@/features/basket/ui/check-words'
 import { useCatalog } from '@/features/basket/ui/company-picker'
 import { CountryPicker } from '@/features/basket/ui/country-picker'
 import { DamagedNotice } from '@/features/basket/ui/damaged-notice'
@@ -23,7 +25,7 @@ import { buyProblem, needsNewQuote } from '@/features/basket/ui/problems'
 import { SellConsent } from '@/features/basket/ui/sell-consent'
 import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
 import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
-import { BasketError, buyBasket, isFeeRise, quoteBasket, type QuotedBasket } from '@/features/basket/util/buy-basket'
+import { BasketError, buyBasket, isFeeRise, quoteBasket, type LegProgress, type QuotedBasket } from '@/features/basket/util/buy-basket'
 import {
   basketOpensAt,
   INDEX_LEG,
@@ -81,6 +83,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   const catalog = useCatalog()
   const [again, setAgain] = useState(false)
   const [review, setReview] = useState<Review>({ s: 'idle' })
+  const [checking, setChecking] = useState<LegProgress | null>(null)
   const attempt = useRef(0)
   const flying = useRef(0)
   const last = useMemo(() => lastBasket(orders, wallet.account?.address), [orders, wallet.account?.address])
@@ -168,10 +171,11 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   async function quote(note?: string) {
     attempt.current++
     try {
+      setChecking(null)
       setReview({ s: 'quoting' })
       const account = await connect()
       // The preview plan carries what it already left out, so the review lists it.
-      const q = await quoteBasket(planToQuote(preview.data, plan), account.address, wallet)
+      const q = await quoteBasket(planToQuote(preview.data, plan), account.address, wallet, setChecking)
       setReview({ note, q, s: 'quoted' })
     } catch (e) {
       fail(e)
@@ -182,10 +186,11 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
     if (Date.now() - q.at > FRESH_MS) return quote('Prices were refreshed. Check the new numbers, then approve.')
     const mine = ++attempt.current
     try {
+      setChecking(null)
       setReview({ q, s: 'signing' })
       flying.current++
       onSigning(true)
-      await buyBasket(agreed ? { ...q, unwrapOk: true } : q, wallet, { onWindow: (w) => setReview((r) => (r.s === 'signing' ? { ...r, until: w.expiresAt } : r)) })
+      await buyBasket(agreed ? { ...q, unwrapOk: true } : q, wallet, { onLeg: setChecking, onWindow: (w) => setReview((r) => (r.s === 'signing' ? { ...r, until: w.expiresAt } : r)) })
       if (mine === attempt.current) setReview({ s: 'idle' })
     } catch (e) {
       if (mine !== attempt.current) return
@@ -312,7 +317,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
       )}
 
       {review.s === 'quoted' && review.note ? <Notice title={review.note} tone="ink" /> : null}
-      {review.s === 'signing' ? <WindowNotice noun="purchase" until={review.until} /> : null}
+      {review.s === 'signing' && (review.until || !checking) ? <WindowNotice noun="purchase" until={review.until} /> : null}
       {review.s === 'error' ? (
         <View style={{ gap: 8 }}>
           <Notice title={review.title} tone="bad">{review.message}</Notice>
@@ -341,17 +346,18 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
           busy={review.s === 'signing'}
           disabled={damaged || quoted.balances.usdcMicros < quoted.budgetMicros || quoted.balances.lamports < quoted.cost.totalLamports || (quoted.cost.unwrapsLamports > 0 && !agreed) || sellHeld(quoted.mode, sellAgreed)}
           hint="Opens your wallet to approve the purchase"
-          label={review.s === 'signing' ? 'Waiting for your wallet' : quoted.approvals > 1 ? `Approve in ${quoted.approvals} steps` : 'Approve and buy'}
+          label={review.s === 'signing' ? (review.until ? 'Waiting for your wallet' : checkLabel(checking, 'Waiting for your wallet')) : quoted.approvals > 1 ? `Approve in ${quoted.approvals} steps` : 'Approve and buy'}
           onPress={() => void approve(quoted)}
         />
       ) : (
         <InkButton
           busy={review.s === 'quoting' || (offline && preview.isFetching)}
           disabled={damaged || (!offline && (!preview.data || preview.data.plan.legs.length + (preview.data.plan.indexMicros ? 1 : 0) === 0))}
-          label={review.s === 'quoting' ? 'Checking every leg' : offline ? 'Try pricing again' : !preview.data ? 'Pricing every company' : wallet.account ? 'Review and approve' : 'Connect wallet to review'}
+          label={review.s === 'quoting' ? checkLabel(checking, 'Checking every leg') : offline ? 'Try pricing again' : !preview.data ? 'Pricing every company' : wallet.account ? 'Review and approve' : 'Connect wallet to review'}
           onPress={() => (offline ? void preview.refetch() : void quote())}
         />
       )}
+      {review.s === 'quoting' || (review.s === 'signing' && !review.until) ? <CheckProgress at={checking} /> : null}
       {reviewing ? <LineButton disabled={review.s === 'signing'} label="Back to the basket" onPress={() => setReview({ s: 'idle' })} /> : null}
       {!closed && !reviewing ? <LineButton label="Skip this week" onPress={() => skipWeek(week)} /> : null}
       {words.footer(recorded, dayLabel(basketOpensAt(now))) ? <Mono style={{ color: p.mute, fontSize: 12, lineHeight: 17 }}>{words.footer(recorded, dayLabel(basketOpensAt(now)))}</Mono> : null}

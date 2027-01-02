@@ -12,6 +12,8 @@ import { dayLabel, toCents, usdc } from '@/features/basket/ui/money'
 import { Label, Leader, Mono, Receipt, Serif, Stamp, usePaper, type Tone } from '@/features/basket/ui/paper'
 import { legShares, sharesText, solscanUrl } from '@/features/basket/ui/legs'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
+import { CheckProgress } from '@/features/basket/ui/check-progress'
+import { UpdateNeeded, useUpdateNeeded } from '@/features/basket/ui/update-needed'
 import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
 import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
@@ -82,6 +84,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
   const [agreed, setAgreed] = useUnwrapAgreed(quoted)
   const [now] = useState(() => Date.now())
   const closed = marketClosed(now)
+  const update = useUpdateNeeded()
 
   const ref = useQuery({
     enabled: !!owner,
@@ -165,7 +168,9 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
         </Notice>
       ) : null}
 
-      {!owner ? (
+      {update && review.s !== 'signing' ? (
+        <UpdateNeeded place="sale" />
+      ) : !owner ? (
         <InkButton label="Connect wallet" onPress={() => void wallet.connect().catch((e) => setReview({ message: formatError(e), s: 'error' }))} />
       ) : holding.isError && !h ? (
         <View style={{ gap: 8 }}>
@@ -283,6 +288,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
               onPress={() => void quote()}
             />
           )}
+          {review.s === 'quoting' || (review.s === 'signing' && !review.until) ? <CheckProgress at={null} /> : null}
           {reviewing ? <LineButton disabled={review.s === 'signing'} label="Back" onPress={() => setReview({ s: 'idle' })} /> : null}
         </View>
       )}

@@ -1,6 +1,7 @@
 // Test harness for the basket money path. Everything here is a test double: a module loader that maps the app's
 // aliases and swaps react-native-mmkv for an in-memory disk, a virtual clock, a fake network (Jupiter, the Stockpile API and
 // Solana JSON-RPC all go through the real code paths over a fetch double), and a wallet that signs with a real key.
+import { Buffer } from 'node:buffer'
 import fs from 'node:fs'
 import { registerHooks } from 'node:module'
 import path from 'node:path'

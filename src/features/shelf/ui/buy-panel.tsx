@@ -16,6 +16,8 @@ import { Label, Leader, Mono, Receipt, Serif, usePaper } from '@/features/basket
 import { buyProblem, needsNewQuote } from '@/features/basket/ui/problems'
 import { SellConsent } from '@/features/basket/ui/sell-consent'
 import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
+import { UpdateNeeded, useUpdateNeeded } from '@/features/basket/ui/update-needed'
+import { CheckProgress } from '@/features/basket/ui/check-progress'
 import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
 import { isFeeRise } from '@/features/basket/util/buy-basket'
@@ -73,6 +75,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
   // undefined while the SOL price is being checked, a reason when SOL is off, null when SOL can be offered.
   const [solOff, setSolOff] = useState<string | null | undefined>(undefined)
   const gate = useBuyGate()
+  const update = useUpdateNeeded()
   // Only a clear yes shows amounts and a review, and the answer that came with these prices counts too.
   const blocked = gate.state !== 'allowed' || !!liveAsset.buyRefusal
   useEffect(() => void resumeShelfBuys().catch(() => undefined), [])
@@ -170,6 +173,14 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
         {st.s === 'error' ? <Notice title={st.title} tone="bad">{st.message}</Notice> : null}
       </View>
     )
+  if (update && !live)
+    return (
+      <View style={{ gap: 12 }}>
+        {bought}
+        {alerts}
+        <UpdateNeeded place="stock" />
+      </View>
+    )
   const shares = (outAmount: string) => sharesFromRaw(rawUiAmount(outAmount, issuer.decimals ?? 0), issuer.multiplier)
 
   const q = quote
@@ -243,6 +254,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
           onPress={() => void review()}
         />
       )}
+      {st.s === 'quoting' ? <CheckProgress at={null} /> : null}
       {st.s === 'quoted' ? <LineButton label="Back" onPress={() => setSt({ s: 'idle' })} /> : null}
       <Mono style={{ color: p.mute, fontSize: 12, lineHeight: 17 }}>
         Routed by Jupiter and approved in your wallet. A tokenized stock follows the company&apos;s share price, can lose value and may not carry voting rights. Not sold to residents of the US, India, the UK, Canada, Australia or other restricted countries.

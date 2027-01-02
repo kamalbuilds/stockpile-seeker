@@ -53,7 +53,6 @@ import {
   checkGroundTruth,
   routeMintsOf,
   SimulationFailed,
-  SWAP_SLIPPAGE_BPS,
   SwapVerifyError,
   USDC,
   verifyBuySwap,
@@ -116,7 +115,6 @@ export function assertUnwrapAgreed(
     )
 }
 
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const dollars = (micros: number) => '$' + (micros / 1e6).toFixed(2)
 
