@@ -41,4 +41,8 @@ export const jupiter = (quotes) => (m) => {
 }
 
 export const RPC = /api\.mainnet-beta\.solana\.com|SOLANA_RPC/
-export const JUP = /lite-api\.jup\.ag\/swap\/v1\/quote\?inputMint=(\w+)&outputMint=(\w+)&amount=(\d+)/
+export const JUP = /\/\/api\.jup\.ag\/swap\/v1\/quote\?inputMint=(\w+)&outputMint=(\w+)&amount=(\d+)/
+
+// Jupiter's price answer: every mint asked for is priced, except the ones named in none.
+export const PRICES = /\/\/api\.jup\.ag\/price\/v3\?ids=([\w,]+)/
+export const jupiterPrice = (none = []) => (m) => Object.fromEntries(m[1].split(',').filter((x) => !none.includes(x)).map((x) => [x, { usdPrice: 1 }]))

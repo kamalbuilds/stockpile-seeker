@@ -1,5 +1,5 @@
 import { catalog } from './match.js'
-import { getIssuers } from './asset.js'
+import { getIssuers, solReference } from './asset.js'
 import { quote, sell } from './jupiter.js'
 
 // CoinGecko RWA id of SPDR S&P 500 ETF Trust. Its Solana tokens come from CoinGecko's own token list, never a hardcoded mint.
@@ -43,9 +43,10 @@ export function parseBasket({ ids, micros: amounts, index } = {}) {
   return { ids: idList, micros: legMicros, index: indexMicros }
 }
 
-// One Jupiter quote per candidate issuer at the leg's own dollar size. Buyable only at or under 1% impact. Never substitutes silently:
-// the leg names the issuer and mint it would buy, or says why it cannot.
-async function quoteLeg(id, amount, allows) {
+// The leg names the issuer and mint it would buy, or says why it cannot. Never substitutes silently.
+// The app builds the swap itself and holds it to 1% impact, 5% around the reference and a 2% way back, so for it this service only picks the token: the allowed issuer with the deepest pools.
+// v1: a version before 0.5.0 leaves those three checks to this service, with one Jupiter quote per candidate issuer at the leg's own dollar size.
+async function quoteLeg(id, amount, allows, v1) {
   const leg = { id, name: catalog[id]?.name ?? null, symbol: catalog[id]?.symbol.toUpperCase() ?? null, image: null, issuer: null, mint: null, decimals: null, multiplier: null, price: null, micros: amount, buyable: false, priceImpactPct: null, roundTripPct: null, reference: null, referenceSource: null, referenceAt: null, reason: null }
   const fail = (reason) => ({ ...leg, reason })
   if (id !== INDEX_ID && !catalog[id].onSolana) return fail('No Solana token for this company')
@@ -67,6 +68,11 @@ async function quoteLeg(id, amount, allows) {
     return fail(
       asset.issuers.length ? 'Share multiplier could not be read, so no price is shown' : 'No Solana token for this company',
     )
+  }
+  if (!v1) {
+    if (!asset.reference) return fail('No reference price to check this purchase against')
+    const [{ issuer, mint, decimals, multiplier, price }] = usable
+    return { ...leg, issuer, mint, decimals, multiplier, price: price ?? asset.reference, buyable: true }
   }
   const quoted = await Promise.all(
     usable.map(async (i) => {
@@ -115,10 +121,11 @@ async function quoteLeg(id, amount, allows) {
   }
 }
 
-export async function getBasket({ ids, micros: amounts, index }, allows) {
-  const [legs, idx] = await Promise.all([
-    Promise.all(ids.map((id, k) => quoteLeg(id, amounts[k], allows))),
-    index === null ? null : quoteLeg(INDEX_ID, index, allows),
+export async function getBasket({ ids, micros: amounts, index }, allows, v1 = false) {
+  const [legs, idx, sol] = await Promise.all([
+    Promise.all(ids.map((id, k) => quoteLeg(id, amounts[k], allows, v1))),
+    index === null ? null : quoteLeg(INDEX_ID, index, allows, v1),
+    v1 ? null : solReference(),
   ])
-  return idx ? { legs, index: idx } : { legs }
+  return { legs, ...(idx && { index: idx }), ...(!v1 && { solReference: sol }) }
 }

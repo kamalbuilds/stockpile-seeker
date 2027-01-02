@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { getAsset } from '../lib/asset.js'
 import { buyer } from '../lib/countries.js'
-import { JUP, RPC, jupiter, mint, rpc, stubFetch } from './_stub.mjs'
+import { PRICES, RPC, jupiterPrice, mint, rpc, stubFetch } from './_stub.mjs'
 
 let stub
 const realNow = Date.now
@@ -32,7 +32,7 @@ const routes = (id, x, o, accounts, price = 64.46) => [
   })],
   [new RegExp('/rwas/' + id + '/market_chart'), () => ({ tokenized_prices: [] })],
   [/onchain\/networks\/solana\/tokens\/multi\//, () => ({ data: [row(x, 646.31, 60000), row(o, 300.1, 60000)] })],
-  [JUP, jupiter({ [x]: { out: '771569', impact: '0.0006' } })],
+  [PRICES, jupiterPrice([o])],
 ]
 
 test('issuer prices are per share and a stale unroutable pool carries no premium', async () => {
@@ -49,6 +49,49 @@ test('issuer prices are per share and a stale unroutable pool carries no premium
   assert.ok(Math.abs(o.price - 30.01) < 1e-9)
   assert.equal(o.routable, false)
   assert.equal(o.premiumPct, null, 'no route, no premium')
+})
+
+test('Jupiter busy or down is not "no route": a pool near the reference stays, one far from it goes, and the next answer decides', async () => {
+  for (const [id, answer] of [['mcdonald-s', { status: 429, body: {} }], ['costco', { status: 500, body: {} }]]) {
+    later()
+    const [x, o] = ['Xbusy' + id.slice(0, 3), 'Obusy' + id.slice(0, 3)]
+    const base = routes(id, x, o, { [x]: mint(8, SPLIT), [o]: mint(9, SPLIT) })
+    stub = stubFetch([[PRICES, () => answer], ...base])
+    const busy = await getAsset(id, KE)
+    assert.deepEqual(busy.issuers.map((i) => [i.mint, i.routable]), [[x, true], [o, false]], id)
+    assert.equal(busy.best, x)
+    stub.restore()
+    stub = stubFetch([[PRICES, jupiterPrice([x, o])], ...base])
+    const said = await getAsset(id, KE)
+    assert.ok(said.issuers.every((i) => !i.routable), 'a clear answer is used at once')
+    stub.restore()
+  }
+})
+
+test('one Jupiter call covers every issuer, repeats nothing for 30 seconds, and sends the key only to Jupiter', async () => {
+  later()
+  process.env.JUPITER_API_KEY = 'test-key'
+  try {
+    stub = stubFetch(routes('coca-cola', 'Xko', 'Oko', { Xko: mint(8, SPLIT), Oko: mint(9, SPLIT) }))
+    await getAsset('coca-cola', KE)
+    await getAsset('coca-cola', KE)
+    const asked = stub.calls.filter((c) => c.url.includes('jup.ag'))
+    assert.deepEqual(asked.map((c) => new URL(c.url).search), ['?ids=Xko,Oko'])
+    assert.equal(asked[0].init.headers['x-api-key'], 'test-key')
+    assert.ok(stub.calls.every((c) => c.url.includes('jup.ag') || !JSON.stringify(c.init ?? {}).includes('test-key')))
+  } finally {
+    delete process.env.JUPITER_API_KEY
+  }
+})
+
+test('a version that can no longer trade keeps every price and is offered nothing to buy', async () => {
+  later()
+  stub = stubFetch(routes('visa', 'Xv', 'Ov', { Xv: mint(8, SPLIT), Ov: mint(9, SPLIT) }))
+  const now = await getAsset('visa', KE)
+  const old = await getAsset('visa', KE, true)
+  assert.equal(now.best, 'Xv')
+  assert.equal(old.best, null)
+  assert.deepEqual(old.issuers, now.issuers)
 })
 
 test('an unreadable multiplier gives null price and premium, not the raw price', async () => {

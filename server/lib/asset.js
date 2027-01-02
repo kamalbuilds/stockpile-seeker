@@ -1,18 +1,18 @@
 import { cg } from './cg.js'
-import { quote } from './jupiter.js'
+import { jupiterPrices } from './jupiter.js'
 import { getMintConfigs, multiplierAt, perShare } from './multiplier.js'
 import { catalog } from './match.js'
 import { lastCloseMs, sessionAt } from './session.js'
 
 const MIN_LIQUIDITY_USD = 25_000
-const PROBE_MICROS = 5_000_000
+const MAX_UNKNOWN_GAP_PCT = 5
 
 // A reference price is a positive finite number per share. Anything else is no reference.
 const positive = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null)
 
 // SOL in USD from CoinGecko's own price, with CoinGecko's update time. Never a Jupiter quote: the SOL spent on a buy is checked against it.
 // A failed or unusable answer is null and never fails the asset.
-async function solReference() {
+export async function solReference() {
   const s = (await cg('/simple/price?ids=solana&vs_currencies=usd&include_last_updated_at=true', 30_000).catch(() => null))?.solana
   const price = positive(s?.usd)
   const at = positive(s?.last_updated_at)
@@ -66,27 +66,25 @@ export async function getIssuers(id) {
     })
     .sort((a, b) => b.liquidityUsd - a.liquidityUsd)
 
-  await Promise.all(
-    issuers
-      .filter((i) => i.price && i.liquidityUsd >= MIN_LIQUIDITY_USD)
-      .map(async (i) => {
-        const q = await quote(i.mint, PROBE_MICROS)
-        i.routable = q.routable
-        i.priceImpactPct = q.priceImpactPct
-        // A price with no live route is a stale pool, so it carries no premium.
-        if (q.routable && reference) i.premiumPct = ((i.price - reference) / reference) * 100
-      }),
-  )
+  // A pool deep enough on CoinGecko that Jupiter does not price is a stale pool: no route and no premium.
+  // When Jupiter says nothing the pool stands only near the reference: the app still builds and proves the swap itself before it offers one.
+  const deep = issuers.filter((i) => i.price && i.liquidityUsd >= MIN_LIQUIDITY_USD)
+  const live = deep.length ? await jupiterPrices(deep.map((i) => i.mint)) : new Map()
+  for (const i of deep) {
+    i.routable = live.get(i.mint) ?? (reference !== null && Math.abs(i.price / reference - 1) * 100 <= MAX_UNKNOWN_GAP_PCT)
+    if (i.routable && reference) i.premiumPct = ((i.price - reference) / reference) * 100
+  }
   return { d, md, reference, referenceAt, issuers }
 }
 
 // buyer comes from countries.js: an issuer it does not allow is shown with its price and never offered for buying.
-export async function getAsset(id, buyer) {
+// old: this version of the app can no longer trade, so it is offered nothing and keeps its prices.
+export async function getAsset(id, buyer, old = false) {
   const [{ d, md, reference, issuers }, solRef] = await Promise.all([getIssuers(id), solReference()])
   for (const i of issuers) i.buy = buyer.allows(i.issuer)
   // best is the only issuer an app offers to buy, installed v0.3.0 included: with none allowed it offers nothing.
   const liquid = issuers.filter((i) => i.routable && i.buy)
-  const best = liquid.length ? liquid.reduce((a, b) => (b.price < a.price ? b : a)) : null
+  const best = liquid.length && !old ? liquid.reduce((a, b) => (b.price < a.price ? b : a)) : null
 
   let chart = []
   let close = null

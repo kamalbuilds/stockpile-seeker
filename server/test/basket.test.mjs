@@ -80,7 +80,7 @@ function routes({ netflixImpact, spyxImpact, offOut = '1240000', extra = {} }) {
 
 test('getBasket prices a leg per share from the live quote and the multiplier', async () => {
   stub = stubFetch(routes({ netflixImpact: '0.0006', spyxImpact: '0.00006' }))
-  const { legs, index } = await getBasket({ ids: ['netflix', 'unilever'], micros: [5000000, 2000000], index: 5000000 }, KE.allows)
+  const { legs, index } = await getBasket({ ids: ['netflix', 'unilever'], micros: [5000000, 2000000], index: 5000000 }, KE.allows, true)
   const [nflx, uni] = legs
   assert.equal(nflx.buyable, true)
   assert.equal(nflx.mint, X)
@@ -110,18 +110,18 @@ test('a thin pool is buyable on a clean quote, an off-reference quote is not', a
     [/onchain\/networks\/solana\/tokens\/multi\/(.+)$/, (m) => ({ data: m[1].split(',').map((a) => row(a, 646.31, 4000)) })],
     ...r,
   ])
-  const thin = await getBasket({ ids: ['netflix'], micros: [5000000], index: null }, KE.allows)
+  const thin = await getBasket({ ids: ['netflix'], micros: [5000000], index: null }, KE.allows, true)
   assert.equal(thin.legs[0].buyable, true, 'liquidity floor is not a buy rule, the quote is')
   stub.restore()
   stub = stubFetch(routes({ netflixImpact: '0.0004', spyxImpact: '0.00006' }))
-  const off = await getBasket({ ids: ['netflix'], micros: [4000000], index: null }, KE.allows)
+  const off = await getBasket({ ids: ['netflix'], micros: [4000000], index: null }, KE.allows, true)
   assert.equal(off.legs[0].buyable, false)
   assert.match(off.legs[0].reason, /away from the reference price/)
 })
 
 test('a leg over 1% impact is shown but not buyable, never substituted', async () => {
   stub = stubFetch(routes({ netflixImpact: '0.02', spyxImpact: '0.00006' }))
-  const { legs } = await getBasket({ ids: ['netflix'], micros: [3000000], index: null }, KE.allows)
+  const { legs } = await getBasket({ ids: ['netflix'], micros: [3000000], index: null }, KE.allows, true)
   assert.equal(legs[0].buyable, false)
   assert.equal(legs[0].mint, X)
   assert.equal(legs[0].priceImpactPct, 2)
@@ -136,7 +136,7 @@ test('a leg with no reference price is not buyable, the stale-pool guard cannot 
     [/onchain\/networks\/solana\/tokens\/multi\//, () => ({ data: [row(A, 341.5, 900000)] })],
     [JUP, jupiter({ [A]: { out: '1464128', impact: '0.0001' } })],
   ])
-  const { legs } = await getBasket({ ids: ['apple'], micros: [5000000], index: null }, KE.allows)
+  const { legs } = await getBasket({ ids: ['apple'], micros: [5000000], index: null }, KE.allows, true)
   assert.equal(legs[0].mint, A)
   assert.equal(legs[0].buyable, false)
   assert.match(legs[0].reason, /No reference price/)
@@ -159,7 +159,7 @@ test('the sell side is quoted once, for the picked issuer only, and the leg carr
       },
     }),
   )
-  const { legs, index } = await getBasket({ ids: ['netflix'], micros: [9000000], index: 9000000 }, KE.allows)
+  const { legs, index } = await getBasket({ ids: ['netflix'], micros: [9000000], index: 9000000 }, KE.allows, true)
   assert.equal(legs[0].buyable, true)
   assert.ok(Math.abs(legs[0].roundTripPct - (50000 / 9000000) * 100) < 1e-9)
   assert.ok(Math.abs(index.roundTripPct - 0.2) < 1e-9)
@@ -179,19 +179,19 @@ test('a round trip loss over 2% is not buyable, exactly 2% is', async () => {
       },
     }),
   )
-  const lossy = (await getBasket({ ids: ['netflix'], micros: [6000000], index: null }, KE.allows)).legs[0]
+  const lossy = (await getBasket({ ids: ['netflix'], micros: [6000000], index: null }, KE.allows, true)).legs[0]
   assert.equal(lossy.buyable, false)
   assert.ok(Math.abs(lossy.roundTripPct - (200000 / 6000000) * 100) < 1e-9)
   assert.match(lossy.reason, /Selling back loses 3\.3%, over 2%/)
   assert.equal(lossy.mint, X, 'the leg still names what it would have bought')
-  const edge = (await getBasket({ ids: ['netflix'], micros: [8000000], index: null }, KE.allows)).legs[0]
+  const edge = (await getBasket({ ids: ['netflix'], micros: [8000000], index: null }, KE.allows, true)).legs[0]
   assert.equal(edge.roundTripPct, 2)
   assert.equal(edge.buyable, true)
 })
 
 test('no sell quote means not buyable, with the reason', async () => {
   stub = stubFetch(routes({ netflixImpact: '0.0004', spyxImpact: '0.00006', extra: { [X + ':7000000']: { out: '1080000', impact: '0.0004' } } }))
-  const leg = (await getBasket({ ids: ['netflix'], micros: [7000000], index: null }, KE.allows)).legs[0]
+  const leg = (await getBasket({ ids: ['netflix'], micros: [7000000], index: null }, KE.allows, true)).legs[0]
   assert.equal(leg.buyable, false)
   assert.equal(leg.roundTripPct, null)
   assert.match(leg.reason, /No sell quote/)
@@ -199,7 +199,7 @@ test('no sell quote means not buyable, with the reason', async () => {
 
 test('an unbuyable leg is not sold back, and every leg keeps the roundTripPct field', async () => {
   stub = stubFetch(routes({ netflixImpact: '0.02', spyxImpact: '0.00006' }))
-  const leg = (await getBasket({ ids: ['netflix', 'unilever'], micros: [3000000, 2000000], index: null }, KE.allows)).legs
+  const leg = (await getBasket({ ids: ['netflix', 'unilever'], micros: [3000000, 2000000], index: null }, KE.allows, true)).legs
   assert.deepEqual(sellCalls(stub), [])
   for (const l of leg) assert.ok(Object.hasOwn(l, 'roundTripPct') && l.roundTripPct === null)
 })
