@@ -24,8 +24,10 @@ const paths = values.file ? readFileSync(values.file, 'utf8').split('\n').filter
 const f = funnel(paths, values.today ?? new Date().toISOString().slice(0, 10))
 const repeat = (r) => (r.rate === null ? 'no closed week yet' : `${r.bought} of ${r.eligible} (${Math.round(r.rate * 100)}%)`) + `, ${r.open} still open`
 
-console.log(`Installs                  ${f.installs}
-First open                ${f.firstOpen}
+console.log(`Only people who agreed to be counted. This is not the number of installs.
+Steps count from the moment a person agreed. Anyone who switched counts off is no longer here.
+
+Agreed, with a step sent  ${f.agreed}
 First scan                ${f.firstScan}
 First basket reviewed     ${f.basketReviewed}
 First basket bought       ${f.basketBought}

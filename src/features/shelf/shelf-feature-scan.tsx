@@ -61,13 +61,14 @@ export function ShelfFeatureScan() {
     ),
   )
 
-  async function resolve(code: string) {
+  async function resolve(code: string, camera = false) {
     if (lastCode.current === code && scan.status !== 'error') return
     lastCode.current = code
     setScan({ status: 'loading', code })
     try {
       const result = await shelfApi.lookup(code)
       setScan({ status: 'done', result })
+      if (camera) track('first_scan')
     } catch (e) {
       setScan({ status: 'error', message: formatError(e) })
     }
@@ -94,9 +95,7 @@ export function ShelfFeatureScan() {
 
   function onBarcode(e: BarcodeScanningResult) {
     const code = e.data.replace(/\D/g, '')
-    if (code.length < 8 || code.length > 14) return
-    track('first_scan')
-    void resolve(code)
+    if (code.length >= 8 && code.length <= 14) void resolve(code, true)
   }
 
   return (

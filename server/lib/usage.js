@@ -1,5 +1,5 @@
 // What the usage endpoint accepts, and the funnel read back from what it stored. A record is only a pathname: usage/<random install id>/<event>[.<basket week>].
-export const EVENTS = ['first_open', 'first_scan', 'basket_reviewed', 'basket_bought', 'share_tapped', 'link_opened']
+export const EVENTS = ['first_scan', 'basket_reviewed', 'basket_bought', 'share_tapped', 'link_opened']
 export const PREFIX = 'usage/'
 const ID = /^[0-9a-f]{32}$/
 const DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -7,6 +7,13 @@ const FIRST_WEEK = '2026-12-04'
 const DAY_MS = 86_400_000
 
 export const addDays = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * DAY_MS).toISOString().slice(0, 10)
+
+// Everything one install has stored sits under this, and nothing of any other: the id is whole and closed by a slash.
+export function installPrefix(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
+  const { id, ...rest } = body
+  return !Object.keys(rest).length && typeof id === 'string' && ID.test(id) ? `${PREFIX}${id}/` : null
+}
 
 // Returns the pathname to store, or null. Any field beyond id, event and week is refused, so nothing else can be recorded by mistake.
 export function recordPath(body, today) {
@@ -39,6 +46,7 @@ export function limiter({ perKey = 20, total = 200, windowMs = 60_000 } = {}) {
   }
 }
 
+// Only people who said yes are ever recorded, and switching off deletes them, so none of this is a count of installs.
 // The second and third Friday are the basket weeks 7 and 14 days after the first one bought. A Friday counts towards a rate only once its basket has closed, a week after it opens.
 export function funnel(pathnames, today) {
   const installs = new Map()
@@ -69,8 +77,7 @@ export function funnel(pathnames, today) {
     return { bought, eligible, open, rate: eligible ? bought / eligible : null }
   }
   return {
-    installs: installs.size,
-    firstOpen: did('first_open'),
+    agreed: installs.size,
     firstScan: did('first_scan'),
     basketReviewed: did('basket_reviewed'),
     basketBought: buyers.length,

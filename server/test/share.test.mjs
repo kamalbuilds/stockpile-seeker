@@ -36,7 +36,8 @@ test('App Links: the site vouches for the app package and its release certificat
   const [link] = JSON.parse(readFileSync(new URL('../public/.well-known/assetlinks.json', import.meta.url)))
   const app = JSON.parse(readFileSync(new URL('../../app.json', import.meta.url))).expo.android
   assert.equal(link.target.package_name, app.package)
-  assert.equal(link.target.sha256_cert_fingerprints[0].replaceAll(':', '').toLowerCase(), '1b7b0f442ce8be224874752d762e707a2c9fe92b2035a5c80e4c48e13a283820')
+  // The private release key, and only it: the debug key is public, so an app signed with it must never be able to claim the link.
+  assert.deepEqual(link.target.sha256_cert_fingerprints.map((f) => f.replaceAll(':', '').toLowerCase()), ['1b7b0f442ce8be224874752d762e707a2c9fe92b2035a5c80e4c48e13a283820'])
   assert.deepEqual(app.intentFilters[0].data, [{ scheme: 'https', host: 'shelf-api-rose.vercel.app', path: '/s' }])
   assert.equal(app.intentFilters[0].autoVerify, true)
 })
