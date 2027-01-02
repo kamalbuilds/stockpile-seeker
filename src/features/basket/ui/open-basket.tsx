@@ -48,8 +48,8 @@ type Review =
   | { s: 'signing'; q: QuotedBasket; until?: number }
   | { s: 'error'; title: string; message: string; again: boolean }
 
-// An approved quote older than this is rebuilt before the wallet is asked: the buy step refuses anything older than two minutes.
-const FRESH_MS = 100_000
+// An approved quote older than this is rebuilt before the wallet is asked: the buy step refuses anything older than two minutes, and proving five swaps again takes about fifteen seconds on the public node.
+const FRESH_MS = 85_000
 
 // Pre-wallet look at the basket: the server prices each leg and says why a leg cannot be bought. A leg that cannot is dropped and the budget re-split.
 async function previewPlan(plan: BasketPlan, country: string | null) {

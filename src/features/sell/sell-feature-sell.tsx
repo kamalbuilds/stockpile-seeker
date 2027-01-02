@@ -229,7 +229,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
               {q.rentLamports > 0 ? (
                 <Leader
                   label="Account rent"
-                  sub={`${q.solUsdMicros === null ? '' : solText(q.rentLamports) + ', '}a one-time network cost to open ${q.newAccounts} new USDC account in your wallet. Stockpile does not return it`}
+                  sub={`${q.solUsdMicros === null ? '' : solText(q.rentLamports) + ', '}a one-time network cost to open ${q.newAccounts} new account${q.newAccounts > 1 ? 's' : ''} in your wallet, for USDC or for a token the sale passes through. Stockpile does not return it`}
                   value={q.solUsdMicros === null ? solText(q.rentLamports) : usdc(lamportsUsd(q.rentLamports, q.solUsdMicros))}
                 />
               ) : null}

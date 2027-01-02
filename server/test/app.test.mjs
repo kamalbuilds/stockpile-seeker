@@ -244,6 +244,7 @@ test('functions: at most ten here, so that the two of the sharing pull request s
   const { rewrites } = JSON.parse(readFileSync(new URL('vercel.json', here), 'utf8'))
   const names = /^\/api\/:list\(([a-z|]+)\)$/.exec(rewrites[0].source)[1].split('|')
   assert.deepEqual(rewrites, [{ source: `/api/:list(${names.join('|')})`, destination: '/api/lists?list=:list' }])
+  assert.deepEqual(names, ['app', 'catalog', 'mints', 'search'], 'installed apps call these')
   assert.ok(names.every((name) => !files.includes(name + '.js')), 'a file of the same name would win over the rewrite')
   stub = stubFetch([[/\/rwas\//, () => ({ tokens: [{ platforms: { solana: A } }] })]])
   const keys = { app: 'jupiter', catalog: 'companies', mints: 'mints', search: 'results' }

@@ -1,7 +1,7 @@
 // Proves the flow tests can fail. Each mutation breaks one source line in memory (see BASKET_MUTATION in harness.mjs), runs the flow tests
 // and requires the named tests to go red. Nothing on disk is touched. Run: node src/features/basket/test/mutate.mjs [name-filter]
 import { spawnSync } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
+import { globSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -11,6 +11,10 @@ const repo = path.resolve(here, '../../../..')
 const FILES = globalThis.process.env.MUTATE_FILES?.split(',') ?? [
   'src/features/basket/test/buy-*.test.mjs',
   'src/features/basket/test/jupiter-v2.test.mjs',
+  'src/features/basket/test/live-shape.test.mjs',
+  'src/features/basket/test/quote-age.test.mjs',
+  'src/features/basket/ui/*.test.mjs',
+  'src/features/shelf/util/known-mint.test.mjs',
   'src/features/basket/test/single-buy-checks.test.mjs',
   'src/features/basket/test/attack-round3.test.mjs',
   'src/features/basket/test/attack-round4.test.mjs',
@@ -260,7 +264,7 @@ const MUTATIONS = [
   {"name": "v2: the service names any version", "file": "data-access/app-config.ts", "from": "api >= MIN_API && api <= MAX_API", "to": "true", "red": ["only pick a listed host"]},
   {"name": "v2: the saved answer is believed as it is", "file": "data-access/app-config.ts", "from": "return readConfig({ jupiter: JSON.parse(storage.getString(KEY) ?? 'null') })", "to": "const s = JSON.parse(storage.getString(KEY) ?? 'null')\n    return s?.host ? { jupiter: `https://${s.host}/swap/v${s.version}`, minVersion: null } : BUILT_IN", "red": ["a service that was taken over"]},
   {"name": "v2: the answer does not outlive the app", "file": "data-access/app-config.ts", "from": "else storage.set(KEY, JSON.stringify({ host, version }))", "to": "", "red": ["outlives the service"]},
-  {"name": "v2: the way back of a basket leg is not checked", "file": "util/buy-basket.ts", "from": ": await assertWayBack(spec.mint, q.outAmount, spec.micros, owner) }", "to": ": null }", "red": ["way back: what our service measured"]},
+  {"name": "v2: the way back of a basket leg is not checked", "file": "util/buy-basket.ts", "from": ": await assertWayBack(spec.mint, leg.outAmount, spec.micros, owner) }", "to": ": null }", "red": ["way back: what our service measured"]},
   {"name": "v2: a way back may cost 3%", "file": "util/buy-basket.ts", "from": "const MAX_ROUND_TRIP_PCT = 2\n", "to": "const MAX_ROUND_TRIP_PCT = 3\n", "red": ["loses over 2% sold straight back"]},
   {"name": "v2: a single buy is not sold back", "file": "shelf/util/buy.ts", "from": "    await assertWayBack(base.outputMint, base.outAmount, usdMicros, owner ?? NO_WALLET_YET)\n", "to": "", "red": ["sold straight back is not offered"]},
   {"name": "v2: a retry review that aged on the way opens the wallet", "file": "util/buy-basket.ts", "from": "          if (quoteStale(quoted.at)) throw new BasketError('This review is out of date. Review the retry again.')", "to": "", "red": ["retry: a review that passes two minutes on the way"]},
@@ -306,15 +310,18 @@ const MUTATIONS = [
   {"name": "r13: a review says no least amount", "file": "ui/retry-review.tsx", "from": ", at least ${leastText(l.minShares)}", "to": "", "red": ["at least"]},
   {"name": "r13: the least amount is rounded up", "file": "ui/legs.ts", "from": "Math.floor(n * unit) / unit", "to": "Math.ceil(n * unit) / unit", "red": ["at least"]},
   {"name": "r13: every phone is reminded at the same minute", "file": "ui/reminder-plan.ts", "from": "REMINDER_HOUR, minute)", "to": "REMINDER_HOUR, 0)", "red": ["each phone has its own minute"]},
+  {"name": "r13: a basket leg that fails as it is built is not priced again", "file": "util/buy-basket.ts", "from": "if (e instanceof WouldFail) return once()", "to": "if (false) return once()", "red": ["priced once more, in a basket"]},
+  {"name": "r13: a sale that fails as it is built is not priced again", "file": "util/sell.ts", "from": "if (e instanceof SimulationFailed) return once(await price(rawIn))", "to": "if (false) return once(await price(rawIn))", "red": ["priced once more, in a basket"]},
+  {"name": "r13: a way back our service measured over the limit is accepted", "file": "util/buy-basket.ts", "from": "if (typeof trip === 'number' && trip > MAX_ROUND_TRIP_PCT) throw", "to": "if (false) throw", "red": ["way back: what our service measured"]},
 ]
 
-function run(mutation) {
+function run(mutation, files) {
   const env = { ...globalThis.process.env }
   if (mutation) env.BASKET_MUTATION = JSON.stringify(mutation)
-  const r = spawnSync('node', ['--import', HOOK, '--test', '--test-timeout=60000', '--test-reporter=tap', ...FILES], { cwd: repo, env, encoding: 'utf8', maxBuffer: 1 << 26 })
+  const r = spawnSync('node', ['--import', HOOK, '--test', '--test-timeout=120000', '--test-concurrency=2', '--test-reporter=tap', ...files], { cwd: repo, env, encoding: 'utf8', maxBuffer: 1 << 26 })
   const out = r.stdout + r.stderr
-  const red = new Set([...out.matchAll(/^not ok \d+ - (.+)$/gm)].map((m) => m[1].replace(/ # .*$/, '')))
-  return { red, out }
+  const names = (re) => new Set([...out.matchAll(re)].map((m) => m[1].replace(/ # .*$/, '')))
+  return { all: names(/^(?:not )?ok \d+ - (.+)$/gm), out, red: names(/^not ok \d+ - (.+)$/gm) }
 }
 
 if (globalThis.process.argv[2] === '--check') {
@@ -329,18 +336,23 @@ if (globalThis.process.argv[2] === '--check') {
   globalThis.process.exit(off ? 1 : 0)
 }
 const filter = globalThis.process.argv[2]
-const base = run(null)
-console.log('baseline: ' + base.red.size + ' red (known bugs and gaps)')
+// Once without a fault, file by file: what is red already, and which files hold the tests a fault must turn red. Each fault then runs only those files.
+const base = new Map(globSync(FILES, { cwd: repo }).map((file) => [file, run(null, [file])]))
+const known = new Set([...base.values()].flatMap((r) => [...r.red]))
+console.log('baseline: ' + known.size + ' red (known bugs and gaps), ' + base.size + ' files')
+const filesFor = (m) => [...base].filter(([, r]) => m.red.some((needle) => [...r.all].some((n) => n.includes(needle)))).map(([file]) => file)
 let bad = 0
 const [shard, shards] = (globalThis.process.env.MUTATE_SHARD ?? '0/1').split('/').map(Number)
 for (const m of MUTATIONS.filter((x) => x.file.endsWith(globalThis.process.env.MUTATE_ON ?? '')).filter((x, i) => (!filter || x.name.includes(filter)) && i % shards === shard)) {
-  const { red, out } = run(m)
+  const files = filesFor(m)
+  if (!files.length) { console.log('NO TEST  ' + m.name + '  -> no test is named like ' + m.red.join(' | ')); bad++; continue }
+  const { red, out } = run(m, files)
   if (/MUTATION-NO-MATCH/.test(out) || !out.includes('MUTATION-APPLIED')) {
     console.log('NOT APPLIED  ' + m.name)
     bad++
     continue
   }
-  const fresh = [...red].filter((n) => !base.red.has(n))
+  const fresh = [...red].filter((n) => !known.has(n))
   if (globalThis.process.env.MUTATE_NAMES) console.log(fresh.map((n) => '      ' + n.slice(0, 150)).join('\n'))
   if (!m.red.length || !fresh.length) { console.log('NO EXPECTATION  ' + m.name + '  -> ' + fresh.length + ' new red'); bad++; continue }
   const missed = m.red.filter((needle) => !fresh.some((n) => n.includes(needle)))

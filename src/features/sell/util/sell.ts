@@ -251,10 +251,16 @@ export async function quoteSale(owner: string, mint: string, ref: Reference, por
     }
   }
 
-  const q = sized?.inAmount === rawIn.toString() ? sized : await price(rawIn)
-  const routeMints = routeMintsOf(q)
-  const { txBase64 } = assemble(q, owner)
-  const prep = await prove(wantOf({ owner, mint, rawIn, outAmount: BigInt(q.outAmount), routeMints }, txBase64), rawIn)
+  const once = async (q: JupBuild) => {
+    const routeMints = routeMintsOf(q)
+    const { txBase64 } = assemble(q, owner)
+    return { prep: await prove(wantOf({ owner, mint, rawIn, outAmount: BigInt(q.outAmount), routeMints }, txBase64), rawIn), q, routeMints, txBase64 }
+  }
+  // One new quote settles most sales that fail within seconds of being built. Nothing has been shown yet.
+  const { prep, q, routeMints, txBase64 } = await once(sized?.inAmount === rawIn.toString() ? sized : await price(rawIn)).catch(async (e: unknown) => {
+    if (e instanceof SimulationFailed) return once(await price(rawIn))
+    throw e
+  })
   const impact = Number(q.priceImpactPct) * 100
   const shares = sharesFromRaw(rawUiAmount(rawIn, hold.decimals), hold.multiplier)
   const lamports = await solBalance(owner)

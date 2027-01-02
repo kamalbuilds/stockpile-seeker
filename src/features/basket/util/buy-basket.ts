@@ -229,6 +229,8 @@ async function jupBuild(inputMint: string, outputMint: string, amount: bigint, t
   return b
 }
 class NoRoute extends LegRefused {}
+// The network says this exact swap fails. The pool has moved on since it was built.
+class WouldFail extends LegRefused {}
 
 // The way out has to exist: selling what a purchase gets straight back to USDC may cost at most 2%.
 const MAX_ROUND_TRIP_PCT = 2
@@ -310,7 +312,7 @@ async function proveLeg(owner: string, leg: Leg): Promise<Prepared> {
   const expect = { owner, outMint: spec.mint, micros: spec.micros, outAmount, routeMints }
   const verified = await verifyBuySwap({ ...expect, txBase64, rpc: mainnetRpc })
   const truth = await checkGroundTruth({ ...expect, txBase64, rpc: mainnetRpc }, verified).catch((e: unknown) => {
-    throw e instanceof SimulationFailed ? new LegRefused(e.message) : e
+    throw e instanceof SimulationFailed ? new WouldFail(e.message) : e
   })
   return {
     at,
@@ -332,20 +334,26 @@ async function proveLeg(owner: string, leg: Leg): Promise<Prepared> {
 // Prices, builds and proves one buy for a review. trip is the way back our service measured at this size or a larger one; without it the app measures it.
 async function prepareLeg(owner: string, spec: LegSpec, reference: number | null | undefined, trip: number | null | undefined): Promise<Prepared> {
   assertKnown(spec)
-  const q = await jupBuild(USDC, spec.mint, BigInt(spec.micros), owner)
-  const at = Date.now()
-  const leg = await proveLeg(owner, {
-    ...spec,
-    at,
-    outAmount: q.outAmount,
-    priceImpactPct: Number(q.priceImpactPct) * 100,
-    reference,
-    roundTripPct: null,
-    routeMints: routeMintsOf(q),
-    txBase64: assemble(q, owner).txBase64,
-  })
   if (typeof trip === 'number' && trip > MAX_ROUND_TRIP_PCT) throw new LegRefused(lossy(trip))
-  return { ...leg, roundTripPct: typeof trip === 'number' && Number.isFinite(trip) ? trip : await assertWayBack(spec.mint, q.outAmount, spec.micros, owner) }
+  const once = async () => {
+    const q = await jupBuild(USDC, spec.mint, BigInt(spec.micros), owner)
+    return proveLeg(owner, {
+      ...spec,
+      at: Date.now(),
+      outAmount: q.outAmount,
+      priceImpactPct: Number(q.priceImpactPct) * 100,
+      reference,
+      roundTripPct: null,
+      routeMints: routeMintsOf(q),
+      txBase64: assemble(q, owner).txBase64,
+    })
+  }
+  // One new quote settles most swaps that fail within seconds of being built. Nothing has been shown yet.
+  const leg = await once().catch((e: unknown) => {
+    if (e instanceof WouldFail) return once()
+    throw e
+  })
+  return { ...leg, roundTripPct: typeof trip === 'number' && Number.isFinite(trip) ? trip : await assertWayBack(spec.mint, leg.outAmount, spec.micros, owner) }
 }
 
 function assertKnown(spec: LegSpec) {

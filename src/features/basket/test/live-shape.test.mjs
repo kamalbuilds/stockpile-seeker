@@ -225,3 +225,31 @@ test('token: the second token of a company is tried when the first fails a check
   assert.match((await quote(none)).dropped.find((d) => d.assetId === 'aapl').reason, /would move the price 2\.00%/)
   assert.deepEqual(diskOrders(), [])
 })
+
+// ---------- a pool that moved between the price and the proof ----------
+
+test('review: a swap that fails on chain as it is built is priced once more, in a basket, a retry and a sale, and never twice more', async () => {
+  const flaky = (ctx, id, times) => {
+    const cfg = ctx.world.cfg(id)
+    cfg.simErr = { InstructionError: [5, { Custom: 6023 }] }
+    ctx.world.onCall = (c) => {
+      if (c.name === 'build' && c.url.includes(MINT(id)) && times-- <= 0) cfg.simErr = null
+    }
+  }
+  const ctx = await setup({ worldTweaks: (w) => ((w.hold[w.mintOf('nvda')] = HELD), (w.cfg('aapl').fate = 'fail')) })
+  flaky(ctx, 'aapl', 1)
+  const q = await quote(ctx)
+  assert.deepEqual(q.dropped, [])
+  assert.equal(ctx.world.capture.quote.length, 4, 'three legs and one second try')
+  flaky(ctx, 'nvda', 1)
+  assert.ok((await sellOf(ctx, 'nvda')).minOut > 0n)
+  const res = await ctx.app.buy.buyBasket(q, ctx.wallet)
+  await ctx.app.orders.settleOrder(res.order.id)
+  flaky(ctx, 'aapl', 1)
+  assert.equal((await ctx.app.buy.quoteRetry(ctx.app.orders.getOrders()[0], ['aapl'], ctx.wallet)).legs.length, 1)
+  flaky(ctx, 'nvda', 2)
+  await assert.rejects(sellOf(ctx, 'nvda'), /would fail on chain right now/)
+  const other = await setup()
+  flaky(other, 'aapl', 2)
+  assert.match((await quote(other)).dropped.find((d) => d.assetId === 'aapl').reason, /would fail on chain right now/)
+})
