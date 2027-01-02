@@ -2,7 +2,7 @@
 
 **Your week, bought as stock tokens.**
 
-[Demo video](https://github.com/kamalbuilds/stockpile-seeker/releases/download/v0.2.0/stockpile-demo.mp4) · [Android APK](https://github.com/kamalbuilds/stockpile-seeker/releases/download/v0.4.0/stockpile-v0.4.0.apk)
+[Android APK](https://github.com/kamalbuilds/stockpile-seeker/releases/download/v0.4.0/stockpile-v0.4.0.apk)
 
 Stockpile is an Android app for Solana Seeker. It notes what you spent, and on Friday offers a small basket of tokenized stocks in those companies. You approve it in your own wallet.
 
@@ -13,16 +13,16 @@ A tokenized stock follows a company's share price. It is not a share and carries
 1. **You say what you pay for.** Set habits once, such as a weekly McDonald's or a monthly Netflix bill, add one-off buys, scan a barcode, or paste lines from a bank statement, which is read on the phone.
 2. **Friday splits your amount.** $5 unless you change it, from $1 to $100, across the companies you paid, in proportion to what you spent. Money with no listed company goes to an S&P 500 token, at most a fifth of the basket when companies are in it. At least $1 a line, five lines at most.
 3. **Each line is checked.** A price impact over 1%, a quote more than 5% from CoinGecko's price, or a round trip that loses more than 2% leaves a stock out. The app lists what it left out, why, and where the money went.
-4. **You approve.** The review shows every cost and links the issuer's legal documents. One approval covers the basket when your wallet can sign the purchases together, and the app says first if it needs more.
+4. **You approve.** The purchase review shows every cost and links the issuer's legal documents. One approval covers the basket when your wallet can sign the purchases together, and the app says first if it needs more.
 5. **The tokens are in your wallet.** Sell them back to USDC in the app if your wallet can sign without sending. If it cannot, the app says so before you buy.
 
-You can also scan a single product. The camera reads the barcode, a brand graph of 296 brand names and 76 companies finds the maker, and the company's page compares its Solana tokens by price, liquidity and a live Jupiter route. Scanned companies stay on your shelf.
+You can also scan a single product. The camera reads the barcode, a brand graph of 296 brand names and 76 companies finds the maker, and the company's page compares its Solana tokens by price, liquidity and a live Jupiter route. Open a scanned product's company and it stays on your shelf.
 
 Buying is offered only where the token issuers' published country rules and the app's own list allow it. The rules, their source links and the date they were read are in [`server/lib/countries.js`](server/lib/countries.js). The app does not block viewing or selling by country.
 
 ## Live on mainnet
 
-A $0.10 USDC buy of Coca-Cola, run through the same path the app uses (Stockpile API picks the issuer, Jupiter quotes and builds the swap, the wallet signs, Stockpile polls until confirmed), finalized on Solana mainnet:
+A $0.10 USDC buy of Coca-Cola, made by `scripts/proof-buy.mjs` with a local key (the Stockpile service picks the issuer, Jupiter quotes and builds the swap, the script signs and waits for confirmation), finalized on Solana mainnet:
 
 - Transaction: [62qwVFi5…GtfT](https://solscan.io/tx/62qwVFi5yWC62TnWL9ELNj6jpixfG7d4KEAG7nQuaEW2YpGW28kecqGYw2d174sGkUJKyQSvMT6GKVJdUtTtGfT)
 - Received: 0.00107017 KOx (xStocks) for 0.10 USDC

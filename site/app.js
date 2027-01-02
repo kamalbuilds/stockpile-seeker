@@ -35,7 +35,9 @@ const rows = spend.map((s) => {
   $('#rows').append(row)
   return (cents) => {
     const spent = `spent ${money(s.cents / 100)}`
-    note.textContent = s.id ? (s.cents && !cents ? `${spent}, under $1 of stock` : spent) : `${spent}, buys S&P 500`
+    note.textContent = s.id
+      ? s.cents && !cents ? `${spent}, under $1 of tokens` : spent
+      : s.cents && !cents ? `${spent}, no S&P 500 under $5` : `${spent}, buys S&P 500`
     stock.textContent = money(cents / 100)
   }
 })

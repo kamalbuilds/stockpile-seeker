@@ -16,7 +16,7 @@ Tell it your habits once, such as a weekly McDonald's or a monthly Netflix bill.
 
 You see each stock and its cost before anything happens, then approve the basket in your own wallet. One approval covers it when your wallet can sign the purchases together, and the app says first if it needs more. The tokens stay in your wallet, and you can sell them back to USDC in the app if your wallet can sign without sending. If it cannot, the app says so before you buy.
 
-Before your wallet opens, each purchase is quoted through Jupiter and checked against CoinGecko's price. A stock that fails a check is left out with the reason shown. Every review links the issuer's legal documents. Prices and company names by CoinGecko.
+Before your wallet opens, each purchase is quoted through Jupiter and checked against CoinGecko's price. A stock that fails a check is left out with the reason shown. Every purchase review links the issuer's legal documents. Prices and company names by CoinGecko.
 
 Tokenized stocks follow share prices. They are not shares, carry no shareholder rights and can lose value. Their issuers can freeze, pause or move tokens. The app never holds your money and adds no fee of its own. You need USDC for a basket and a little SOL for network costs, including about 5 cents for each stock new to your wallet, which the app does not return.
 
@@ -24,3 +24,10 @@ Offered outside restricted countries. Residents of the United States, the United
 
 ## What's new
 The weekly basket: record spending, review Friday's split and approve it in your wallet. Sell holdings back to USDC from a wallet that can sign without sending.
+
+## Portal fields the owner fills
+- Website: the home page of `site/` on the domain the owner chooses, once deployed
+- Terms of use: that address followed by `/terms`
+- Privacy policy: that address followed by `/privacy`
+- Support email: an address the owner reads
+- Contact email: an address the owner reads

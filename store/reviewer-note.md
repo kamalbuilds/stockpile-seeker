@@ -21,4 +21,4 @@ The same applies from every blocked country, including the United Kingdom, Canad
 5. Finish setup. The basket prices each stock through our server and Jupiter, and lists any stock it leaves out with the reason.
 6. Stop there. "Connect wallet to review" is the first step that involves a wallet, and nothing can leave a wallet without your approval in it.
 
-No login or test account exists. Terms and privacy policy are linked on the listing.
+No login or test account exists. The terms of use and privacy policy are in the link fields of the listing.
