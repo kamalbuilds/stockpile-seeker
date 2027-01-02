@@ -14,7 +14,7 @@ const WSOL = 'So11111111111111111111111111111111111111112'
 const SOL = 1_000_000_000n
 const HOUR = 3_600_000
 const ONE = [['aapl', 100]]
-const APPLE = { mint: MINT('aapl'), issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
+const APPLE = { company: 'aapl', mint: MINT('aapl'), issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
 const { WRITABLE: W, WRITABLE_SIGNER: WS } = kit.AccountRole
 const load = (ctx, rel) => import(pathToFileURL(path.join(SRC, rel)).href + '?gen=' + ctx.app.gen)
 const shelf = (ctx) => load(ctx, 'features/shelf/util/buy.ts')
@@ -198,7 +198,7 @@ test('retry: a leg whose company is now cheapest on another issuer token can sti
   const { ctx, id } = await failedLeg()
   // The service picks one of up to three issuers by price on every call. Here another one wins for the rest of the week.
   const flipped = MINT('tsla')
-  ctx.world.shelf.aapl = { ...ctx.world.shelf.aapl, mint: flipped }
+  ctx.world.shelf.aapl = { ...ctx.world.shelf.aapl, mint: flipped, issuer: 'Ondo Finance' }
   const said = await retry(ctx, id).then(() => null, (e) => e.message)
   const again = await quote(ctx).then((q) => ctx.app.buy.buyBasket(q, ctx.wallet)).then(() => null, (e) => e.message)
   assert.ok(said === null || again === null, 'Retry: ' + said + ' | New basket: ' + again)

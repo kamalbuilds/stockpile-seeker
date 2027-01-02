@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import * as kit from '@solana/kit'
 
-import { ataOf, clock, diskOrders, legStates, MINT, makeWallet, onBuild, proc, quote, rebuild, RENT, restart, retry, setup, SRC, submit, tick, until, USDC } from './harness.mjs'
+import { ataOf, builtSwap, clock, diskOrders, legStates, MINT, makeWallet, onBuild, proc, quote, rebuild, RENT, restart, retry, setup, SRC, submit, tick, until, USDC } from './harness.mjs'
 
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const TOKEN22 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
@@ -22,7 +22,7 @@ const MIN = 60_000
 const HOUR = 3_600_000
 const DAY = 86_400_000
 const STOCK = 200_000_000n
-const APPLE = { mint: MINT('aapl'), issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
+const APPLE = { company: 'aapl', mint: MINT('aapl'), issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
 const REF = { assetId: null, name: 'Apple', symbol: 'AAPLx', price: null }
 const { WRITABLE: W, WRITABLE_SIGNER: WS } = kit.AccountRole
 
@@ -282,6 +282,7 @@ test('retry: a stock that split ten for one since the first try can still be ret
 
 test('retry: the review shows the round trip loss measured now, so the person sees what selling back costs, and over 2% is refused', async () => {
   const { ctx, review } = await failedLeg()
+  ctx.world.shelf.aapl.roundTripPct = null
   ctx.world.cfg('aapl').sellRate = 0.9875
   assert.equal((await review()).legs[0].roundTripPct, 1.25)
   ctx.world.cfg('aapl').sellRate = 0.9799
@@ -783,14 +784,16 @@ test('ordinary: dollars but only 0.001 SOL: the refusal says SOL is short and ho
 })
 
 test('ordinary: someone who already holds the stock is not stopped because the network fee went from 0.00000509 to 0.0000068 SOL', async () => {
-  const ctx = await setup({ habits: ONE, worldTweaks: (w) => (w.cfg('aapl').creates = false) })
+  const ctx = await setup({ habits: ONE })
   ctx.world.existing.add(await ataOf(ctx.wallet.account.address, TOKEN22, ctx.world.mintOf('aapl')))
   const q = await quote(ctx)
   assert.deepEqual([q.cost.feeLamports, q.cost.rentLamports], [5090, 0])
   onBuild((body) => ({ ...body, computeBudgetInstructions: [{ programId: COMPUTE, accounts: [], data: Buffer.from([3, ...le(5142, 8)]).toString('base64') }] }))
   lie('getFeeForMessage', (body) => void (body.result.value = 6800))
   lie('simulateTransaction', (body) => void (body.result.value.accounts[0].lamports -= 1710))
-  const res = await ctx.app.buy.buyBasket(q, ctx.wallet)
+  // The fee is in the reviewed bytes now, so a fee that differs from the one shown can only come with other bytes: one lamport under the allowed rise, this still buys.
+  const { txBase64 } = await builtSwap(ctx, ctx.world.mintOf('aapl'), q.legs[0].micros)
+  const res = await ctx.app.buy.buyBasket({ ...q, legs: [{ ...q.legs[0], txBase64 }] }, ctx.wallet)
   await ctx.app.orders.settleOrder(res.order.id)
   assert.equal(landings(ctx, 'aapl'), 1)
 })

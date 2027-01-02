@@ -23,15 +23,14 @@ async function build(asset, micros, { existing, wsol }) {
   const owner = ctx.wallet.account.address
   const mint = world.mintOf(asset)
   if (existing) {
-    world.cfg(asset).creates = false
     world.existing.add(await ataOf(owner, TOKEN22, mint))
   }
   const [{ verifyBuySwap, checkGroundTruth }, { mainnetRpc }] = await Promise.all([
     load(ctx, 'features/basket/util/verify-swap.ts'),
     load(ctx, 'features/wallet/data-access/mainnet-rpc.ts'),
   ])
-  const { txBase64, outAmount } = await builtSwap(ctx, mint, micros)
-  const x = { txBase64, owner, outMint: mint, micros, outAmount, rpc: mainnetRpc }
+  const { txBase64, outAmount, routeMints } = await builtSwap(ctx, mint, micros)
+  const x = { routeMints, txBase64, owner, outMint: mint, micros, outAmount, rpc: mainnetRpc }
   try {
     const got = await checkGroundTruth(x, await verifyBuySwap(x))
     assert.equal(got.received, BigInt(micros))

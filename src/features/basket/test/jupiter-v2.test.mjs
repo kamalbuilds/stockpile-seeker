@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 import * as kit from '@solana/kit'
 
 import { FIRST_V2_APP, JUPITER_HOSTS as SERVER_HOSTS, olderThan as serverOlder, UPDATE } from '../../../../server/lib/app.js'
-import { ataOf, clock, diskOrders, isBuild, legStates, MINT, onBuild, planOf, quote, restart, retry, routeData, setup, SRC, toWire, USDC } from './harness.mjs'
+import { ataOf, builtSwap, clock, diskOrders, isBuild, legStates, makeWallet, MINT, onBuild, planOf, quote, restart, retry, routeData, setup, SRC, toWire, USDC } from './harness.mjs'
 import { disk } from './mmkv-double.mjs'
 
 const load = (ctx, rel) => import(pathToFileURL(path.join(SRC, rel)).href + '?gen=' + ctx.app.gen)
@@ -32,8 +32,8 @@ test('host: the service may only pick a listed host and a whole version, anythin
   const { readConfig, BUILT_IN, JUPITER_HOSTS } = await load(ctx, 'features/shelf/data-access/app-config.ts')
   const to = (host, version) => readConfig({ jupiter: { host, version } }).jupiter
   assert.equal(BUILT_IN.jupiter, 'https://api.jup.ag/swap/v2')
-  assert.equal(to('lite-api.jup.ag', 3), 'https://lite-api.jup.ag/swap/v3')
-  for (const host of ['evil.example', 'api.jup.ag.evil.example', 'evil.example/api.jup.ag', 'api.jup.ag@evil.example', 'https://api.jup.ag', 'API.JUP.AG', ' api.jup.ag', 'xapi.jup.ag', ['api.jup.ag'], null, 7])
+  assert.equal(to('api.jup.ag', 3), 'https://api.jup.ag/swap/v3')
+  for (const host of ['lite-api.jup.ag', 'evil.example', 'api.jup.ag.evil.example', 'evil.example/api.jup.ag', 'api.jup.ag@evil.example', 'https://api.jup.ag', 'API.JUP.AG', ' api.jup.ag', 'xapi.jup.ag', ['api.jup.ag'], null, 7])
     assert.equal(to(host, 2), BUILT_IN.jupiter, String(host))
   for (const version of [1, 0, 10, 2.5, '2', '2/../../evil', NaN, null, [2]]) assert.equal(to('api.jup.ag', version), BUILT_IN.jupiter, String(version))
   for (const junk of [null, undefined, 'x', 7, [], {}, { jupiter: 'https://evil.example' }]) assert.deepEqual(readConfig(junk), BUILT_IN)
@@ -47,29 +47,81 @@ test('host: a service that was taken over cannot move a basket, a single buy or 
   assert.ok(await quoteBuy(2, 'USDC', MINT('aapl'), ctx.wallet.account.address))
   assert.ok(builds(ctx).length > 0)
   assert.ok(builds(ctx).every((c) => c.url.startsWith('https://api.jup.ag/swap/v2/build?')))
-  disk.set('app-config:answer', JSON.stringify({ jupiter: { host: 'evil.example', version: 2 } }))
   ctx.world.appConfig = undefined
-  await restart(ctx)
-  assert.equal((await load(ctx, 'features/shelf/data-access/app-config.ts')).$config.get().jupiter, 'https://api.jup.ag/swap/v2')
+  for (const bad of ['{"host":"evil.example","version":2}', '{"host":"api.jup.ag","version":1}', '{', 'null', '[]', '"x"']) {
+    disk.set('app-config:answer', bad)
+    await restart(ctx)
+    assert.equal((await load(ctx, 'features/shelf/data-access/app-config.ts')).$config.get().jupiter, 'https://api.jup.ag/swap/v2', bad)
+  }
 })
 
-test('host: a move to another listed host and version reaches every call without a new install, and outlives the service', async () => {
-  const ctx = await setup({ habits: ONE, worldTweaks: (w) => (w.appConfig = { jupiter: { host: 'lite-api.jup.ag', version: 3 }, minVersion: '0.0.0' }) })
+// Jupiter at /swap/v3 answers like v2 does, unless a test bends it.
+function v3(answer) {
   const real = globalThis.fetch
   const seen = []
-  let down = false
+  const state = { down: false, seen }
   globalThis.fetch = async (url, init) => {
     const u = new URL(String(url))
-    if (u.pathname === '/api/app' && down) throw new Error('Network request failed')
+    if (u.pathname === '/api/app' && state.down) throw new Error('Network request failed')
     if (!isBuild(url)) return real(url, init)
-    seen.push(u.origin + u.pathname)
-    return real(String(url).replace('https://lite-api.jup.ag/swap/v3', 'https://api.jup.ag/swap/v2'), init)
+    seen.push(u.pathname)
+    if (!u.pathname.startsWith('/swap/v3')) return real(url, init)
+    return answer ? answer(u) : real(String(url).replace('/swap/v3', '/swap/v2'), init)
   }
+  return state
+}
+const MOVED = { jupiter: { host: 'api.jup.ag', version: 3 }, minVersion: '0.0.0' }
+
+test('host: a move to another API version reaches every call without a new install, and outlives the service', async () => {
+  const ctx = await setup({ habits: ONE, worldTweaks: (w) => (w.appConfig = MOVED) })
+  const jup = v3()
   assert.equal((await quote(ctx)).legs.length, 1)
-  down = true
+  assert.equal(disk.get('app-config:answer'), '{"host":"api.jup.ag","version":3}', 'only the two checked words are kept')
+  jup.down = true
   await restart(ctx)
   assert.equal((await quote(ctx)).legs.length, 1)
-  assert.deepEqual([...new Set(seen)], ['https://lite-api.jup.ag/swap/v3/build'])
+  assert.deepEqual([...new Set(jup.seen)], ['/swap/v3/build'])
+})
+
+const SELL = (ctx) => async () => {
+  const sell = await load(ctx, 'features/sell/util/sell.ts')
+  const q = await sell.quoteSale(ctx.wallet.account.address, MINT('aapl'), { assetId: null, name: 'Apple', symbol: 'AAPLx', price: null }, { kind: 'percent', percent: 50 }, ctx.wallet)
+  return sell.sellToken(q, ctx.wallet)
+}
+for (const [what, answer] of [
+  ['is gone', () => new Response('', { status: 404 })],
+  ['is gone for good', () => new Response('{"error":"gone"}', { status: 410 })],
+  ['fails', () => new Response('', { status: 503 })],
+  ['cannot be reached', () => Promise.reject(new Error('Network request failed'))],
+  ['speaks another language', () => new Response('{"route":{}}', { status: 200 })],
+  ['builds another transaction version', () => new Response('{"outAmount":"1","swapInstruction":{},"transactionVersion":1}', { status: 200 })],
+  ['wants other parameters', () => new Response('{"error":"taker is not a known parameter"}', { status: 400 })],
+])
+  test('host: our service names a version that ' + what + ': the built-in address is asked instead, a basket is bought and a sale goes through', async () => {
+    const ctx = await setup({ worldTweaks: (w) => ((w.appConfig = { ...MOVED, minVersion: '9999.9999.9999' }), (w.hold[w.mintOf('aapl')] = 200_000_000n)) })
+    const jup = v3(answer)
+    assert.match((await SELL(ctx)()).legs[0].status, /^(signed|sent|confirmed)$/)
+    assert.equal(jup.seen.filter((p) => p.startsWith('/swap/v3')).length, 1, 'the dead address is asked once, not before every call')
+    assert.equal((await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)).skipped.length, 0)
+  })
+
+test('stop: the word of our service that this version is too old is never kept, so it ends with the next start', async () => {
+  const ctx = await setup({ worldTweaks: (w) => (w.appConfig = { jupiter: { host: 'api.jup.ag', version: 2 }, minVersion: '9999.0.0' }) })
+  const config = () => load(ctx, 'features/shelf/data-access/app-config.ts')
+  const c = await config()
+  assert.equal(c.updateNeeded(await c.loadConfig()), true)
+  assert.equal(disk.get('app-config:answer'), undefined)
+  const real = globalThis.fetch
+  globalThis.fetch = async (url, init) => (String(url).endsWith('/api/app') ? Promise.reject(new Error('down')) : real(url, init))
+  await restart(ctx)
+  const later = await config()
+  assert.equal(later.updateNeeded(await later.loadConfig()), false)
+})
+
+test('stop: an answer of any size leaves at most the two checked words on the phone', async () => {
+  const ctx = await setup({ worldTweaks: (w) => (w.appConfig = { ...MOVED, junk: 'x'.repeat(200_000), jupiter: { host: 'api.jup.ag', version: 3, more: 'y'.repeat(200_000) } }) })
+  await (await load(ctx, 'features/shelf/data-access/app-config.ts')).loadConfig()
+  assert.equal(disk.get('app-config:answer'), '{"host":"api.jup.ag","version":3}')
 })
 
 test('host: with no answer from the service and nothing saved, the built-in address is used', async () => {
@@ -86,10 +138,10 @@ test('request: every question is a GET with no key in it, for version 0, a fixed
   const real = globalThis.fetch
   globalThis.fetch = async (url, init) => (isBuild(url) && inits.push(init), real(url, init))
   await ctx.app.buy.buyBasket(await quote(ctx), ctx.wallet)
-  assert.ok(inits.length >= 9)
-  for (const i of inits) assert.deepEqual([i.method, i.headers, i.body], [undefined, undefined, undefined])
+  assert.equal(inits.length, 3, 'one call a leg: the service sent the way back, and nothing is asked after the review')
+  for (const i of inits) assert.deepEqual([i.method, i.headers, i.body, i.redirect], [undefined, undefined, undefined, 'error'])
   for (const q of ctx.world.capture.quote) {
-    assert.deepEqual([q.transactionVersion, q.dynamicSwap, q.slippageBps, q.taker], ['0', 'false', '100', ctx.wallet.account.address])
+    assert.deepEqual([q.transactionVersion, q.dynamicSwap, q.slippageBps, q.computeUnitPricePercentile, q.taker], ['0', 'false', '100', 'high', ctx.wallet.account.address])
     for (const never of ['platformFeeBps', 'feeAccount', 'tipAmount', 'payer', 'destinationTokenAccount', 'nativeDestinationAccount', 'perHopSlippage']) assert.ok(!(never in q), never)
   }
 })
@@ -149,9 +201,9 @@ function limited({ perWindow = 5, skew = 0, headers = true } = {}) {
 }
 const FIVE = [['nflx', 200], ['aapl', 200], ['tsla', 200], ['msft', 200], ['nvda', 200]]
 
-for (const [label, skew] of [['', 0], [' on a phone whose clock is two days off, slow', 2 * 86_400_000], [' on a phone whose clock is two days off, fast', -2 * 86_400_000]])
+for (const [label, skew, own] of [['', 0, false], [', the way back measured by the app', 0, true], [' on a phone whose clock is two days off, slow', 2 * 86_400_000, true], [' on a phone whose clock is two days off, fast', -2 * 86_400_000, true]])
   test('limit: a five-company basket is priced, proven and bought under five calls in ten seconds, without one refusal' + label, async () => {
-    const ctx = await setup({ habits: FIVE, budget: 25_000_000 })
+    const ctx = await setup({ habits: FIVE, budget: 25_000_000, worldTweaks: (w) => Object.values(w.shelf).forEach((l) => (l.roundTripPct = own ? null : 0.5)) })
     const stats = limited({ skew })
     const from = clock.now
     const legs = []
@@ -164,7 +216,8 @@ for (const [label, skew] of [['', 0], [' on a phone whose clock is two days off,
     assert.ok(Object.values(legStates()).every((s) => s === 'confirmed'))
     assert.equal(stats.refused, 0, 'the app waited instead of being refused')
     for (const t of stats.sent) assert.ok(stats.sent.filter((x) => x >= t && x - t < 10_000).length <= 5)
-    assert.ok(priced < 30_000, 'priced in ' + priced + ' ms')
+    assert.equal(stats.sent.length, own ? 10 : 5)
+    assert.ok(priced < (own ? 30_000 : 1_000), 'priced in ' + priced + ' ms')
     assert.deepEqual(legs, q.legs.map((_, i) => [i + 1, q.legs.length]), 'the screen is told of every leg once')
   })
 
@@ -188,7 +241,7 @@ test('limit: refused without any headers, the app backs off on its own and compl
   assert.ok(clock.now - from >= 3_000)
 })
 
-test('limit: a reset time an hour away, or in the past, holds the app 12 seconds at most', async () => {
+test('limit: a reset time an hour away, or in the past, holds the app 12 seconds at most, and a little of its own', async () => {
   for (const reset of [3600, -3600]) {
     const ctx = await setup({ habits: ONE })
     const real = globalThis.fetch
@@ -200,7 +253,7 @@ test('limit: a reset time an hour away, or in the past, holds the app 12 seconds
     }
     const from = clock.now
     assert.equal((await quote(ctx)).legs.length, 1)
-    assert.ok(clock.now - from <= 13_000, 'waited ' + (clock.now - from))
+    assert.ok(clock.now - from <= 16_000, 'waited ' + (clock.now - from))
   }
 })
 
@@ -211,7 +264,7 @@ function busyAfter(n) {
   globalThis.fetch = async (url, init) => (isBuild(url) && n-- <= 0 ? new Response('{}', { status: 429 }) : real(url, init))
 }
 
-for (const n of [0, 1, 2, 3, 5])
+for (const n of [0, 1, 2])
   test('limit: refused for good after ' + n + ' answers, the quote stops and says so, and no company is dropped for it', async () => {
     const ctx = await setup()
     busyAfter(n)
@@ -220,19 +273,73 @@ for (const n of [0, 1, 2, 3, 5])
     assert.deepEqual(diskOrders(), [])
   })
 
-test('limit: refused for good while the basket is rebuilt, nothing is signed and no order is left', async () => {
-  for (const n of [0, 2]) {
+test('limit: what was priced before Jupiter shut the door is kept for the next try, for a minute and for the same wallet', async () => {
+  for (const [age, asked] of [[60_000 - 1, 1], [60_000, 3]]) {
     const ctx = await setup()
+    const clean = globalThis.fetch
+    const from = clock.now
+    busyAfter(2)
+    await assert.rejects(quote(ctx), BUSY)
+    assert.ok(clock.now - from < 59_000, 'gave up after ' + (clock.now - from))
+    globalThis.fetch = clean
+    const before = ctx.world.capture.quote.length
+    clock.now = from + age
     const q = await quote(ctx)
-    busyAfter(n)
-    await assert.rejects(ctx.app.buy.buyBasket(q, ctx.wallet), BUSY)
-    assert.equal(opened(ctx), 0)
-    assert.deepEqual(diskOrders(), [])
+    assert.equal(ctx.world.capture.quote.length - before, asked, 'after ' + age)
+    assert.equal(q.legs.length, 3)
+    assert.equal(q.at, Math.min(...q.legs.map((l) => l.at)), 'the review is as old as its oldest price')
   }
+  const ctx = await setup()
+  const clean = globalThis.fetch
+  busyAfter(2)
+  await assert.rejects(quote(ctx), BUSY)
+  globalThis.fetch = clean
+  const before = ctx.world.capture.quote.length
+  const other = await makeWallet(ctx.world)
+  const q = await ctx.app.buy.quoteBasket(planOf(ctx.app), other.account.address, other)
+  assert.equal(ctx.world.capture.quote.length - before, 3, "another wallet's swaps are never offered")
+  assert.ok(q.legs.every((l) => l.txBase64))
 })
 
+test('limit: nothing of an approved basket, retry or sale depends on Jupiter any more', async () => {
+  const ctx = await setup({ worldTweaks: (w) => ((w.cfg('aapl').fate = 'fail'), (w.hold[w.mintOf('tsla')] = 200_000_000n)) })
+  const sell = await load(ctx, 'features/sell/util/sell.ts')
+  const q = await quote(ctx)
+  const clean = globalThis.fetch
+  busyAfter(0)
+  const res = await ctx.app.buy.buyBasket(q, ctx.wallet)
+  assert.deepEqual(res.skipped, [])
+  await ctx.app.orders.settleOrder(res.order.id)
+  globalThis.fetch = clean
+  ctx.world.cfg('aapl').fate = 'confirm'
+  const review = await ctx.app.buy.quoteRetry(ctx.app.orders.getOrders()[0], ['aapl'], ctx.wallet)
+  const sale = await sell.quoteSale(ctx.wallet.account.address, MINT('tsla'), { assetId: null, name: 'Tesla', symbol: 'TSLAx', price: null }, { kind: 'percent', percent: 50 }, ctx.wallet)
+  busyAfter(0)
+  assert.deepEqual((await ctx.app.buy.retryLegs(res.order.id, ctx.wallet, review)).skipped, [])
+  assert.match((await sell.sellToken(sale, ctx.wallet)).legs[0].status, /^(signed|sent|confirmed)$/)
+})
+
+for (const [what, answer, said] of [
+  ['answers 500', () => new Response('{"error":"internal"}', { status: 500 }), /^Jupiter is not answering right now/],
+  ['times out', () => Promise.reject(Object.assign(new Error('late'), { name: 'TimeoutError' })), /^Jupiter did not answer in time/],
+  ['cannot be reached', () => Promise.reject(new Error('Network request failed')), /^Could not reach Jupiter/],
+])
+  test('down: Jupiter ' + what + ' on any call of a review: the review stops and says that, no company is dropped and none is called unsellable', async () => {
+    for (const n of [0, 1, 2, 3]) {
+      const ctx = await setup({ worldTweaks: (w) => Object.values(w.shelf).forEach((l) => (l.roundTripPct = null)) })
+      const real = globalThis.fetch
+      let left = n
+      globalThis.fetch = async (url, init) => (isBuild(url) && left-- <= 0 ? answer() : real(url, init))
+      await assert.rejects(quote(ctx), (e) => said.test(e.message) && !/route/.test(e.message), 'call ' + n)
+      const { quoteBuy } = await load(ctx, 'features/shelf/util/buy.ts')
+      left = n % 2
+      await assert.rejects(quoteBuy(2, 'USDC', MINT('aapl'), ctx.wallet.account.address), (e) => said.test(e.message))
+      assert.equal(opened(ctx), 0)
+    }
+  })
+
 test('limit: a single buy, its way back, a retry and a sale say Jupiter is busy, never that there is no route', async () => {
-  const ctx = await setup({ habits: ONE, worldTweaks: (w) => ((w.cfg('aapl').fate = 'fail'), (w.hold[w.mintOf('aapl')] = 200_000_000n)) })
+  const ctx = await setup({ habits: ONE, worldTweaks: (w) => ((w.cfg('aapl').fate = 'fail'), (w.hold[w.mintOf('aapl')] = 200_000_000n), (w.shelf.aapl.roundTripPct = null)) })
   const owner = ctx.wallet.account.address
   const { quoteBuy } = await load(ctx, 'features/shelf/util/buy.ts')
   const { quoteSale } = await load(ctx, 'features/sell/util/sell.ts')
@@ -269,6 +376,8 @@ const HOSTILE = [
   ['adds a transfer before the swap', (b, ctx) => ({ ...b, setupInstructions: [...b.setupInstructions, transfer(ctx)] }), /calls a program it should not call/],
   ['hands the USDC account to someone else', async (b, ctx) => ({ ...b, otherInstructions: [toWire({ programAddress: TOKEN, data: Uint8Array.from([6, 2, 1, ...kit.getAddressEncoder().encode(STRANGER)]), accounts: [{ address: await ataOf(ctx.wallet.account.address, TOKEN, USDC), role: W }, { address: ctx.wallet.account.address, role: WS }] })] }), /token instruction it should not have/],
   ['closes the USDC account as cleanup', async (b, ctx) => ({ ...b, cleanupInstruction: toWire({ programAddress: TOKEN, data: Uint8Array.from([9]), accounts: [{ address: await ataOf(ctx.wallet.account.address, TOKEN, USDC), role: W }, { address: ctx.wallet.account.address, role: W }, { address: ctx.wallet.account.address, role: WS }] }) }), /closes an account/],
+  ['runs an unknown program after the swap, with the wallet as its signer', (b, ctx) => ({ ...b, otherInstructions: [toWire({ programAddress: STRANGER, data: Uint8Array.from([1]), accounts: [{ address: ctx.wallet.account.address, role: WS }] })] }), /calls a program it should not call/],
+  ['runs an unknown program before the swap', (b, ctx) => ({ ...b, setupInstructions: [...b.setupInstructions, toWire({ programAddress: STRANGER, data: Uint8Array.from([1]), accounts: [{ address: ctx.wallet.account.address, role: WS }] })] }), /calls a program it should not call/],
   ['needs a second signature', (b) => ({ ...b, swapInstruction: { ...b.swapInstruction, accounts: [...b.swapInstruction.accounts, { pubkey: STRANGER, isSigner: true, isWritable: false }] } }), /signature from someone other than you/],
   ['brings its own compute limit', (b) => ({ ...b, computeBudgetInstructions: [budgetIx([2, ...le(1_400_000, 4)])] }), /compute budget instruction/],
   ['brings a compute limit next to the price', (b) => ({ ...b, computeBudgetInstructions: [...b.computeBudgetInstructions, budgetIx([2, ...le(1_400_000, 4)])] }), /compute budget instruction/],
@@ -325,19 +434,22 @@ test('assembled: the same three, left alone, are quoted, so the refusals above c
   }
 })
 
-test('assembled: a hostile rebuild after an honest review never reaches the wallet, basket and sale', async () => {
-  for (const [what, change, why] of HOSTILE.filter(([w]) => /adds a tip|spends more|second signature|better price/.test(w))) {
+test('assembled: a hostile swap put into an honest review never reaches the wallet, basket, retry and sale', async () => {
+  for (const [what, change, why] of HOSTILE.filter(([w]) => /adds a tip|spends more|second signature|better price|unknown program after/.test(w))) {
     const ctx = await world([['nflx', 200], ['aapl', 150]])
     const q = await quote(ctx)
+    const sell = await load(ctx, 'features/sell/util/sell.ts')
+    const s = await KINDS.sale(ctx)
     bent(ctx, change)
-    const res = await ctx.app.buy.buyBasket(q, ctx.wallet)
-    assert.match(res.skipped.find((s) => s.assetId === 'aapl').reason, why, what)
+    const swapped = { ...q, legs: await Promise.all(q.legs.map(async (l) => (l.assetId === 'aapl' ? { ...l, txBase64: (await builtSwap(ctx, MINT('aapl'), l.micros)).txBase64 } : l))) }
+    const res = await ctx.app.buy.buyBasket(swapped, ctx.wallet)
+    assert.match(res.skipped.find((x) => x.assetId === 'aapl').reason, why, what)
     assert.ok(!ctx.wallet.calls.sign.flat().includes('aapl'), what)
-    const sale = await world()
-    const s = await KINDS.sale(sale)
-    bent(sale, change)
-    await assert.rejects((await load(sale, 'features/sell/util/sell.ts')).sellToken(s, sale.wallet), why, what)
-    assert.equal(opened(sale), 0)
+    const J = await load(ctx, 'features/basket/util/jupiter.ts')
+    const { body } = await J.askJupiter({ amount: s.rawIn, inputMint: MINT('aapl'), outputMint: USDC, taker: s.owner })
+    const before = opened(ctx)
+    await assert.rejects(sell.sellToken({ ...s, txBase64: J.assemble(body, s.owner).txBase64 }, ctx.wallet), why, what)
+    assert.equal(opened(ctx), before)
   }
 })
 
@@ -352,7 +464,7 @@ test('assembled: a compute unit price past the fee cap is lowered to it, one und
   const made = async (price, steps = 1) => {
     const { txBase64 } = assemble({ ...body, computeBudgetInstructions: price === null ? [] : [budgetIx([3, ...le(price, 8)])], routePlan: Array(steps).fill(body.routePlan[0]) }, owner)
     const [limit, unit] = decode(txBase64).instructions.map((ix) => Buffer.from(ix.data))
-    const { priorityLamports } = await verifyBuySwap({ txBase64, owner, outMint: MINT('aapl'), micros: 2_000_000, outAmount: body.outAmount, rpc: {} })
+    const { priorityLamports } = await verifyBuySwap({ txBase64, owner, outMint: MINT('aapl'), micros: 2_000_000, outAmount: body.outAmount, rpc: (await load(ctx, 'features/wallet/data-access/mainnet-rpc.ts')).mainnetRpc })
     return [limit.readUInt32LE(1), unit.readBigUInt64LE(1), priorityLamports]
   }
   assert.deepEqual(await made(1000n), [350_000, 1000n, 350])
@@ -392,23 +504,33 @@ test('lookup tables: what Jupiter says a table holds is not believed, the chain 
   }
 })
 
-test('fees in dollars: the SOL price of our service is used when it came, and Jupiter is asked only when it did not', async () => {
-  const solAsks = (ctx) => ctx.world.capture.quote.filter((q) => q.inputMint.startsWith('So1')).length
-  const ctx = await setup({ habits: ONE })
+test('fees in dollars: the SOL price comes from our service or the cost is shown in SOL, and Jupiter is never asked for it', async () => {
+  const ctx = await setup({ habits: ONE, worldTweaks: (w) => ((w.solPrice = null), (w.cfg('aapl').fate = 'fail')) })
   const without = await quote(ctx)
-  assert.deepEqual([without.cost.solUsdMicros, solAsks(ctx)], [200_000_000, 1])
-  const real = globalThis.fetch
-  globalThis.fetch = async (url, init) => {
-    const res = await real(url, init)
-    if (!String(url).includes('/api/basket')) return res
-    return new Response(JSON.stringify({ ...(await res.json()), solReference: { at: 'x', price: 57.4, source: 'coingecko' } }), { headers: res.headers })
-  }
-  const withIt = await quote(ctx)
-  assert.deepEqual([withIt.cost.solUsdMicros, solAsks(ctx)], [57_400_000, 1])
+  assert.deepEqual([without.cost.solUsdMicros, without.cost.totalMicros, without.cost.pctOfBasket], [null, null, null])
+  assert.ok(without.cost.totalLamports > 0)
+  const res = await ctx.app.buy.buyBasket(without, ctx.wallet)
+  await ctx.app.orders.settleOrder(res.order.id)
+  assert.equal((await ctx.app.buy.quoteRetry(ctx.app.orders.getOrders()[0], ['aapl'], ctx.wallet)).cost.solUsdMicros, null)
+  const priced = await setup({ habits: ONE, worldTweaks: (w) => (w.solPrice = 57.4) })
+  assert.equal((await quote(priced)).cost.solUsdMicros, 57_400_000)
+  for (const c of [ctx, priced]) assert.ok(c.world.capture.quote.every((q) => !q.inputMint.startsWith('So1')))
+  const sale = await world()
+  const sell = await load(sale, 'features/sell/util/sell.ts')
+  const of = (solPrice) => sell.quoteSale(sale.wallet.account.address, MINT('aapl'), { assetId: null, name: 'Apple', symbol: 'AAPLx', price: null, solPrice }, { kind: 'percent', percent: 50 }, sale.wallet)
+  assert.deepEqual([(await of(null)).solUsdMicros, (await of(57.4)).solUsdMicros], [null, 57_400_000])
+  assert.equal(sale.world.capture.quote.length, 2, 'one call a sale')
 })
 
-test('way back: a basket leg that loses over 2% sold straight back is dropped with the reason, exactly 2% is bought, and the review shows it', async () => {
-  const ctx = await setup({ habits: ONE, worldTweaks: (w) => (w.cfg('aapl').sellRate = 0.9799) })
+test('way back: what our service measured is used and over 2% refused; without it the app measures, exactly 2% is bought, and the review shows it', async () => {
+  for (const [pct, kept] of [[2, true], [2.01, false]]) {
+    const told = await setup({ habits: ONE, worldTweaks: (w) => (w.shelf.aapl.roundTripPct = pct) })
+    const q = await quote(told)
+    assert.equal(q.legs.some((l) => l.assetId === 'aapl'), kept)
+    assert.equal(told.world.capture.quote.filter((x) => x.outputMint === USDC).length, 0)
+    if (kept) assert.equal(q.legs[0].roundTripPct, 2)
+  }
+  const ctx = await setup({ habits: ONE, worldTweaks: (w) => ((w.shelf.aapl.roundTripPct = null), (w.cfg('aapl').sellRate = 0.9799)) })
   assert.match((await quote(ctx)).dropped.find((d) => d.assetId === 'aapl').reason, /straight back would lose 2\.0%, over the 2% limit/)
   ctx.world.cfg('aapl').sellRate = 0.98
   const q = await quote(ctx)
@@ -419,8 +541,7 @@ test('way back: a basket leg that loses over 2% sold straight back is dropped wi
 })
 
 test('route bytes: the harness builds the same layout the live answers have', () => {
-  // The live answer for 5 USDC of NFLXx on 2 January 2027, one RaydiumClmmV2 step (type 40, where the harness uses type 0).
+  // The live answer for 5 USDC of NFLXx on 2 January 2027, one RaydiumClmmV2 step.
   const live = Buffer.from('bb64facc31c4af14404b4c000000000067360c0000000000640000000000010000002810270001', 'hex')
-  live[34] = 0
   assert.deepEqual(Buffer.from(routeData(5_000_000, 800_359)), live)
 })

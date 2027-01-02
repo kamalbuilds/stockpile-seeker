@@ -4,7 +4,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { SRC, quote, setup } from './harness.mjs'
+import { MINT, SRC, quote, setup } from './harness.mjs'
 import { disk } from './mmkv-double.mjs'
 
 const COUNTRY = 'https://shelf-api-rose.vercel.app/api/country'
@@ -24,10 +24,10 @@ function service(answer) {
 }
 const json = (status, body) => new Response(JSON.stringify(body), { status })
 
-async function buyCtx(country = 'AE') {
+async function buyCtx(country = 'AE', stock = 'aapl') {
   const ctx = await setup({ country })
   const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
-  const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address)
+  const q = await quoteBuy(2, 'USDC', ctx.world.mintOf(stock), ctx.wallet.account.address)
   const wallet = {
     calls: 0,
     chain: 'solana:mainnet',
@@ -90,9 +90,11 @@ test('selling is never blocked: a sale goes through while the service says block
 })
 
 test('a token whose issuer is not offered here is refused before the wallet: Ondo where the service offers only xStocks', async () => {
-  const { ctx, q, wallet } = await buyCtx()
+  // A quote for the token that the list in the app knows as Ondo's Apple.
+  const { ctx, q, wallet } = await buyCtx('AE', 'tsla')
+  assert.equal(q.outputMint, MINT('tsla'))
   const { executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
-  const asset = { mint: q.outputMint, issuer: 'Ondo Finance', name: 'Apple', symbol: 'AAPLon', decimals: 8, multiplier: 1, reference: 100 }
+  const asset = { company: 'aapl', mint: q.outputMint, issuer: 'Ondo Finance', name: 'Apple', symbol: 'AAPLon', decimals: 8, multiplier: 1, reference: 100 }
   const asked = service(() => json(200, { country: 'DE', issuers: ['xStocks'] }))
   await assert.rejects(executeBuy(wallet, ctx.wallet.account.address, q, asset), /cannot be bought where you are/)
   assert.equal(asked.length, 1)

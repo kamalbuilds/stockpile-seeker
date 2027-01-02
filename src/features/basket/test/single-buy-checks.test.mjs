@@ -12,7 +12,7 @@ async function review(tweak, reference = 100) {
   const ctx = await setup({ worldTweaks: (w) => tweak(w.mints[w.mintOf('aapl')]) })
   const { quoteBuy } = await load(ctx, 'features/shelf/util/buy.ts')
   const mint = ctx.world.mintOf('aapl')
-  const asset = { mint, issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference }
+  const asset = { company: 'aapl', mint, issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference }
   return quoteBuy(2, 'USDC', mint, ctx.wallet.account.address, asset)
 }
 
@@ -31,6 +31,6 @@ test('single buy: a stock that loses more than 2% sold straight back is not offe
   const mint = ctx.world.mintOf('aapl')
   const real = globalThis.fetch
   globalThis.fetch = async (url, init) =>
-    String(url).includes('inputMint=' + mint) ? new Response(JSON.stringify({ error: 'No route' }), { status: 400 }) : real(url, init)
+    String(url).includes('inputMint=' + mint) ? new Response(JSON.stringify({ error: 'No routes found' }), { status: 400 }) : real(url, init)
   await assert.rejects(quoteBuy(2, 'USDC', mint, ctx.wallet.account.address), /no route to sell this stock back/)
 })

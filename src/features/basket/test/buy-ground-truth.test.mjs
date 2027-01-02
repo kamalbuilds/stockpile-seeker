@@ -41,7 +41,6 @@ async function groundTruth(ctx, id, { existing = false } = {}) {
   const owner = ctx.wallet.account.address
   const mint = world.mintOf(id)
   if (existing) {
-    world.cfg(id).creates = false
     world.existing.add(await ataOf(owner, TOKEN22, mint))
   }
   const [{ verifyBuySwap, checkGroundTruth }, { mainnetRpc }] = await Promise.all([
@@ -114,7 +113,7 @@ for (const [mode, why] of BENT.filter(([m]) => m !== 'creditMinMinus1' && m !== 
   })
 
   test('buy time: a simulation that turns into ' + mode + ' after the quote never reaches the wallet', async () => {
-    const ctx = await setup()
+    const ctx = await setup({ worldTweaks: (w) => (w.cfg('aapl').touches = true) })
     const q = await quote(ctx)
     ctx.world.cfg('aapl').sim = mode
     let res

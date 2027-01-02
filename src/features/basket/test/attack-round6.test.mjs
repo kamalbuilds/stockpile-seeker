@@ -17,7 +17,7 @@ const leg = (id = 'aapl') => diskOrders().flatMap((o) => o.legs).find((l) => l.a
 const bought = (ctx) => [...ctx.world.landed.values()].filter((l) => !l.err).map((l) => l.id)
 const said = (p) => p.then(() => 'bought', (e) => e.message)
 // The service now names another issuer's token of Apple as the best one.
-const flip = (ctx, mint, decimals) => (ctx.world.shelf.aapl = { ...ctx.world.shelf.aapl, mint, decimals, symbol: mint === NEW ? 'AAPL' : 'AAPLx', issuer: 'Ondo Finance' })
+const flip = (ctx, mint, decimals) => (ctx.world.shelf.aapl = { ...ctx.world.shelf.aapl, mint, decimals, symbol: mint === NEW ? 'AAPL' : 'AAPLx', issuer: mint === NEW ? 'Ondo Finance' : 'xStocks' })
 const stay = (ctx, fate) => (ctx.world.mints[OLD].fate = fate)
 
 // A one-company basket whose first try was refused on chain, bought with a wallet that only signs.

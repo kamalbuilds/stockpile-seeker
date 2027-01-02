@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { ataOf, clock, diskOrders, legStates, quote, refuses, setup, sigsByAsset, retry } from './harness.mjs'
+import { ataOf, builtSwap, clock, diskOrders, legStates, quote, refuses, setup, signedRoute, sigsByAsset, retry } from './harness.mjs'
 
 const TOKEN22 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
 const ALL = { nflx: 'confirmed', aapl: 'confirmed', tsla: 'confirmed' }
@@ -290,31 +290,52 @@ test('a transaction the verifier refuses at quote time drops the leg, and at buy
   ctx.world.cfg('aapl').tamper = null
   const ok = await quote(ctx)
   assert.deepEqual(ok.legs.map((l) => l.assetId), ['nflx', 'aapl', 'tsla'])
+  // What is signed is what was reviewed, so the only way to a hostile swap now is one put into the review itself.
   ctx.world.cfg('tsla').tamper = 'payer'
-  const res = await ctx.app.buy.buyBasket(ok, ctx.wallet)
+  const { txBase64 } = await builtSwap(ctx, ctx.world.mintOf('tsla'), ok.legs[2].micros)
+  const res = await ctx.app.buy.buyBasket({ ...ok, legs: ok.legs.map((l) => (l.assetId === 'tsla' ? { ...l, txBase64 } : l)) }, ctx.wallet)
   assert.deepEqual(res.skipped.map((s) => s.assetId), ['tsla'])
   assert.match(res.skipped[0].reason, /needs a signature from someone other than you/)
   assert.deepEqual(ctx.wallet.calls.sign.flat(), ['nflx', 'aapl'])
   assert.equal(res.complete, false)
 })
 
-test('price moved between quote and buy: a leg under 98% of the quoted shares is skipped, 98% exactly is bought', async () => {
+test('price moved between quote and buy: a leg that would pay under its reviewed least is skipped, exactly the least is bought, and the floor signed is the one shown', async () => {
   const ctx = await setup()
   const q = await quote(ctx)
-  ctx.world.cfg('nflx').outScale = 0.979
+  const shown = q.legs.find((l) => l.assetId === 'nflx')
+  assert.equal(BigInt(shown.minOut), (BigInt(shown.outAmount) * 99n) / 100n)
+  assert.ok(Math.abs(shown.minShares - shown.shares * 0.99) < 1e-12)
+  ctx.world.cfg('nflx').priceNow = 0.9899
   const worse = await ctx.app.buy.buyBasket(q, ctx.wallet)
   assert.deepEqual(worse.skipped.map((s) => s.assetId), ['nflx'])
-  assert.match(worse.skipped[0].reason, /The price moved since you looked/)
+  assert.match(worse.skipped[0].reason, /would fail on chain right now/)
   await settle(ctx, worse)
   assert.deepEqual(ctx.world.sentAssets().sort(), ['aapl', 'tsla'])
 
   const ctx2 = await setup()
   const q2 = await quote(ctx2)
-  ctx2.world.cfg('nflx').outScale = 0.98
+  ctx2.world.cfg('nflx').priceNow = 0.99
+  const asked = ctx2.world.capture.quote.length
   const edge = await ctx2.app.buy.buyBasket(q2, ctx2.wallet)
   assert.deepEqual(edge.skipped, [])
+  assert.equal(ctx2.world.capture.quote.length, asked, 'Jupiter is not asked again after the review')
   await settle(ctx2, edge)
   assert.deepEqual(legStates(), ALL)
+  for (const l of diskOrders()[0].legs) {
+    const ix = signedRoute(l.tx)
+    const was = q2.legs.find((x) => x.assetId === l.assetId)
+    assert.deepEqual([ix.out, (ix.out * (10_000n - ix.slip)) / 10_000n], [BigInt(was.outAmount), BigInt(was.minOut)], l.assetId)
+  }
+})
+
+test('a leg whose review shows more than its bytes promise is not bought', async () => {
+  const ctx = await setup()
+  const q = await quote(ctx)
+  const more = { ...q, legs: q.legs.map((l) => (l.assetId === 'nflx' ? { ...l, minOut: String(BigInt(l.minOut) + 1n) } : l)) }
+  const res = await ctx.app.buy.buyBasket(more, ctx.wallet)
+  assert.match(res.skipped.find((s) => s.assetId === 'nflx').reason, /not what the review showed/)
+  assert.ok(!ctx.wallet.calls.sign.flat().includes('nflx'))
 })
 
 test('price impact: a leg over 1% is dropped from the quote, exactly 1% stays', async () => {

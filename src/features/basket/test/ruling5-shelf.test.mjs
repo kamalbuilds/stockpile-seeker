@@ -37,10 +37,11 @@ test('fresh blockhash: every transaction the wallet is asked to sign carries a b
     limits,
     tokens.flat().map((t) => world.fresh.get(t)),
   )
-  assert.equal(world.freshCount, 1, 'one read for one approval')
+  assert.equal(world.freshCount, 2, 'one read to prove the reviewed swaps, one for the approval')
   const reads = world.calls.filter((c) => c.name === 'getLatestBlockhash')
-  assert.equal(reads.length, 1)
-  assert.equal(reads[0].params[0].commitment, 'confirmed', 'the blockhash is read at confirmed commitment')
+  assert.equal(reads.length, 2)
+  assert.ok(reads.every((r) => r.params[0].commitment === 'confirmed'), 'the blockhash is read at confirmed commitment')
+  assert.ok(tokens.flat().every((t) => t === [...world.fresh.keys()].at(-1)), 'the wallet gets the newest one')
 })
 
 test('fresh blockhash: a wallet that signs and sends is asked with a blockhash read from the node just before, and its saved limit is that node limit', async () => {
@@ -55,7 +56,7 @@ test('fresh blockhash: a wallet that signs and sends is asked with a blockhash r
     assert.ok(world.fresh.has(t), 'a blockhash the node never issued reached the wallet')
     assert.ok(!world.swaps.has(t), 'the blockhash Jupiter put in the swap reached the wallet')
   }
-  assert.equal(world.freshCount, 1)
+  assert.equal(world.freshCount, 2)
   assert.deepEqual(
     diskOrders()[0].legs.map((l) => l.lastValidBlockHeight),
     tokens.map((t) => world.fresh.get(t)),
@@ -73,7 +74,8 @@ test('fresh blockhash: three approvals read the node three times, each right bef
   await ctx.app.orders.settleOrder(res.order.id)
   assert.deepEqual(
     seen.map((s) => s.freshAtAsk),
-    [1, 2, 3],
+    // The first read is for the proof of the reviewed swaps.
+    [2, 3, 4],
   )
   assert.equal(new Set(seen.flatMap((s) => s.tokens)).size, 3)
 })

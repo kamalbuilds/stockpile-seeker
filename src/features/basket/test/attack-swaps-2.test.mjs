@@ -341,7 +341,7 @@ const close = (to) => ({
 test('N4: a wallet that already holds wrapped SOL can buy with SOL: closing its own wrapped SOL account back to itself is allowed, to anyone else is not', async () => {
   const ok = await wsolBuy([close(owner)])
   assert.deepEqual(ok.ataCreates, [outAta])
-  await assert.rejects(wsolBuy([close(stranger)]), /closes an account it did not create or pays out to someone else/)
+  await assert.rejects(wsolBuy([close(stranger)]), /closes an account other than your wrapped SOL or pays out to someone else/)
 })
 
 test('N4: the wrapped SOL a wallet held before may not fall', () => {

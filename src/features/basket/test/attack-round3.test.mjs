@@ -19,7 +19,7 @@ const SEND = (max = 10) => ({ max_transactions_per_request: max, features: ['sol
 const ONE = [['aapl', 100]]
 const MIN = 60_000
 const DAY = 86_400_000
-const APPLE = { mint: MINT('aapl'), issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
+const APPLE = { company: 'aapl', mint: MINT('aapl'), issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
 const SOLREF = (at = new Date(Date.now() - 60_000)) => ({ price: 200, source: 'coingecko', at: at.toISOString() })
 const WITH_SOL = (at = new Date(Date.now() - 60_000), servedAt = Date.now()) => ({ ...APPLE, solReference: SOLREF(at), servedAt })
 
@@ -670,7 +670,8 @@ async function solMarket(ctx, opts = {}) {
     }
     return real(url, init)
   }
-  lie('getMultipleAccounts', (body, [addresses]) => void (body.result.value = addresses.map(view(false))))
+  // The lookup table of the route is read through the same method, and is the harness's own.
+  lie('getMultipleAccounts', (body, [addresses]) => void (body.result.value = addresses.map((a, i) => (body.result.value[i]?.data?.parsed ? body.result.value[i] : view(false)(a)))))
   lie('simulateTransaction', (body, [, config]) => void (body.result.value = { ...body.result.value, err: null, accounts: config.accounts.addresses.map(view(true)) }))
   // The landed swap as a node reports it: lamports on the owner, and a wrapped SOL row only for an account that existed before and was closed.
   lie('getTransaction', (body) => {
@@ -726,6 +727,7 @@ test('basket price: a stock price dated 10 minutes ahead of the service clock is
 test('SOL buy: a real-sized buy of a 140 dollar stock with a multiplier is bought, and the same buy at a 100 times worse stock quote is refused when it is quoted, with both prices in the refusal', async () => {
   for (const multiplier of [1.0028, 10]) {
     const NVDA = {
+      company: 'aapl',
       mint: MINT('aapl'),
       issuer: 'xStocks',
       name: 'Nvidia',
@@ -1012,7 +1014,8 @@ function tableTurns(ctx) {
   }
   onBuild((body) => {
     const all = [...body.setupInstructions, body.swapInstruction].flatMap((ix) => ix.accounts)
-    addresses = [...new Set(all.filter((a) => a.isWritable && !a.isSigner && a.pubkey !== ctx.wallet.account.address).map((a) => a.pubkey))]
+    // A table only grows: the sale that checks the way back is built after the purchase and uses the same one.
+    addresses = [...new Set([...addresses, ...all.filter((a) => a.isWritable && !a.isSigner && a.pubkey !== ctx.wallet.account.address).map((a) => a.pubkey)])]
     return { ...body, addressesByLookupTableAddress: { [TABLE]: addresses } }
   })
   return () => (simulated = false)

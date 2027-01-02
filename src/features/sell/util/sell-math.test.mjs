@@ -8,7 +8,6 @@ const {
   hasPendingSale,
   judgeQuote,
   lossPct,
-  parseUnits,
   rawForDollars,
   rawForPercent,
   readMint,
@@ -124,11 +123,6 @@ test('only Jupiter saying there is no route reads as no route', () => {
   assert.equal(judgeQuote(429, null), 'busy')
   assert.equal(judgeQuote(503, null), 'unavailable')
   assert.equal(judgeQuote(0, null), 'unavailable')
-})
-
-test('units must be a strictly positive whole number string', () => {
-  assert.equal(parseUnits('123'), 123n)
-  for (const v of ['0', '-1', '1.5', '', 'abc', 5, null, undefined]) assert.equal(parseUnits(v), null)
 })
 
 test('a sale in flight is found by mint, a finished one is not', () => {

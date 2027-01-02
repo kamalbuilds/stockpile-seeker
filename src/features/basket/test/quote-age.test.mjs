@@ -37,7 +37,7 @@ test('sale: a quote that passes 45 seconds on the way to the wallet is refused',
   const q = await sell.quoteSale(ctx.wallet.account.address, ctx.world.mintOf('aapl'), ref, { kind: 'percent', percent: 50 }, ctx.wallet)
   clock.now += 40_000
   slowBlockhash(ctx, 10_000)
-  await assert.rejects(sell.sellToken(q, ctx.wallet), /quote is out of date/)
+  await assert.rejects(sell.sellToken(q, ctx.wallet), { message: 'This quote is out of date. Review the sale again.' }, 'the wallet never opened, so it is not blamed')
   assert.equal(opened(ctx), 0)
 })
 
