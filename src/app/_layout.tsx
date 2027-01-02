@@ -1,3 +1,5 @@
+import { reminderAction } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import '../global.css'
 
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -7,6 +9,7 @@ import { Tabs } from 'expo-router/js-tabs'
 import { useEffect } from 'react'
 import { useWindowDimensions } from 'react-native'
 import { MONO } from '@/features/basket/ui/paper'
+import { cancelFridayReminders } from '@/features/basket/ui/friday-reminder'
 import { resumePending } from '@/features/basket/data-access/basket-orders'
 import { AppProviders } from '@/features/core/data-access/app-providers'
 import { resumeSells } from '@/features/sell/data-access/sell-orders'
@@ -15,9 +18,20 @@ import { useTheme } from '@/features/shell/data-access/use-theme'
 
 export const unstable_settings = { initialRouteName: 'basket' }
 
+// Mounted for the whole app, so a country that becomes refused cancels the booked reminders on any screen.
+// Booking is the reminder card's job.
+function ReminderGate() {
+  const action = reminderAction(useBuyGate(), false)
+  useEffect(() => {
+    if (action === 'cancel') void cancelFridayReminders().catch(() => undefined)
+  }, [action])
+  return null
+}
+
 export default function Layout() {
   return (
     <AppProviders>
+      <ReminderGate />
       <AppTabs />
     </AppProviders>
   )

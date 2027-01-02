@@ -292,7 +292,7 @@ export async function quoteSale(owner: string, mint: string, ref: Reference, por
   let rawIn: bigint
   if (portion.kind === 'percent') {
     rawIn = rawForPercent(hold.balance, portion.percent)
-    if (rawIn === 0n) throw new SellError('That is too small a part of what you hold. Choose a larger share or All.')
+    if (rawIn === 0n) throw new SellError('That is too small a part of what you hold. Choose a larger part or All.')
   } else {
     const target = portion.micros
     const worth = BigInt((await jupQuote(mint, hold.balance)).outAmount)
@@ -401,6 +401,11 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
           await signAndRecord(wallet, support, id, [built], (legs) =>
             sellStore.save({ ...record, legs: legs.map((l) => ({ ...l, side: 'sell' as const, multiplier: quoted.multiplier })) }),
             sellStore,
+            {
+              beforeWallet: () => {
+                if (quoteStale(quoted.at, MAX_QUOTE_AGE_MS)) throw new SellError('This quote is out of date. Review the sale again.')
+              },
+            },
           )
         } catch (e) {
           releaseIntents(sellStore, id, [quoted.mint], e instanceof Error ? e.message : 'The wallet did not sign.')

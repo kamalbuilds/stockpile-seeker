@@ -5,7 +5,7 @@ import { Label, Mono, usePaper } from '@/features/basket/ui/paper'
 import type { Insights, Issuer, Part } from '@/features/shelf/data-access/shelf-api'
 import { Candles } from '@/features/shelf/ui/candles'
 import { compactUsd, pct, timeAgo, usd } from '@/features/shelf/util/format'
-import { sharePrice } from '@/features/shelf/util/shares'
+import { sharePrice, oneTokenIsOneShare } from '@/features/shelf/util/shares'
 
 const ok = <T,>(p: Part<T> | undefined): T | null => (p?.ok ? p.data : null)
 
@@ -43,7 +43,7 @@ export function SolanaChart({
 export function ExchangeCompare({ insights, issuer }: { insights: Insights | undefined; issuer: Issuer }) {
   const e = ok(insights?.exchanges)
   const price = sharePrice(issuer)
-  if (!e || !price) return null
+  if (!e || !price || !oneTokenIsOneShare(issuer.multiplier)) return null
   const b = e.best
   const diff = ((price - b.price) / b.price) * 100
   const verdict = Math.abs(diff) < 0.1 ? 'level with' : diff < 0 ? 'cheaper than' : 'dearer than'
@@ -93,14 +93,14 @@ export function LiveTape({ insights, symbol }: { insights: Insights | undefined;
   )
 }
 
-export function Holders({ insights }: { insights: Insights | undefined }) {
+export function Holders({ insights, symbol }: { insights: Insights | undefined; symbol: string }) {
   const h = ok(insights?.holders)
   const c = ok(insights?.concentration)
   if (!h && !c) return null
   const days = h ? Math.round((h.at - h.baseAt) / 86_400_000) : 0
   return (
     <Card className="gap-1 p-4">
-      <Title>Holders</Title>
+      <Title>{`Holders · ${symbol}`}</Title>
       {h ? (
         <Body>
           <Text className="font-bold">{h.count.toLocaleString('en-US')}</Text> wallets hold it,{' '}
@@ -143,12 +143,12 @@ export function SmartMoney({ insights, symbol }: { insights: Insights | undefine
   )
 }
 
-export function TokenFacts({ insights }: { insights: Insights | undefined }) {
+export function TokenFacts({ insights, symbol }: { insights: Insights | undefined; symbol: string }) {
   const t = ok(insights?.token)
   if (!t) return null
   return (
     <Card className="gap-1 p-4">
-      <Title>Token facts</Title>
+      <Title>{`Token facts · ${symbol}`}</Title>
       <Body>
         {t.verified ? 'Verified token. ' : ''}Freeze authority:{' '}
         <Text className="font-bold">{t.freezeAuthority ? 'issuer' : 'none'}</Text>. Mint authority:{' '}

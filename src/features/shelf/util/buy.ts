@@ -1,3 +1,4 @@
+import { heard, walletMode, type WalletMode } from '@/features/basket/util/buy-gate'
 import {
   getBase58Decoder,
   getBase64EncodedWireTransaction,
@@ -100,6 +101,7 @@ export interface BuyCost {
 export interface BuyAsset {
   // The token the other fields describe. A quote for any other mint is refused, so one issuer's decimals and share size never value another issuer's token.
   mint: string
+  issuer: string
   name: string
   symbol: string
   decimals: number
@@ -158,6 +160,17 @@ function assertShareValue(q: Pick<Quote, 'outAmount' | 'usdMicros'>, asset: Pick
 
 const net = () => AbortSignal.timeout(NET_TIMEOUT_MS)
 
+// The way out has to exist: selling what this buy gets straight back to USDC may cost at most 2%, as on a basket leg.
+const MAX_ROUND_TRIP_PCT = 2
+async function assertWayBack(q: Pick<Quote, 'outputMint' | 'outAmount' | 'usdMicros'>) {
+  const back = await quote(q.outputMint, USDC_MINT, BigInt(q.outAmount)).catch(() => {
+    throw new Error('There is no route to sell this stock back right now, so it is not offered.')
+  })
+  const lossPct = ((q.usdMicros - Number(back.outAmount)) / q.usdMicros) * 100
+  if (!(lossPct <= MAX_ROUND_TRIP_PCT))
+    throw new Error(`Selling this straight back would lose ${lossPct.toFixed(1)}%, over the ${MAX_ROUND_TRIP_PCT}% limit, so it is not offered.`)
+}
+
 async function quote(inputMint: string, outputMint: string, amount: bigint): Promise<Omit<Quote, 'usdMicros'>> {
   const res = await fetch(
     `${JUP}/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amount}&slippageBps=${SWAP_SLIPPAGE_BPS}`,
@@ -215,6 +228,7 @@ export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: 
         : { ...(await quote(SOL_MINT, outputMint, BigInt((await quote(USDC_MINT, SOL_MINT, BigInt(usdMicros))).outAmount))), usdMicros, at }
     if (asset) await assertSolPrice(base, asset)
     if (asset?.decimals !== undefined) assertShareValue(base, { decimals: asset.decimals, multiplier: asset.multiplier ?? null, reference: asset.reference ?? null })
+    await assertWayBack(base)
     return owner ? { ...base, owner, cost: (await proven(owner, base)).cost } : base
   }
   // A pool that moved between the quote and the check fails the simulation, about 1 SOL buy in 20. One whole new quote settles most of them. Nothing has been shown or signed yet.
@@ -267,12 +281,30 @@ trackStore(shelfStore)
 // Call on app open: looks again at every single-stock buy that was not finished.
 export const resumeShelfBuys = () => resume(shelfStore, chain)
 
-// Asked of our service, which reads the country from the request's IP: the country picked on the phone is only a setting the user can edit.
-// Never remembered. A service that cannot be reached or does not answer clearly refuses the buy, so nothing is signed on a guess.
-async function assertCountryAllowed() {
-  const res = await fetch(SHELF_API_URL + '/api/country', { cache: 'no-store', signal: net() }).catch(() => null)
-  if (res?.status === 451) throw new Error('Buying is not available in your country. You can still view and sell holdings.')
-  if (!res?.ok) throw new Error('Could not check that buying is available in your country, so nothing was signed. Try again.')
+const UNCHECKED = 'Could not check that buying is available in your country, so nothing was signed. Try again.'
+
+// One question, one place. The country picked on the phone is only a setting, so it goes along and can only tighten the
+// answer. A clear answer is recorded for every screen; anything else leaves the last one standing.
+export async function askCountry(country: string | null) {
+  const res = await fetch(SHELF_API_URL + '/api/country' + (country ? `?country=${country}` : ''), { cache: 'no-store', signal: net() }).catch(() => null)
+  const body = (await res?.json().catch(() => null)) ?? null
+  return { answer: heard(country, res?.status, body), body: body as { issuers?: unknown } | null }
+}
+
+// The last question before the wallet: never remembered, and only a clear yes signs. issuers are those of the tokens about
+// to be signed: each must be one the service offers here.
+export async function assertCountryAllowed(issuers: readonly (string | null | undefined)[]) {
+  const { answer, body } = await askCountry(getSpend().country)
+  if (answer?.state === 'refused') throw new Error(answer.reason)
+  const allowed = answer && body?.issuers
+  if (!Array.isArray(allowed)) throw new Error(UNCHECKED)
+  if (issuers.some((i) => !i || !allowed.includes(i)))
+    throw new Error('This token cannot be bought where you are, so nothing was signed. You can still view and sell holdings.')
+}
+
+// How this wallet will be asked for a single buy.
+export async function singleBuyWallet(wallet: Wallet, owner: string): Promise<WalletMode> {
+  return typeof wallet.signTransactions === 'function' ? walletMode(true, (await walletSupport(wallet, owner)).mode) : walletMode(false, 'none')
 }
 
 let busy = false
@@ -317,10 +349,10 @@ export async function executeBuy(
     assertUnwrapAgreed(cost.unwrapsLamports, q.unwrapOk, q.cost?.unwrapsLamports ?? 0, Error)
     if (feesRoseOver(q.cost ? q.cost.feeLamports + q.cost.rentLamports : NaN, cost.feeLamports + cost.rentLamports))
       throw new FeeRise('Network fees and account rent are now higher than the purchase you approved. Get a new quote.')
-    await assertCountryAllowed()
+    await assertCountryAllowed(asset ? [asset.issuer] : [])
     // The wallet is asked what it supports first: opening it can take a long time, and the time limit is read after.
     // A wallet that can only sign leaves the sending to the app, so leaving the wallet in any way sent nothing. One that signs and sends may have sent when it is closed.
-    const signOnly = typeof wallet.signTransactions === 'function' && (await walletSupport(wallet, owner)).mode === 'sign'
+    const signOnly = (await singleBuyWallet(wallet, owner)) === 'sign'
     const read = await mainnetRpc
       .getLatestBlockhash({ commitment: 'confirmed' })
       .send({ abortSignal: net() })
@@ -331,6 +363,8 @@ export async function executeBuy(
     expect.txBase64 = withBlockhash(expect.txBase64, latest.blockhash)
     await verifyBuySwap(expect)
     const tx = getTransactionDecoder().decode(getBase64Encoder().encode(expect.txBase64))
+    // Asked again here: waiting for a busy node can outlast the limit checked at the start.
+    if (quoteStale(q.at)) throw new Error('This quote is out of date. Get a new one.')
     const id = `shelf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     const now = Date.now()
     const announce = () => {

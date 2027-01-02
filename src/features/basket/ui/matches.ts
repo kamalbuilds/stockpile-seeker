@@ -49,5 +49,5 @@ export function moneyText(raw: bigint, withLamports: boolean): string {
 export function movedLine(m: Moved, leg: { decimals: number; multiplier: number | null }, withLamports: boolean): string | null {
   if (leg.multiplier === null || !(leg.multiplier > 0) || m.stock === 0n) return null
   const shares = (Number(abs(m.stock)) / 10 ** leg.decimals) * leg.multiplier
-  return `${m.stock < 0n ? 'Sold' : 'Bought'} ${shares.toLocaleString('en-US', { maximumFractionDigits: shares < 1 ? 5 : 3 })} shares for ${moneyText(m.money, withLamports)}`
+  return `${m.stock < 0n ? 'Sold' : 'Bought'} ${shares.toLocaleString('en-US', { maximumFractionDigits: shares < 1 ? 5 : 3 })} × share price for ${moneyText(m.money, withLamports)}`
 }

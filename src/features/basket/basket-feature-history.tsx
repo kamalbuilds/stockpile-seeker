@@ -1,3 +1,6 @@
+import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
+import { buyWords } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { router } from 'expo-router'
 import { Linking, View } from 'react-native'
 
@@ -14,6 +17,7 @@ import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 
 export function BasketFeatureHistory() {
   const p = usePaper()
+  const words = buyWords(useBuyGate())
   const orders = useOrders()
   const sorted = [...orders].sort((a, b) => b.createdAt - a.createdAt)
   const sells = [...useSells()].sort((a, b) => b.createdAt - a.createdAt)
@@ -25,8 +29,8 @@ export function BasketFeatureHistory() {
       </Serif>
       {sorted.length === 0 ? (
         <View style={{ gap: 12 }}>
-          <Notice title="No baskets yet" tone="ink">Your first approved basket shows up here, one receipt per Friday.</Notice>
-          <InkButton label="Open this week's basket" onPress={() => router.replace('/basket')} />
+          <Notice title="No baskets yet" tone="ink">{words.historyEmpty}</Notice>
+          {words.historyOpen ? <InkButton label={words.historyOpen} onPress={() => router.replace('/basket')} /> : null}
         </View>
       ) : null}
       {sorted.map((o) => {
@@ -82,6 +86,7 @@ export function BasketFeatureHistory() {
           })}
         </Receipt>
       ))}
+      <CoinGeckoAttribution what="Company names and logos" />
     </ShellUiPage>
   )
 }

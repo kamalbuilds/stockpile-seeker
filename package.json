@@ -17,7 +17,7 @@
     "web": "expo start --web"
   },
   "displayName": "Stockpile",
-  "description": "Scan what you buy. Own the company that makes it, as a tokenized stock on Solana.",
+  "description": "Scan what you buy. Buy the tokenized stock of the company that makes it, on Solana.",
   "usecase": "Mobile",
   "keywords": [
     "expo",

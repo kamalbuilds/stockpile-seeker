@@ -1,3 +1,5 @@
+import { heard } from '@/features/basket/util/buy-gate'
+
 export const SHELF_API_URL = 'https://shelf-api-rose.vercel.app'
 
 export interface Issuer {
@@ -14,9 +16,12 @@ export interface Issuer {
   volume24hUsd: number
   routable?: boolean
   priceImpactPct?: number | null
+  // False when this issuer may not be bought from where the request came (server/lib/countries.js).
+  buy?: boolean
 }
 
 export interface Asset {
+  buyRefusal?: 'blocked' | 'unknown' | null
   id: string
   name: string
   symbol: string
@@ -186,15 +191,19 @@ async function get<T>(path: string): Promise<T> {
     throw new Error('The Stockpile service did not answer in time. Try again.')
   })
   const body = await res.json().catch(() => null)
-  if (res.status === 451)
-    throw new Error('Baskets are not available in your country. You can still view and sell holdings.')
+  // A country refusal, whichever call hears it, changes every screen at once.
+  const refusal = heard(/[?&]country=([A-Z]{2})/.exec(path)?.[1] ?? null, res.status, body)
+  if (refusal?.state === 'refused') throw new Error(refusal.reason)
   if (!res.ok) throw Object.assign(new Error(body?.error || 'The Stockpile service did not answer'), { status: res.status })
   const servedAt = Date.parse(res.headers.get('date') ?? '')
   return (body && Number.isFinite(servedAt) ? { ...body, servedAt, heardAt: performance.now(), heardWall: Date.now() } : body) as T
 }
 
+// The country chosen in the app goes with every buying question, so the service applies the stricter of it and the request's own.
+const chosen = (country: string | null | undefined) => (country ? `&country=${country}` : '')
+
 export const shelfApi = {
-  asset: (id: string) => get<Asset>(`/api/asset?id=${encodeURIComponent(id)}`),
+  asset: (id: string, country?: string | null) => get<Asset>(`/api/asset?id=${encodeURIComponent(id)}${chosen(country)}`),
   lookup: (code: string) => get<Lookup>(`/api/lookup?code=${encodeURIComponent(code)}`),
   search: (q: string) => get<{ results: Company[] }>(`/api/search?q=${encodeURIComponent(q)}`),
   catalog: () => get<{ companies: Company[] }>('/api/catalog'),
@@ -204,7 +213,8 @@ export const shelfApi = {
     ),
   wallet: (address: string, held: string[]) => get<WalletPnl>(`/api/wallet?address=${address}&held=${held.join(',')}`),
   discover: () => get<{ assets: DiscoverAsset[] }>('/api/discover'),
-  basket: (ids: string[], micros: number[], index?: number) =>
-    get<BasketQuote>(`/api/basket?ids=${ids.join(',')}&micros=${micros.join(',')}${index ? `&index=${index}` : ''}`),
+  mints: () => get<{ mints: string[] }>('/api/mints'),
+  basket: (ids: string[], micros: number[], index?: number, country?: string | null) =>
+    get<BasketQuote>(`/api/basket?ids=${ids.join(',')}&micros=${micros.join(',')}${index ? `&index=${index}` : ''}${chosen(country)}`),
   prices: (ids: string[]) => get<{ prices: Record<string, number | null> }>(`/api/prices?ids=${ids.join(',')}`),
 }

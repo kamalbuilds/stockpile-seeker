@@ -45,3 +45,7 @@ app-example
 # Vercel
 .vercel
 demo/
+*.keystore
+keystore.properties
+.env.*
+.progress/

@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 
 import { MINT, setup, SRC } from './harness.mjs'
 
-const APPLE = { mint: MINT('aapl'), name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
+const APPLE = { mint: MINT('aapl'), issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
 const sims = (ctx) => ctx.world.calls.filter((c) => c.name === 'simulateTransaction').length
 
 // Fails the first `times` simulations of the Apple swap.

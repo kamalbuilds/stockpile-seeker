@@ -6,7 +6,7 @@ const num = (x) => (x == null || x === '' ? 0 : Number(x))
 let index
 
 // mint -> catalog company, built from CoinGecko's own RWA token list so new issuers appear without a deploy.
-function mintIndex() {
+export function mintIndex() {
   index ||= Promise.all(
     Object.entries(catalog)
       .filter(([, c]) => c.onSolana)
@@ -73,7 +73,8 @@ export async function getDiscover() {
       name: r.name,
       symbol: r.symbol.toUpperCase(),
       type: r.asset_type,
-      image: r.image,
+      // A commodity has no company logo: the price data sends one issuer's token logo for it.
+      image: r.asset_type === 'commodity' ? null : r.image,
       price: r.tokenized_market_data.current_price,
       change24hPct: r.tokenized_market_data.price_change_percentage_24h,
       volumeUsd: r.tokenized_market_data.total_volume,

@@ -1,3 +1,5 @@
+import { GENERIC, NEVER } from '../../../../server/lib/words.js'
+
 export interface StatementCompany {
   id: string
   name: string
@@ -70,6 +72,8 @@ const TRANSFER =
 const CASH = /\b(atm|cash (withdrawal|advance)|geldautomat|bargeld|barabhebung|retrait|prelievo|bancomat|withdrawal)\b/i
 // Descriptors a bank prints instead of the brand.
 const ALIASES: Record<string, string[]> = { amazon: ['amzn', 'amzn mktp'] }
+// Bank descriptor noise around a merchant name.
+const DESCRIPTOR = /(?<=^| )(com|bill|store|stores|online|payment|purchase|pos|www|\p{L}*\d[\p{L}\d]*)(?= |$)/gu
 const CORPORATE = /\b(inc|incorporated|corp|corporation|co|company|ltd|limited|plc|holdings?|group|llc|sa|ag|nv|the)\b/g
 
 const norm = (s: string) =>
@@ -238,12 +242,16 @@ function resolveDate(d: RawDate, dayFirst: boolean, now: number): string | null 
   return year + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0')
 }
 
+const generic = new Set(GENERIC.map((w) => norm(w)))
+
 function matchCompany<C extends StatementCompany>(merchant: string, companies: readonly C[]): C | null {
   const text = ' ' + norm(merchant) + ' '
   const compact = text.replace(/ /g, '')
+  const whole = text.replace(DESCRIPTOR, ' ').replace(CORPORATE, ' ').replace(/ +/g, ' ').trim()
   let best: C | null = null
   let bestLen = 0
   for (const c of companies) {
+    if (NEVER.includes(c.id)) continue
     const phrases = new Set<string>()
     for (const p of [c.name, ...c.brands, ...(ALIASES[c.id] ?? [])]) {
       const n = norm(p)
@@ -252,7 +260,9 @@ function matchCompany<C extends StatementCompany>(merchant: string, companies: r
     }
     for (const p of phrases) {
       const flat = p.replace(/ /g, '')
-      const hit = text.includes(' ' + p + ' ') || (flat.length >= 6 && compact.includes(flat))
+      const hit = generic.has(p)
+        ? whole === p
+        : text.includes(' ' + p + ' ') || (flat.length >= 6 && compact.includes(flat))
       if (hit && (p.length > bestLen || (p.length === bestLen && best?.onSolana === false && c.onSolana !== false))) {
         best = c
         bestLen = p.length

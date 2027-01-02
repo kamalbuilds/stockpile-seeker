@@ -719,7 +719,7 @@ test('withBlockhash changes only the blockhash, and the static check passes on t
   assert.deepEqual(r.ataCreates, [outAta])
 })
 
-test('F6 must fail: no reference price, or a quote more than 5% above it', () => {
+test('F6 must fail: no reference price, or a quote more than 5% away from it either way', () => {
   const refusal = /nothing was sent/
   assert.throws(
     () => V.assertNearReference(100, null),
@@ -730,8 +730,10 @@ test('F6 must fail: no reference price, or a quote more than 5% above it', () =>
   assert.throws(() => V.assertNearReference(Number.NaN, 100), refusal)
   assert.throws(() => V.assertNearReference(105.01, 100), /5\.0% above the reference/)
   assert.throws(() => V.assertNearReference(130, 100), /30\.0% above/)
+  assert.throws(() => V.assertNearReference(94.99, 100), /5\.0% below the reference/)
+  assert.throws(() => V.assertNearReference(80, 100), /20\.0% below/)
   V.assertNearReference(105, 100)
-  V.assertNearReference(80, 100)
+  V.assertNearReference(95, 100)
 })
 
 test('ataAddress matches the account Jupiter really created for this mint', async () => {

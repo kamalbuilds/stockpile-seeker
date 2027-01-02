@@ -1,3 +1,5 @@
+import { buyWords } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useState } from 'react'
 import { Alert } from 'react-native'
 
@@ -8,7 +10,7 @@ import { countryName } from '@/features/basket/ui/countries'
 import { CountryPicker } from '@/features/basket/ui/country-picker'
 import { CurrencyPicker } from '@/features/basket/ui/currency-picker'
 import { Label, Mono, Receipt, Rule, usePaper } from '@/features/basket/ui/paper'
-import { buyBlock, MAX_BUDGET_MICROS, MICROS, MIN_BUDGET_MICROS } from '@/features/basket/util/basket'
+import { MAX_BUDGET_MICROS, MICROS, MIN_BUDGET_MICROS } from '@/features/basket/util/basket'
 
 // Weekly amount, spending currency and country: what every basket is built from.
 export function Preferences() {
@@ -18,7 +20,8 @@ export function Preferences() {
   const [changingCountry, setChangingCountry] = useState(false)
   const { currency } = spend
   const dollars = spend.budgetMicros / MICROS
-  const blocked = buyBlock(spend.country)
+  const gate = useBuyGate()
+  const words = buyWords(gate)
 
   function changeCurrency(code: string) {
     if (code === currency) return setChangingCurrency(false)
@@ -40,11 +43,13 @@ export function Preferences() {
 
   return (
     <>
-      <Receipt>
-        <Label>Weekly amount</Label>
-        <AmountStepper dollars={dollars} onChange={setDollars} />
-        <Mono style={{ color: p.mute, fontSize: 12 }}>USDC, split across your companies each Friday.</Mono>
-      </Receipt>
+      {words.weeklyNote ? (
+        <Receipt>
+          <Label>Weekly amount</Label>
+          <AmountStepper dollars={dollars} onChange={setDollars} />
+          <Mono style={{ color: p.mute, fontSize: 12 }}>{words.weeklyNote}</Mono>
+        </Receipt>
+      ) : null}
 
       <Receipt>
         <Label>Currency</Label>
@@ -57,7 +62,7 @@ export function Preferences() {
         <Rule />
         <Label>Country</Label>
         <Mono style={{ fontSize: 16, fontWeight: '700' }}>{spend.country ? countryName(spend.country) : 'Not set'}</Mono>
-        {blocked && spend.country ? <Notice title="Buying is off" tone="warn">{blocked}</Notice> : null}
+        {gate.state === 'refused' && spend.country ? <Notice title="Buying is off" tone="warn">{gate.reason}</Notice> : null}
         {changingCountry || !spend.country ? (
           <CountryPicker
             onPick={(c) => {

@@ -1,3 +1,5 @@
+import { BLOCKED_COUNTRIES } from '../../../../server/lib/countries.js'
+
 export const MICROS = 1_000_000
 export const MIN_BUDGET_MICROS = 1 * MICROS
 export const MAX_BUDGET_MICROS = 100 * MICROS
@@ -8,8 +10,7 @@ export const INDEX_LEG = 'sp500'
 export const INDEX_NAME = 'S&P 500 index'
 // The S&P 500 leg takes at most one fifth of the budget when companies are also bought.
 export const INDEX_SHARE_DENOMINATOR = 5
-// Residents of these countries (ISO 3166-1 alpha-2) cannot buy. Selling and viewing holdings are never blocked.
-export const BLOCKED_COUNTRIES: readonly string[] = ['US', 'GB', 'CA', 'AU', 'PR', 'GU', 'VI', 'AS', 'MP']
+export { BLOCKED_COUNTRIES }
 
 export interface Entry {
   id: string
@@ -43,6 +44,10 @@ export interface BasketPlan {
   legs: PlanLeg[]
   indexMicros: number
   unmatchedCents: number
+  // Legs found unbuyable, each with the dollars first planned for it. A plan keeps the list however often it is resolved again.
+  dropped?: Dropped[]
+  // What each leg held before anything was dropped, so the review can say where the money went.
+  planned?: Record<string, number>
 }
 
 export interface PlanInput {
@@ -277,6 +282,19 @@ export function planAgain(
 export interface Dropped {
   assetId: string
   reason: string
+  // The dollars first planned for this leg. Missing only for a leg that had none.
+  micros?: number
+}
+
+export const plannedMicros = (plan: BasketPlan): Record<string, number> =>
+  plan.planned ?? Object.fromEntries([...plan.legs.map((l) => [l.assetId, l.micros]), [INDEX_LEG, plan.indexMicros]])
+
+// Where the left-out dollars went: to the S&P 500 share as far as it grew, the rest to the companies bought.
+export function whereItWent(plan: BasketPlan): { toIndex: number; toCompanies: number } {
+  const planned = plannedMicros(plan)
+  const moved = (plan.dropped ?? []).reduce((s, d) => s + (d.micros ?? 0), 0)
+  const toIndex = Math.max(0, Math.min(moved, plan.indexMicros - (planned[INDEX_LEG] ?? 0)))
+  return { toIndex, toCompanies: moved - toIndex }
 }
 
 // Re-plans until every leg passes. assess answers per leg (the index leg is INDEX_LEG): null when buyable, otherwise the
@@ -286,16 +304,18 @@ export async function resolvePlan(
   plan: BasketPlan,
   assess: (plan: BasketPlan) => Promise<Record<string, string | null | undefined>>,
 ): Promise<{ plan: BasketPlan; dropped: Dropped[] }> {
-  const dropped: Dropped[] = []
-  let indexDead = false
+  const dropped: Dropped[] = [...(plan.dropped ?? [])]
+  const planned = plannedMicros(plan)
+  let indexDead = dropped.some((d) => d.assetId === INDEX_LEG)
+  const done = (p: BasketPlan) => ({ plan: dropped.length ? { ...p, dropped, planned } : p, dropped })
   for (;;) {
     const ids = [...plan.legs.map((l) => l.assetId), ...(plan.indexMicros > 0 ? [INDEX_LEG] : [])]
-    if (!ids.length) return { plan, dropped }
+    if (!ids.length) return done(plan)
     const verdict = await assess(plan)
     const bad = ids.filter((id) => verdict[id] !== null)
-    if (!bad.length) return { plan, dropped }
+    if (!bad.length) return done(plan)
     for (const id of bad)
-      dropped.push({ assetId: id, reason: verdict[id] || 'No live quote for this company right now' })
+      dropped.push({ assetId: id, reason: verdict[id] || 'No live quote for this company right now', micros: planned[id] })
     if (bad.includes(INDEX_LEG)) indexDead = true
     plan = dropLegs(
       plan,

@@ -14,7 +14,7 @@ const WSOL = 'So11111111111111111111111111111111111111112'
 const SOL = 1_000_000_000n
 const HOUR = 3_600_000
 const ONE = [['aapl', 100]]
-const APPLE = { mint: MINT('aapl'), name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
+const APPLE = { mint: MINT('aapl'), issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
 const { WRITABLE: W, WRITABLE_SIGNER: WS } = kit.AccountRole
 const load = (ctx, rel) => import(pathToFileURL(path.join(SRC, rel)).href + '?gen=' + ctx.app.gen)
 const shelf = (ctx) => load(ctx, 'features/shelf/util/buy.ts')
@@ -213,11 +213,11 @@ test('retry: a leg whose company is now cheapest on another issuer token can sti
 test('retry: a sign-only leg that failed on chain takes the new token, the review says so, the record keeps the old token and signature, and a second retry buys nothing', async () => {
   const { ctx, id } = await failedLeg()
   const old = leg('aapl')
-  ctx.world.shelf.aapl = { ...ctx.world.shelf.aapl, mint: MINT('tsla'), issuer: 'Other issuer' }
+  ctx.world.shelf.aapl = { ...ctx.world.shelf.aapl, mint: MINT('tsla'), issuer: 'Ondo Finance' }
   const order = () => ctx.app.orders.getOrders()[0]
   const review = await ctx.app.buy.quoteRetry(order(), ['aapl'], ctx.wallet)
   const [shown] = review.legs
-  assert.deepEqual([shown.mintChanged, shown.previousMint, shown.mint, shown.issuer], [true, old.mint, MINT('tsla'), 'Other issuer'])
+  assert.deepEqual([shown.mintChanged, shown.previousMint, shown.mint, shown.issuer], [true, old.mint, MINT('tsla'), 'Ondo Finance'])
   await ctx.app.buy.retryLegs(id, ctx.wallet, review)
   await ctx.app.orders.settleOrder(id)
   const now = leg('aapl')

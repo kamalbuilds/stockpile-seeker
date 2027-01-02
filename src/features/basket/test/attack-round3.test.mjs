@@ -19,7 +19,7 @@ const SEND = (max = 10) => ({ max_transactions_per_request: max, features: ['sol
 const ONE = [['aapl', 100]]
 const MIN = 60_000
 const DAY = 86_400_000
-const APPLE = { mint: MINT('aapl'), name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
+const APPLE = { mint: MINT('aapl'), issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
 const SOLREF = (at = new Date(Date.now() - 60_000)) => ({ price: 200, source: 'coingecko', at: at.toISOString() })
 const WITH_SOL = (at = new Date(Date.now() - 60_000), servedAt = Date.now()) => ({ ...APPLE, solReference: SOLREF(at), servedAt })
 
@@ -706,6 +706,9 @@ async function solMarket(ctx, opts = {}) {
         return answer(Number(amount) * (opts.lamportsPerMicro ?? LAMPORTS_PER_MICRO) * (opts.solTimes ?? 1))
       if (inputMint === WSOL && outputMint === mint)
         return answer((Number(amount) * (opts.rawPerLamport ?? 1 / LAMPORTS_PER_MICRO)) / (opts.payTimes ?? 1))
+      // The way back: the same pool, the other way round.
+      if (inputMint === mint && outputMint === 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')
+        return answer((Number(amount) * (opts.payTimes ?? 1)) / (opts.rawPerLamport ?? 1 / LAMPORTS_PER_MICRO) / (opts.lamportsPerMicro ?? LAMPORTS_PER_MICRO))
     }
     if (u.pathname.endsWith('/swap')) {
       const { quoteResponse } = JSON.parse(init.body)
@@ -770,6 +773,7 @@ test('SOL buy: a real-sized buy of a 140 dollar stock with a multiplier is bough
   for (const multiplier of [1.0028, 10]) {
     const NVDA = {
       mint: MINT('aapl'),
+      issuer: 'xStocks',
       name: 'Nvidia',
       symbol: 'NVDAx',
       decimals: 8,

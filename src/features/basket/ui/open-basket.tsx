@@ -1,3 +1,6 @@
+import { IssuerDocs } from '@/features/basket/ui/issuer-docs'
+import { buyWords, sellHeld } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useQuery } from '@tanstack/react-query'
 import { router } from 'expo-router'
 import { useMemo, useRef, useState } from 'react'
@@ -12,22 +15,24 @@ import { useCatalog } from '@/features/basket/ui/company-picker'
 import { CountryPicker } from '@/features/basket/ui/country-picker'
 import { DamagedNotice } from '@/features/basket/ui/damaged-notice'
 import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
+import { leftOutView, planToQuote } from '@/features/basket/ui/left-out'
 import { dayLabel, reasonFor, spendMoney, usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, usePaper } from '@/features/basket/ui/paper'
 import { buyProblem, needsNewQuote } from '@/features/basket/ui/problems'
+import { SellConsent } from '@/features/basket/ui/sell-consent'
 import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
 import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { BasketError, buyBasket, isFeeRise, quoteBasket, type QuotedBasket } from '@/features/basket/util/buy-basket'
 import {
   basketOpensAt,
-  buyBlock,
   INDEX_LEG,
   INDEX_NAME,
   planAgain,
   planBasket,
   resolvePlan,
   weekKey,
+  whereItWent,
   type BasketPlan,
 } from '@/features/basket/util/basket'
 import { shelfApi, type BasketLeg } from '@/features/shelf/data-access/shelf-api'
@@ -44,13 +49,14 @@ type Review =
 const FRESH_MS = 100_000
 
 // Pre-wallet look at the basket: the server prices each leg and says why a leg cannot be bought. A leg that cannot is dropped and the budget re-split.
-async function previewPlan(plan: BasketPlan) {
+async function previewPlan(plan: BasketPlan, country: string | null) {
   const quotes = new Map<string, BasketLeg>()
   const resolved = await resolvePlan(plan, async (p) => {
     const res = await shelfApi.basket(
       p.legs.map((l) => l.assetId),
       p.legs.map((l) => l.micros),
       p.indexMicros || undefined,
+      country,
     )
     const byId = new Map(res.legs.map((l) => [l.id, l]))
     const asked = [...p.legs.map((l) => ({ id: l.assetId, micros: l.micros })), ...(p.indexMicros ? [{ id: INDEX_LEG, micros: p.indexMicros }] : [])]
@@ -80,7 +86,11 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   const last = useMemo(() => lastBasket(orders, wallet.account?.address), [orders, wallet.account?.address])
   const quoted = review.s === 'quoted' || review.s === 'signing' ? review.q : null
   const [agreed, setAgreed] = useUnwrapAgreed(quoted)
-  const blocked = buyBlock(spend.country)
+  const [sellAgreed, setSellAgreed] = useUnwrapAgreed(review.s === 'quoted' || review.s === 'signing' ? review.q : null)
+  const gate = useBuyGate()
+  const words = buyWords(gate)
+  // Only a clear yes shows prices, buttons and purchases to come.
+  const closed = gate.state !== 'allowed'
   const damaged = orderStore.damaged?.() ?? false
   const skipped = spend.skippedWeeks.includes(week)
   // A refusal or a review was about the old wallet. A sale already with the wallet is left alone.
@@ -105,17 +115,32 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   const localLegs = [...plan.legs.map((l) => ({ assetId: l.assetId, micros: l.micros })), ...(plan.indexMicros ? [{ assetId: INDEX_LEG, micros: plan.indexMicros }] : [])]
 
   const preview = useQuery({
-    enabled: !blocked && !skipped && !empty,
-    queryFn: () => previewPlan(plan),
-    queryKey: ['basket-preview', week, plan],
+    enabled: !closed && !skipped && !empty,
+    queryFn: () => previewPlan(plan, spend.country),
+    queryKey: ['basket-preview', week, plan, spend.country],
     retry: 1,
     staleTime: 60_000,
   })
 
+  // Said before anything else, on every branch below.
+  const notice =
+    gate.state === 'allowed' ? null : !spend.country ? (
+      <Receipt>
+        <Label>Where you live</Label>
+        <Mono style={{ fontSize: 14, lineHeight: 20 }}>Where do you live? Baskets are not offered in every country.</Mono>
+        <CountryPicker onPick={setCountry} value={spend.country} />
+      </Receipt>
+    ) : gate.state === 'refused' ? (
+      <Notice title="Buying is off" tone="warn">{gate.reason}</Notice>
+    ) : (
+      <Notice title="Not checked yet" tone="ink">Your country could not be checked yet. It is checked again, and your spending is still recorded.</Notice>
+    )
+
   if (skipped) {
     return (
       <View style={{ gap: 12 }}>
-        <Notice title="You skipped this basket" tone="ink">{`Nothing is bought. The next basket opens ${dayLabel(basketOpensAt(now))}.`}</Notice>
+        {notice}
+        <Notice title="You skipped this basket" tone="ink">{words.skipped(dayLabel(basketOpensAt(now)))}</Notice>
         <LineButton label="Undo skip" onPress={() => unskipWeek(week)} />
       </View>
     )
@@ -124,7 +149,8 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   if (empty) {
     return (
       <View style={{ gap: 12 }}>
-        <Notice title="Nothing to buy yet" tone="ink">{`Add a brand you pay for and it counts every week. What you record now goes in the basket that opens ${dayLabel(basketOpensAt(now))}.`}</Notice>
+        {notice}
+        <Notice title={words.emptyTitle} tone="ink">{words.emptyBody(dayLabel(basketOpensAt(now)))}</Notice>
         <InkButton label="Add what you spend on" onPress={() => router.push('/basket/spend')} />
       </View>
     )
@@ -144,7 +170,8 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
     try {
       setReview({ s: 'quoting' })
       const account = await connect()
-      const q = await quoteBasket(preview.data?.plan ?? plan, account.address, wallet)
+      // The preview plan carries what it already left out, so the review lists it.
+      const q = await quoteBasket(planToQuote(preview.data, plan), account.address, wallet)
       setReview({ note, q, s: 'quoted' })
     } catch (e) {
       fail(e)
@@ -180,32 +207,34 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
 
   const reviewing = review.s === 'quoted' || review.s === 'signing'
   const offline = preview.isError && !preview.data
-  const leftOut = quoted ? quoted.dropped : (preview.data?.dropped ?? []).map((d) => ({ ...d, name: nameOf(d.assetId) }))
+  const recorded = spendMoney(spend.entries.filter((e) => weekKey(e.at) === weekKey(now)).reduce((sum, e) => sum + e.amountCents, 0), currency)
+  const leftOut = leftOutView({
+    dropped: quoted ? quoted.dropped : (preview.data?.dropped ?? []),
+    finalPlan: quoted ? quoted.plan : preview.data?.plan,
+    input: { budgetMicros: spend.budgetMicros, currency, entries: spend.entries, excluded: spend.never, habits: spend.habits, week },
+    nameOf,
+    again,
+    last,
+    plan,
+  })
+  const toIndex = preview.data ? whereItWent(quoted ? quoted.plan : preview.data.plan).toIndex : 0
 
   return (
     <View style={{ gap: 14 }}>
       {damaged ? <DamagedNotice /> : null}
 
-      {blocked && !spend.country ? (
-        <Receipt>
-          <Label>Before your first buy</Label>
-          <Mono style={{ fontSize: 14, lineHeight: 20 }}>Where do you live? Baskets are not offered in every country.</Mono>
-          <CountryPicker onPick={setCountry} value={spend.country} />
-        </Receipt>
-      ) : blocked ? (
-        <Notice title="Buying is off" tone="warn">{blocked}</Notice>
-      ) : null}
+      {notice}
 
-      {!blocked && last.length > 0 ? (
+      {!closed && last.length > 0 ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <Chip label="From my spending" on={!again} onPress={() => { setAgain(false); setReview({ s: 'idle' }) }} />
           <Chip label="Same as last time" on={again} onPress={() => { setAgain(true); setReview({ s: 'idle' }) }} />
         </View>
       ) : null}
 
-      {blocked ? null : (
+      {closed ? null : (
         <Receipt>
-          <Label>This Friday&apos;s basket</Label>
+          <Label>{words.basketLabel}</Label>
           {preview.isPending && !offline ? <Mono style={{ color: p.mute, fontSize: 14 }}>Pricing every company...</Mono> : null}
           {offline ? (
             <View style={{ gap: 8 }}>
@@ -222,12 +251,17 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
             const shares = q ? q.shares : s?.price ? l.micros / 1e6 / s.price : null
             const impact = q ? q.priceImpactPct : s?.priceImpactPct
             const trip = q ? q.roundTripPct : s?.roundTripPct
-            const why = reasonFor(l.assetId, spend.entries, spend.habits, week, currency)
+            const why =
+              l.assetId === INDEX_LEG
+                ? toIndex
+                  ? `includes ${usdc(toIndex)} from what was left out`
+                  : 'spending with no company on Solana'
+                : reasonFor(l.assetId, spend.entries, spend.habits, week, currency)
             const bits = [
               why,
-              shares !== null && shares !== undefined ? (q ? '' : '~') + shares.toLocaleString(undefined, { maximumFractionDigits: shares < 1 ? 4 : 2 }) + ' shares' : null,
+              shares !== null && shares !== undefined ? (q ? '' : '~') + shares.toLocaleString(undefined, { maximumFractionDigits: shares < 1 ? 4 : 2 }) + ' × share price' : null,
               typeof impact === 'number' ? 'price impact ' + impact.toFixed(2) + '%' : null,
-              typeof trip === 'number' ? 'round trip ' + trip.toFixed(1) + '%' : null,
+              typeof trip === 'number' ? 'round trip ' + (Math.abs(trip) < 0.05 ? 0 : trip).toFixed(1) + '%' : null,
             ].filter(Boolean)
             return (
               <View key={l.assetId} style={{ gap: 2 }}>
@@ -240,17 +274,20 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
             <View style={{ gap: 2 }}>
               <Leader
                 label={INDEX_NAME}
-                sub={['spending with no company on Solana', preview.data.quotes.get(INDEX_LEG)?.priceImpactPct != null ? 'price impact ' + preview.data.quotes.get(INDEX_LEG)!.priceImpactPct!.toFixed(2) + '%' : null].filter(Boolean).join('. ')}
+                sub={[toIndex ? `includes ${usdc(toIndex)} from what was left out` : 'spending with no company on Solana', preview.data.quotes.get(INDEX_LEG)?.priceImpactPct != null ? 'price impact ' + preview.data.quotes.get(INDEX_LEG)!.priceImpactPct!.toFixed(2) + '%' : null].filter(Boolean).join('. ')}
                 value={usdc(preview.data.plan.indexMicros)}
               />
             </View>
           ) : null}
-          {leftOut.length > 0 ? (
+          {leftOut.rows.length > 0 || leftOut.lines.length > 0 ? (
             <View style={{ gap: 6 }}>
               <Rule />
               <Label>Left out</Label>
-              {leftOut.map((d) => (
-                <Leader key={d.assetId} label={d.name} sub={d.reason} tone="warn" value="not bought" />
+              {leftOut.rows.map((d) => (
+                <Leader key={d.assetId} label={d.name} sub={[d.micros ? `${usdc(d.micros)} planned` : null, d.reason].filter(Boolean).join('. ')} tone="warn" value="not bought" />
+              ))}
+              {leftOut.lines.map((line) => (
+                <Mono key={line} style={{ fontSize: 13, lineHeight: 19 }}>{line}</Mono>
               ))}
             </View>
           ) : null}
@@ -265,7 +302,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
               <Leader label="Network fees" sub={solText(quoted.cost.feeLamports)} value={usdc(lamportsUsd(quoted.cost.feeLamports, quoted.cost.solUsdMicros))} />
               <Leader
                 label="Account rent"
-                sub={`${solText(quoted.cost.rentLamports)}, ${quoted.cost.newAccounts ? `held by the network for ${quoted.cost.newAccounts} new stock account${quoted.cost.newAccounts > 1 ? 's' : ''} in your wallet` : 'no new accounts needed'}`}
+                sub={`${solText(quoted.cost.rentLamports)}, ${quoted.cost.newAccounts ? `a one-time network cost to open ${quoted.cost.newAccounts} new stock account${quoted.cost.newAccounts > 1 ? 's' : ''} in your wallet. Stockpile does not return it` : 'no new accounts needed'}`}
                 value={usdc(lamportsUsd(quoted.cost.rentLamports, quoted.cost.solUsdMicros))}
               />
               <Leader strong label="Cost to buy" sub={quoted.cost.pctOfBasket.toFixed(1) + '% of the basket, paid in SOL'} value={usdc(quoted.cost.totalMicros)} />
@@ -282,7 +319,6 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
           {review.again ? <LineButton label="Try again" onPress={() => void quote()} /> : null}
         </View>
       ) : null}
-      {quoted && quoted.dropped.length > 0 ? <Notice title="Some companies were left out" tone="warn">{quoted.legs.some((l) => l.assetId === INDEX_LEG) ? `Their dollars went to the rest of the basket, including the ${INDEX_NAME}. Check each amount above.` : 'Their dollars went to the rest of the basket. Nothing was substituted.'}</Notice> : null}
       {quoted && quoted.balances.usdcMicros < quoted.budgetMicros ? (
         <Notice title="Not enough USDC" tone="bad">{`You have ${usdc(quoted.balances.usdcMicros)} USDC and this basket needs ${usdc(quoted.budgetMicros)}. Add USDC to your wallet and check again.`}</Notice>
       ) : null}
@@ -292,16 +328,18 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
       {quoted && quoted.approvals > 1 ? (
         <Notice title={`Your wallet will ask ${quoted.approvals} times`} tone="ink">{`It takes ${quoted.maxPerRequest} transaction${quoted.maxPerRequest > 1 ? 's' : ''} per approval. Approve each one.`}</Notice>
       ) : null}
-      {quoted && quoted.mode === 'signAndSend' ? <Notice title="Your wallet sends for you" tone="ink">It signs and sends each purchase in one step, then we confirm it on Solana.</Notice> : null}
+      <SellConsent agreed={sellAgreed} mode={quoted?.mode} onChange={setSellAgreed} />
 
       {quoted ? <UnwrapConsent agreed={agreed} lamports={quoted.cost.unwrapsLamports} onChange={setAgreed} /> : null}
 
       {reviewing ? <Notice title="A tokenized stock follows a company's share price. Its value can fall, and it may not carry voting rights." tone="ink" /> : null}
 
-      {blocked ? null : reviewing && quoted ? (
+      {!closed && reviewing && quoted ? <IssuerDocs issuers={quoted.legs.map((l) => l.issuer)} /> : null}
+
+      {closed ? null : reviewing && quoted ? (
         <InkButton
           busy={review.s === 'signing'}
-          disabled={damaged || quoted.balances.usdcMicros < quoted.budgetMicros || quoted.balances.lamports < quoted.cost.totalLamports || (quoted.cost.unwrapsLamports > 0 && !agreed)}
+          disabled={damaged || quoted.balances.usdcMicros < quoted.budgetMicros || quoted.balances.lamports < quoted.cost.totalLamports || (quoted.cost.unwrapsLamports > 0 && !agreed) || sellHeld(quoted.mode, sellAgreed)}
           hint="Opens your wallet to approve the purchase"
           label={review.s === 'signing' ? 'Waiting for your wallet' : quoted.approvals > 1 ? `Approve in ${quoted.approvals} steps` : 'Approve and buy'}
           onPress={() => void approve(quoted)}
@@ -315,13 +353,9 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
         />
       )}
       {reviewing ? <LineButton disabled={review.s === 'signing'} label="Back to the basket" onPress={() => setReview({ s: 'idle' })} /> : null}
-      {!blocked && !reviewing ? <LineButton label="Skip this week" onPress={() => skipWeek(week)} /> : null}
-      {blocked ? null : (
-        <Mono style={{ color: p.mute, fontSize: 12, lineHeight: 17 }}>
-          {`Recorded for the next basket: ${spendMoney(spend.entries.filter((e) => weekKey(e.at) === weekKey(now)).reduce((s, e) => s + e.amountCents, 0), currency)}, plus your habits. It opens ${dayLabel(basketOpensAt(now))}.`}
-        </Mono>
-      )}
-      <Serif style={{ color: p.mute, fontSize: 12 }}>You hold what you buy in your own wallet. Stockpile never holds it.</Serif>
+      {!closed && !reviewing ? <LineButton label="Skip this week" onPress={() => skipWeek(week)} /> : null}
+      {words.footer(recorded, dayLabel(basketOpensAt(now))) ? <Mono style={{ color: p.mute, fontSize: 12, lineHeight: 17 }}>{words.footer(recorded, dayLabel(basketOpensAt(now)))}</Mono> : null}
+      {words.holdings ? <Serif style={{ color: p.mute, fontSize: 12 }}>{words.holdings}</Serif> : null}
     </View>
   )
 }

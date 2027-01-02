@@ -1,3 +1,6 @@
+import { IssuerDocs } from '@/features/basket/ui/issuer-docs'
+import { buyWords, sellHeld } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useState } from 'react'
 import { Linking, View } from 'react-native'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
@@ -12,6 +15,7 @@ import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, Stamp, usePaper } from '@/features/basket/ui/paper'
 import { buyProblem, declined, legWords, needsNewQuote } from '@/features/basket/ui/problems'
 import { RetryReview, shortOf } from '@/features/basket/ui/retry-review'
+import { SellConsent } from '@/features/basket/ui/sell-consent'
 import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
 import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
@@ -37,6 +41,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
   const [look, setLook] = useState<Look | null>(null)
   const never = useSpend().never
   const [agreed, setAgreed] = useUnwrapAgreed(look?.quote ?? null)
+  const [sellAgreed, setSellAgreed] = useUnwrapAgreed(look?.quote ?? null)
   const [until, setUntil] = useState<number | null>(null)
   const [signing, setSigning] = useState(false)
   // "Not the wallet this basket was made for" and a retry priced for the old wallet must go when the wallet does.
@@ -48,6 +53,8 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
   const bought = rows.filter((r) => r.l.status === 'confirmed')
   const pending = rows.filter((r) => isPending(r.l))
   const unknown = rows.filter((r) => isUnknown(r.l))
+  const gate = useBuyGate()
+  const words = buyWords(gate)
   const retryable = rows.filter((r) => canRetry(r.l) && !inFlight(r.l))
   const total = rows.reduce((s, r) => s + r.l.micros, 0)
   const paid = bought.reduce((s, r) => s + r.l.micros, 0)
@@ -117,12 +124,14 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
     setBusy(null)
   }
 
-  const retryOrders = orders.filter((o) => legsToRetry(o).length > 0)
+  // A retry is a buy: offered only on a clear yes, and the screen says why when legs wait for it.
+  const waiting = orders.filter((o) => legsToRetry(o).length > 0)
+  const retryOrders = gate.state === 'allowed' ? waiting : []
 
   return (
     <View style={{ gap: 14 }}>
       <Receipt>
-        <Label>This Friday&apos;s basket</Label>
+        <Label>{words.basketLabel}</Label>
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700' }}>{headline}</Serif>
         <Mono style={{ color: p.mute, fontSize: 13 }}>{`${state}${usdc(paid)} of ${usdc(total)} bought`}</Mono>
         <Rule />
@@ -162,6 +171,12 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
       {signing ? <WindowNotice noun="purchase" until={until} /> : null}
       {look ? <RetryReview note={look.note} quote={look.quote} /> : null}
       {look ? <UnwrapConsent agreed={agreed} lamports={look.quote.cost.unwrapsLamports} onChange={setAgreed} /> : null}
+      <SellConsent agreed={sellAgreed} mode={look?.quote.mode} onChange={setSellAgreed} />
+      {look ? <IssuerDocs issuers={look.quote.legs.map((l) => l.issuer)} /> : null}
+
+      {waiting.length > 0 && gate.state !== 'allowed' ? (
+        <Notice title={gate.state === 'refused' ? 'Buying is off' : 'Not checked yet'} tone="warn">{gate.state === 'refused' ? gate.reason : 'A retry is offered once your country has been checked.'}</Notice>
+      ) : null}
 
       {retryOrders.map((o) => {
         const n = legsToRetry(o).length
@@ -171,7 +186,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
             <View key={o.id} style={{ gap: 10 }}>
               <InkButton
                 busy={busy === o.id}
-                disabled={busy !== null || shortOf(reviewed) !== null || (reviewed.cost.unwrapsLamports > 0 && !agreed)}
+                disabled={busy !== null || shortOf(reviewed) !== null || (reviewed.cost.unwrapsLamports > 0 && !agreed) || sellHeld(reviewed.mode, sellAgreed)}
                 hint="Opens your wallet to approve the retry"
                 label={reviewed.approvals > 1 ? `Approve in ${reviewed.approvals} steps` : 'Approve and retry'}
                 onPress={() => void retry(o, reviewed)}

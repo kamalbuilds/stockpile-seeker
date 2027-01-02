@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stockpile: your week, bought as stocks</title>
+<meta name="description" content="An Android app for Solana Seeker that turns weekly spending into a small basket of tokenized stocks, approved in your own wallet.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Stockpile: your week, bought as stocks">
+<meta property="og:description" content="On Solana Seeker, your spending becomes a small basket of tokenized stocks, approved in your wallet.">
+<meta property="og:image" content="https://site-sand-delta-51.vercel.app/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/icon.png">
+<link rel="preload" href="/fonts/serif.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><a class="name" href="/"><img src="/icon.png" alt="">Stockpile</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://github.com/kamalbuilds/stockpile-seeker">Source</a></header>
+<main>
+<section class="hero">
+<div class="pitch">
+<h1>Your week, bought as stock tokens</h1>
+<p>On Solana Seeker, your spending becomes a small basket of tokenized stocks, approved in your wallet.</p>
+<a class="button" href="https://github.com/kamalbuilds/stockpile-seeker/releases/latest/download/app-release.apk">Download the APK from GitHub</a>
+<p class="where">Not offered in the US, UK, Canada, Australia, India, Switzerland and <a href="/terms#countries">other restricted countries</a>.</p>
+</div>
+<div class="till" data-ui hidden>
+<div class="slip">
+<div class="budget"><h2>Friday's basket</h2><button type="button" id="less" aria-label="Lower the weekly amount">−</button><b id="budget" aria-live="polite"></b><button type="button" id="more" aria-label="Raise the weekly amount">+</button></div>
+<div class="cols"><span>This week you spent</span><span>In tokens</span></div>
+<ul id="rows"></ul>
+<p id="empty" hidden>Add some spending and the basket prints here.</p>
+<p class="rule">Split by what you spent. Money with no listed company buys an S&amp;P 500 token: all of it when you spent with no listed company, otherwise at most a fifth of the basket, and none of a basket under $5. Each stock gets at least $1.</p>
+</div>
+</div>
+<noscript><p>The app splits your weekly amount across the companies you spent with, at least $1 each and five at most. Money with no listed company buys an S&amp;P 500 token: all of it when you spent with no listed company, otherwise at most a fifth of the basket, and none of a basket under $5.</p></noscript>
+</section>
+
+<section class="week">
+<h2>One week, on the phone</h2>
+<ol>
+<li>
+<div><h3>You say what you pay for</h3><p>Set habits once, scan a barcode, add a one-off buy or paste statement lines, which are read on your phone. Here five brands split $25.</p></div>
+<img src="/screens/spending.webp" srcset="/screens/spending.webp 540w, /screens/spending-2x.webp 1080w" sizes="(max-width: 860px) 90vw, 400px" width="540" height="650" loading="lazy" alt="Amount chips and the first basket: 25 dollars split into Amazon 12.26, McDonald&#39;s 6.13, Coca-Cola 3.07, Netflix 2.12 and Apple 1.42">
+</li>
+<li>
+<div><h3>Friday shows what it left out</h3><p>Netflix would have moved the price 1.86%, over the 1% limit, so its $2.12 went to the S&amp;P 500 token. The basket still totals $25.</p></div>
+<img src="/screens/left-out.webp" srcset="/screens/left-out.webp 540w, /screens/left-out-2x.webp 1080w" sizes="(max-width: 860px) 90vw, 400px" width="540" height="330" loading="lazy" alt="S&amp;P 500 line, Netflix not bought at 1.86 percent price impact, its 2.12 moved to the index, basket total 25 dollars">
+</li>
+<li>
+<div><h3>You approve in your wallet</h3><p>One approval covers the basket when your wallet can sign the buys together; the app tells you first if it needs more.</p></div>
+<img src="/screens/approve.webp" srcset="/screens/approve.webp 540w, /screens/approve-2x.webp 1080w" sizes="(max-width: 860px) 90vw, 400px" width="540" height="555" loading="lazy" alt="Account rent and cost to buy, the issuer&#39;s legal documents and the Approve and buy button">
+</li>
+<li>
+<div><h3>Scan what you buy</h3><p>Point the camera at a barcode and the app names the company behind the product. Record the purchase, or open the company's stock token.</p></div>
+<img src="/screens/scan.webp" srcset="/screens/scan.webp 540w, /screens/scan-2x.webp 1080w" sizes="(max-width: 860px) 90vw, 400px" width="540" height="688" loading="lazy" alt="Camera view with a barcode and Coca-Cola Original found, made by Coca-Cola">
+</li>
+</ol>
+</section>
+
+<section class="checks">
+<div>
+<h2>Checked before your wallet opens</h2>
+<div class="slip proof">
+<p class="line"><span>Netflix</span><b>not bought</b></p>
+<p class="small">$2.12 planned. Price impact 1.86% is over 1%. From the Friday in the screens above.</p>
+<p class="small">A test buy of Coca-Cola, 0.10 USDC, run by script on 15 December 2026, <a href="https://solscan.io/tx/62qwVFi5yWC62TnWL9ELNj6jpixfG7d4KEAG7nQuaEW2YpGW28kecqGYw2d174sGkUJKyQSvMT6GKVJdUtTtGfT">finalized on Solana mainnet</a>.</p>
+</div>
+</div>
+<div class="slip rules">
+<dl>
+<div><dt><span>Price impact</span><b>max 1%</b></dt><dd>A buy that would move the token's price by more is refused, with the reason shown.</dd></div>
+<div><dt><span>Gap to CoinGecko</span><b>max 5%</b></dt><dd>A quote further than this from CoinGecko's price for the same stock, either way, or with nothing to compare, is refused.</dd></div>
+<div><dt><span>Selling straight back</span><b>max 2%</b></dt><dd>The app also quotes selling straight back. If that round trip would lose more, the stock is left out of a basket, and a single buy is refused.</dd></div>
+</dl>
+<p>The tokens land in your wallet. You can sell them back to USDC in the app if your wallet can sign without sending. If it cannot, the app says so before you buy. A quote that has gone stale is never sent to your wallet, and every purchase review links the issuer's legal documents.</p>
+</div>
+</section>
+
+<section class="faq">
+<h2>Questions</h2>
+<details><summary>Do I own shares?</summary><p>No. You hold a token that follows a share price. It carries no vote and no shareholder claim on the company, and its issuer can freeze, pause or move tokens.</p></details>
+<details open><summary>Who holds my money?</summary><p>You do. The app never has your funds or your keys. Your USDC stays in your wallet until you approve a swap, which runs through Jupiter.</p></details>
+<details><summary>What does it cost?</summary><p>The app adds no fee. You need USDC for the basket and a little SOL. You pay Solana network fees, the market price spread, and about 5 cents of SOL for each stock new to your wallet, which the app does not return when you sell.</p></details>
+<details><summary>Where can I use it?</summary><p>Not in the United States or its territories, the United Kingdom, Canada, Australia, India, Switzerland and the other countries <a href="/terms#countries">listed in the terms</a>. Buying is also refused when the app cannot read your country. Ondo tokens are left out in more places than xStocks tokens, including the European Economic Area, Brazil and Singapore. Elsewhere you are responsible for checking that your local law allows it.</p></details>
+</section>
+</main>
+<script type="module" src="/app.js"></script>
+<footer><span>The app is not offered to residents of the United States and its territories, the United Kingdom, Canada, Australia, India, Switzerland and <a href="/terms#countries">other restricted countries</a>. Tokenized stocks give price exposure, not shareholder rights. Market data by CoinGecko.</span><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://github.com/kamalbuilds/stockpile-seeker/issues">Support</a></footer>
+</body>
+</html>

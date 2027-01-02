@@ -213,7 +213,7 @@ export function makeWorld() {
       id,
       name: id.toUpperCase() + ' Inc',
       symbol: id.toUpperCase() + 'x',
-      issuer: 'xstocks',
+      issuer: 'xStocks',
       mint,
       decimals: 8,
       multiplier: 1,
@@ -663,12 +663,14 @@ async function route(w, url, init) {
       if (q.outputMint === USDC && w.mints[q.inputMint]) {
         const c = w.mints[q.inputMint]
         if (c.noRoute) return json({ errorCode: 'COULD_NOT_FIND_ANY_ROUTE', error: 'Could not find any route' }, 400)
-        const out = BigInt(Math.floor(Number(q.amount) * (c.sellRate ?? 1)))
+        const out = BigInt(Math.floor(Number(q.amount) * (c.sellRate ?? c.usdPerRaw ?? 1)))
         return json({ ...q, inAmount: q.amount, outAmount: String(out), otherAmountThreshold: String((out * 99n) / 100n), priceImpactPct: c.impact, routePlan: [], ...(c.saleQuoteLies ?? {}) })
       }
       const cfg = w.mints[q.outputMint]
       if (!cfg || cfg.noRoute) return json({ error: 'Could not find any route' }, 400)
       const out = BigInt(Math.floor(Number(q.amount) * cfg.rate * (cfg.outScale ?? 1)))
+      const paidMicros = q.inputMint === WSOL ? (Number(q.amount) * w.solUsdMicros) / 1e9 : Number(q.amount)
+      if (out > 0n) cfg.usdPerRaw = paidMicros / Number(out)
       return json({ ...q, ...(cfg.quoteLies ?? {}), inAmount: cfg.quoteLies?.inAmount ?? q.amount, outAmount: String(out), priceImpactPct: cfg.impact })
     }
     if (u.pathname.endsWith('/swap')) {
@@ -679,14 +681,14 @@ async function route(w, url, init) {
       return json(await buildSwap(w, body))
     }
   }
-  if (u.host === 'shelf-api-rose.vercel.app' && u.pathname === '/api/country') return json({ country: 'IN' })
+  if (u.host === 'shelf-api-rose.vercel.app' && u.pathname === '/api/country') return json({ country: 'AE', issuers: w.issuers ?? ['xStocks', 'Ondo Finance'] })
   if (u.host === 'shelf-api-rose.vercel.app' && u.pathname === '/api/basket') {
     const ids = u.searchParams.get('ids').split(',').filter(Boolean)
     const micros = u.searchParams.get('micros').split(',').filter(Boolean).map(Number)
     const index = u.searchParams.get('index')
     const leg = (id, m) => {
       const s = w.shelf[id]
-      return s && { reference: 100, referenceSource: 'coingecko', referenceAt: new Date(clock.now - 3_600_000).toISOString(), ...s, image: null, price: 100, micros: m }
+      return s && { issuer: 'xStocks', reference: 100, referenceSource: 'coingecko', referenceAt: new Date(clock.now - 3_600_000).toISOString(), ...s, image: null, price: 100, micros: m }
     }
     const answer = json({ legs: ids.map((id, i) => leg(id, micros[i])).filter(Boolean), index: index ? leg('sp500', Number(index)) : null })
     if (!w.noServerDate) answer.headers.set('date', new Date(w.serverNow ?? clock.now).toUTCString())
@@ -863,7 +865,7 @@ export const diskSpend = () => JSON.parse(disk.get('spend:spend') ?? '{}')
 export const wipeDisk = () => disk.clear()
 
 // One fully wired test: world, network, wallet, a booted app and a spend record that plans a basket from the given habits.
-export async function setup({ habits = [['nflx', 200], ['aapl', 150], ['tsla', 150]], budget = 5_000_000, country = 'IN', wallet: walletOpts, worldTweaks } = {}) {
+export async function setup({ habits = [['nflx', 200], ['aapl', 150], ['tsla', 150]], budget = 5_000_000, country = 'AE', wallet: walletOpts, worldTweaks } = {}) {
   // The previous test's app is dead: its poll loops must not write to this test's disk or talk to this test's chain.
   kill()
   for (let i = 0; i < 3; i++) await tick()

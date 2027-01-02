@@ -80,9 +80,12 @@ export async function getIssuers(id) {
   return { d, md, reference, referenceAt, issuers }
 }
 
-export async function getAsset(id) {
+// buyer comes from countries.js: an issuer it does not allow is shown with its price and never offered for buying.
+export async function getAsset(id, buyer) {
   const [{ d, md, reference, issuers }, solRef] = await Promise.all([getIssuers(id), solReference()])
-  const liquid = issuers.filter((i) => i.routable)
+  for (const i of issuers) i.buy = buyer.allows(i.issuer)
+  // best is the only issuer an app offers to buy, installed v0.3.0 included: with none allowed it offers nothing.
+  const liquid = issuers.filter((i) => i.routable && i.buy)
   const best = liquid.length ? liquid.reduce((a, b) => (b.price < a.price ? b : a)) : null
 
   let chart = []
@@ -110,7 +113,7 @@ export async function getAsset(id) {
     name: d.name,
     symbol: d.symbol?.toUpperCase(),
     type: d.asset_type,
-    image: d.image?.large || d.image?.small || null,
+    image: d.asset_type === 'commodity' ? null : d.image?.large || d.image?.small || null,
     brands: catalog[d.id]?.brands || [],
     reference: {
       price: reference,
@@ -124,6 +127,7 @@ export async function getAsset(id) {
     solReference: solRef,
     issuers,
     best: best ? best.mint : null,
+    buyRefusal: buyer.refusal,
     minLiquidityUsd: MIN_LIQUIDITY_USD,
     chart,
     issuerCountAllChains: (d.tokens || []).length,

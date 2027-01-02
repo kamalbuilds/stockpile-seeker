@@ -19,7 +19,7 @@ test('left out: at 10 dollars a company that fits the count but not the dollar i
   const { plan, lines } = run([habit('a', 5000), habit('b', 3000), habit('c', 1900), habit('d', 10)], 10)
   assert.deepEqual(plan.legs.map((l) => l.assetId), ['a', 'b', 'c'])
   assert.equal(lines.length, 1)
-  assert.match(lines[0], /^D: its share of a \$10 basket is under the \$1 a stock needs/)
+  assert.match(lines[0], /^D: its part of a \$10 basket is under the \$1 a stock needs/)
 })
 
 test('left out: a sixth company is left out by the count of five, not by its dollar share', () => {
@@ -34,7 +34,7 @@ test('left out: the index share is one of the five, and the line says so', () =>
   assert.ok(plan.indexMicros > 0)
   assert.equal(plan.legs.length, 4)
   assert.deepEqual(lines.length, 1)
-  assert.match(lines[0], /^E: you spend more on 4 other companies, and a basket buys at most 5 stocks, with the S&P 500 share counting as one\./)
+  assert.match(lines[0], /^E: you spend more on 4 other companies, and a basket buys at most 5 stocks, with the S&P 500 token counting as one\./)
 })
 
 test('left out: nothing is left out when every company is bought', () => {

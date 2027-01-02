@@ -1,0 +1,75 @@
+<!doctype html>
+<!-- NOT LIVE. Privacy page for the release that ships PR 2 (usage counts and share links). Copy over site/privacy/index.html when that release ships, not before, and set the date. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stockpile privacy policy</title>
+<meta name="description" content="What the Stockpile app stores, what leaves your phone and who receives it.">
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="legal">
+<header><a class="name" href="/"><img src="/icon.png" alt="">Stockpile</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://github.com/kamalbuilds/stockpile-seeker">Source</a></header>
+<main>
+<h1>Privacy policy</h1>
+<p>Effective with the release that adds usage counts and share links. This covers the Stockpile Android app (package com.kamalbuilds.shelf), its server and this website. The developer is kamalbuilds.</p>
+<p>In short: there is no account, no advertising and no third-party analytics code. Usage counts are off until you say yes. The app needs outside services to price and buy tokens, and they receive what is listed here.</p>
+<h2>Usage counts, only if you say yes</h2>
+<p>After your first barcode scan or first basket review, the app asks once. If you say yes, it records these steps from then on, including the one you just finished: a barcode scan with the camera, a basket reviewed, each Friday basket with a confirmed purchase, a tap on Share, and opening the app from a shared link. Each is recorded the first time only, except Friday baskets.</p>
+<ul>
+<li>A record holds a random id, the name of the step and, for a bought basket, the date of the Friday that opened it. The id is made on your phone when you say yes, and is not derived from your device, wallet or identity. The storage service also records the time each record arrived.</li>
+<li>Records never hold a wallet address, amounts, products, companies, barcodes, statement text, country, location or IP address.</li>
+<li>Records go to our server and are kept in private Vercel Blob storage in the United States (region iad1), with no automatic expiry.</li>
+<li>Our server holds your IP address in memory for about a minute to limit the request rate and does not write it with a record.</li>
+<li>If you say no, you are not asked again. The switch "Usage counts" in Settings turns counting on or off at any time. While it is off, no records are sent.</li>
+<li>Switching counts off deletes the records your phone has sent. If the phone is offline, the app tries again each time you open it, and keeps the id only until the delete succeeds.</li>
+<li>Uninstalling or clearing the app's data does not delete these records. Switch counts off first if you want them removed.</li>
+</ul>
+<h2>Sharing</h2>
+<p>The share card goes only to the app you pick in Android's share sheet. It carries company names, never amounts, balances or a wallet address. The link in it opens the app, or a web page on our server if the app is not installed. The link's address names the companies on the card. That page sets no cookies and loads no scripts, and your country decides whether it shows a download button.</p>
+<h2>What stays on your phone</h2>
+<ul>
+<li>Your spending entries and habits, weekly amount, currency, the country you choose, companies you excluded and weeks you skipped.</li>
+<li>Records of your buys and sales, scanned products, text you pasted or typed and have not yet used, reminder settings, the last list of stock tokens the app fetched, and your wallet's public address with its connection token.</li>
+<li>Reminders are scheduled on the phone itself. Statement text you paste is read on the phone and stays there.</li>
+</ul>
+<p>Android's backup feature, if you have it on, may copy this app data to your Google account.</p>
+<h2>What the camera does</h2>
+<p>Camera pictures are used to read barcodes on the phone and are not uploaded. Barcode reading uses Google ML Kit, which may send Google device, app and performance information under <a href="https://developers.google.com/ml-kit/android-data-disclosure">Google's ML Kit disclosure</a>.</p>
+<h2>What our server receives</h2>
+<p>The app calls our server at shelf-api-rose.vercel.app, hosted by Vercel. Like any web server it sees your IP address.</p>
+<ul>
+<li>Barcode numbers you scan. The server looks them up at Open Food Facts, Open Beauty Facts, Open Products Facts and UPCitemdb.</li>
+<li>Words you type into search, which the server matches against its own company list.</li>
+<li>The companies, each company's dollar amount and any S&amp;P 500 amount of a basket you ask to be priced or are about to buy. No wallet address goes with them.</li>
+<li>Your wallet's public address and the stock tokens it holds, to show your holdings, every minute while that screen is open. The sell screen may send the one token you are selling. The phone filters its tokens against a list of stock tokens first, so nothing else in the wallet is named. The server passes the address to CoinGecko.</li>
+<li>Which stock and token you are viewing (the company, the token's public mint and pool addresses) and your phone's currency when it is not US dollars.</li>
+<li>The companies on your shelf, sent again every 60 seconds while the shelf is open.</li>
+<li>The country you choose in the app, or on first run the region set on your phone until you choose, sent every minute while the app is open, and when you open a stock, price a basket or are about to buy.</li>
+<li>Your country and region, worked out by Vercel from your IP address. Both this and your chosen country are used to apply the buying restrictions.</li>
+</ul>
+<p>To answer, the server asks CoinGecko, Jupiter and Solana's public RPC about companies, token addresses and amounts. Your wallet address reaches only CoinGecko, for your holdings.</p>
+<p>We do not write these requests to a database; usage counts, described above, are the one thing we store. The server holds some answers in memory or cache for a short time (up to about five days for barcode lookups), and Vercel keeps request logs, which can include what is in the request (the address and stock tokens, barcode, search words, companies, basket amounts and chosen country), under its own retention rules.</p>
+<h2>What your phone sends to others</h2>
+<ul>
+<li><b>Solana public RPC</b> (api.mainnet-beta.solana.com): your wallet address, balance and transaction history checks, your .skr name and Seeker Genesis Token, and signed transactions.</li>
+<li><b>Jupiter</b> (lite-api.jup.ag): your wallet address, the tokens and the amounts, to quote and build swaps.</li>
+<li><b>Your wallet app</b>: the transactions you are asked to approve.</li>
+<li><b>Image hosts</b> such as CoinGecko and the product databases: your IP address, when pictures load.</li>
+<li>Solscan, CoinGecko, the issuers' legal documents and other sites open in your browser only when you tap a link.</li>
+</ul>
+<p>These stay on your phone, apart from the share card you choose to send: scanned product names and brands, statement text, the list of companies you never buy, reminder settings, and every token in your wallet other than stock tokens.</p>
+<p>Each of these services applies its own privacy policy. Transactions on Solana are public and permanent; nobody, including us, can erase them.</p>
+<h2>This website</h2>
+<p>It sets no cookies and loads no third-party scripts. The example basket runs in your browser. Vercel, which hosts it, keeps ordinary request logs.</p>
+<h2>Why, and your choices</h2>
+<p>The data above is used only to run the features you ask for, to apply the country restriction and, if you said yes, to count whether people come back. We do not sell it. To delete usage records, switch "Usage counts" off in Settings first. To delete what the app holds on the phone, clear the app's storage in Android settings or uninstall it, and remove any Android backup in your Google account. To ask about or request deletion of data, open an issue at <a href="https://github.com/kamalbuilds/stockpile-seeker/issues">github.com/kamalbuilds/stockpile-seeker/issues</a>. Issues are public, so do not put personal details or a wallet address in one; we will agree a private way to continue.</p>
+<h2>Age</h2>
+<p>Stockpile is for adults aged 18 or over. It is not meant for children.</p>
+<h2>Changes</h2>
+<p>If the app starts collecting something new, this page changes first and the date above is updated.</p>
+</main>
+<footer><span>Stockpile is not offered to residents of the United States and its territories, the United Kingdom, Canada, Australia, India, Switzerland and <a href="/terms#countries">other restricted countries</a>. Tokenized stocks give price exposure, not shareholder rights. Market data by CoinGecko.</span><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://github.com/kamalbuilds/stockpile-seeker/issues">Support</a></footer>
+</body>
+</html>

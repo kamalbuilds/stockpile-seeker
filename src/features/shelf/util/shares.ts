@@ -27,3 +27,7 @@ export function sharePremium(i: {
 }): number | null {
   return sharePrice(i) === null ? null : i.premiumPct
 }
+
+// Exchanges quote a stock token either per share or per raw token, and say which nowhere. The two prices agree only
+// while one token is one share, so only then is a venue compared.
+export const oneTokenIsOneShare = (multiplier: number | null | undefined) => typeof multiplier === 'number' && Math.abs(multiplier - 1) <= 0.001

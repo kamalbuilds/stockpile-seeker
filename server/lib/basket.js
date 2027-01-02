@@ -10,7 +10,6 @@ export const MAX_BASKET_MICROS = 100_000_000
 export const MAX_IMPACT_PCT = 1
 export const MAX_REFERENCE_GAP_PCT = 5
 export const MAX_ROUND_TRIP_PCT = 2
-export const BLOCKED_COUNTRIES = ['US', 'GB', 'CA', 'AU', 'PR', 'GU', 'VI', 'AS', 'MP']
 
 const ID = /^[a-z0-9-]{1,80}$/
 const MICROS = /^[1-9][0-9]{0,9}$/
@@ -46,7 +45,7 @@ export function parseBasket({ ids, micros: amounts, index } = {}) {
 
 // One Jupiter quote per candidate issuer at the leg's own dollar size. Buyable only at or under 1% impact. Never substitutes silently:
 // the leg names the issuer and mint it would buy, or says why it cannot.
-async function quoteLeg(id, amount) {
+async function quoteLeg(id, amount, allows) {
   const leg = { id, name: catalog[id]?.name ?? null, symbol: catalog[id]?.symbol.toUpperCase() ?? null, image: null, issuer: null, mint: null, decimals: null, multiplier: null, price: null, micros: amount, buyable: false, priceImpactPct: null, roundTripPct: null, reference: null, referenceSource: null, referenceAt: null, reason: null }
   const fail = (reason) => ({ ...leg, reason })
   if (id !== INDEX_ID && !catalog[id].onSolana) return fail('No Solana token for this company')
@@ -61,7 +60,9 @@ async function quoteLeg(id, amount) {
   leg.image = asset.d.image?.large || asset.d.image?.small || null
   // The price the app checks the swap against: CoinGecko's per-share price with its time, or null. Never derived from a Jupiter quote.
   if (asset.reference) Object.assign(leg, { reference: asset.reference, referenceSource: 'coingecko', referenceAt: asset.referenceAt })
-  const usable = asset.issuers.filter((i) => i.multiplier != null && i.decimals != null).slice(0, 3)
+  const allowed = asset.issuers.filter((i) => allows(i.issuer))
+  if (asset.issuers.length && !allowed.length) return fail('No token of this company can be bought where you are')
+  const usable = allowed.filter((i) => i.multiplier != null && i.decimals != null).slice(0, 3)
   if (!usable.length) {
     return fail(
       asset.issuers.length ? 'Share multiplier could not be read, so no price is shown' : 'No Solana token for this company',
@@ -114,10 +115,10 @@ async function quoteLeg(id, amount) {
   }
 }
 
-export async function getBasket({ ids, micros: amounts, index }) {
+export async function getBasket({ ids, micros: amounts, index }, allows) {
   const [legs, idx] = await Promise.all([
-    Promise.all(ids.map((id, k) => quoteLeg(id, amounts[k]))),
-    index === null ? null : quoteLeg(INDEX_ID, index),
+    Promise.all(ids.map((id, k) => quoteLeg(id, amounts[k], allows))),
+    index === null ? null : quoteLeg(INDEX_ID, index, allows),
   ])
   return idx ? { legs, index: idx } : { legs }
 }
