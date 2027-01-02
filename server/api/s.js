@@ -18,7 +18,7 @@ export function sharePage(ids, blocked) {
   const names = [...new Set(ids)].map(nameOf).filter(Boolean).slice(0, 5)
   const rows = names.map((n) => `<li><b>${escape(n)}</b><i></i><s aria-label="price kept private"></s></li>`).join('')
   const action = blocked
-    ? '<p class="note">Stockpile is not available in your country.</p>'
+    ? '<p class="note">Stockpile is not offered in your country.</p>'
     : `<a class="button" href="${APK}">Download the Android app</a>
 <p class="note">Not offered in the United States or its territories, the United Kingdom, Canada, Australia or India.</p>`
   return `<!doctype html>
