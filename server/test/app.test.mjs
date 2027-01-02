@@ -5,7 +5,7 @@ import { INDEX_ID } from '../lib/basket.js'
 import app from '../api/app.js'
 import asset from '../api/asset.js'
 import basket from '../api/basket.js'
-import { jupiterPrice, PRICES, RPC, mint, rpc, stubFetch } from './_stub.mjs'
+import { JUP, jupiter, jupiterPrice, PRICES, RPC, mint, rpc, stubFetch } from './_stub.mjs'
 
 let stub
 const realNow = Date.now
@@ -95,4 +95,31 @@ test('from 1 March an old version is told to update in words it shows as they ar
   assert.equal(page.body.best, null)
   assert.ok(page.body.issuers.some((i) => i.price > 0), 'prices stay')
   assert.equal((await call(asset, { id: 'microsoft', app: '0.5.0' })).body.best, A)
+})
+
+test('the deepest token is passed over where its issuer may not be bought, for new and old versions', async () => {
+  const BACKPACK = 'AAPLEBackpackMint1111111111111111111111111'
+  const deep = (id) => [
+    [RPC, rpc({ [A]: mint(8, flat), [ONDO]: mint(9, flat), [BACKPACK]: mint(8, flat) })],
+    [new RegExp('/rwas/' + id + '\\?tokens=true'), () => ({ id, name: 'Apple', symbol: 'aapl', asset_type: 'etf', tokenized_market_data: { current_price: 334.3, last_updated: '2027-01-02T08:00:00Z' }, tokens: [token(BACKPACK, 'Backpack'), token(ONDO, 'Ondo Finance'), token(A, 'xStocks')] })],
+    [/onchain\/networks\/solana\/tokens\/multi\//, () => ({ data: [row(BACKPACK, 334.3, 9e6), row(ONDO, 334.3, 8e5), row(A, 334.31, 4e5)] })],
+    [PRICES, jupiterPrice()],
+    [JUP, jupiter({ [A]: { out: '1490000', impact: '0.0001' }, [ONDO]: { out: '14990000', impact: '0.0001' }, [BACKPACK]: { out: '1499000', impact: '0.0001' }, ['sell:' + A]: { out: '4990000', impact: '0' }, ['sell:' + ONDO]: { out: '4990000', impact: '0' } })],
+  ]
+  stub = stubFetch(deep('amazon'))
+  const pick = async (country, version) => (await call(basket, { ids: 'amazon', micros: '5000000', ...version }, country)).body.legs[0].issuer
+  for (const version of [{ app: '0.5.0' }, {}]) {
+    assert.equal(await pick('KE', version), 'Ondo Finance', 'the deepest allowed one')
+    assert.equal(await pick('DE', version), 'xStocks', 'Ondo is not offered in Germany, and Backpack nowhere')
+  }
+})
+
+test('an old version: Jupiter being busy is asked again, not remembered as no route', async () => {
+  let busy = true
+  const honest = jupiter({ [A]: { out: '897000', impact: '0.0001' }, ['sell:' + A]: { out: '2994000', impact: '0' } })
+  stub = stubFetch([[JUP, (m) => (busy ? { status: 429, body: {} } : honest(m))], ...market('nvidia')])
+  const ask = async () => (await call(basket, { ids: 'nvidia', micros: '3000000' }, 'DE')).body.legs[0]
+  assert.equal((await ask()).buyable, false)
+  busy = false
+  assert.equal((await ask()).buyable, true)
 })
