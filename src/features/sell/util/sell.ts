@@ -1,26 +1,18 @@
-import {
-  getBase64Decoder,
-  getBase64Encoder,
-  getTransactionDecoder,
-  type Address,
-  type TransactionMessageBytesBase64,
-} from '@solana/kit'
+import type { Address } from '@solana/kit'
 
 import { chain } from '@/features/basket/data-access/basket-orders'
-import { APPROVAL_ANSWER_MS, assertUnwrapAgreed, FEES_ROSE, feesRoseOver, legOf, quoteStale, signAndRecord, walletSupport, type BuiltLeg, type LegSpec, type Wallet } from '@/features/basket/util/buy-basket'
+import { APPROVAL_ANSWER_MS, assertUnwrapAgreed, BasketError, FEES_ROSE, feesRoseOver, legOf, quoteStale, signAndRecord, walletSupport, type BuiltLeg, type LegSpec, type Wallet } from '@/features/basket/util/buy-basket'
+import { askJupiter, assemble, type JupBuild } from '@/features/basket/util/jupiter'
 import { broadcast, releaseIntents, retryableLegs, startOrder, type Order } from '@/features/basket/util/order'
 import {
-  ataAddress,
   assertQuoteMatches,
   routeMintsOf,
   checkGroundTruth,
-  SWAP_SLIPPAGE_BPS,
+  SimulationFailed,
   USDC,
   verifyBuySwap,
   withBlockhash,
-  WSOL,
   type SwapExpectation,
-  type VerifiedSwap,
 } from '@/features/basket/util/verify-swap'
 import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { mainnetRpc } from '@/features/wallet/data-access/mainnet-rpc'
@@ -28,17 +20,13 @@ import { mainnetRpc } from '@/features/wallet/data-access/mainnet-rpc'
 import { readHolding, SellError, type Reference } from '../data-access/holding'
 import { getSells, openSales, sellStore, settleSell } from '../data-access/sell-orders'
 import { signOnlyProven } from './sell-gate'
-import { hasPendingSale, judgeQuote, lossPct, parseUnits, rawForDollars, rawForPercent, windowSeconds } from './sell-math'
+import { hasPendingSale, judgeQuote, lossPct, rawForDollars, rawForPercent, windowSeconds } from './sell-math'
 
-const JUP = 'https://lite-api.jup.ag/swap/v1'
-const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 // Every call out of the app ends after this long, so a stalled connection cannot hold a sale.
 const NET_MS = 10_000
 const stop = () => AbortSignal.timeout(NET_MS)
 // A quote older than this is never signed: the prices behind it have moved.
 const MAX_QUOTE_AGE_MS = 45_000
-// At sale time the swap must still return at least this share of the USDC shown at review.
-const MIN_OUT_PERCENT = 98n
 // A dollar target is met when the quote lands within this many thousandths above it.
 const TARGET_BAND = 5n
 
@@ -49,82 +37,35 @@ export class SaleFeeRise extends SellError {
   readonly code = FEES_ROSE
 }
 
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const usd = (micros: bigint | number) => '$' + (Number(micros) / 1e6).toFixed(2)
 
 export type Portion = { kind: 'percent'; percent: number } | { kind: 'dollars'; micros: bigint }
 
-interface JupQuote {
-  inAmount: string
-  outAmount: string
-  otherAmountThreshold: string
-  priceImpactPct: string
-  [k: string]: unknown
-}
-
-async function jup(path: string, init?: RequestInit): Promise<{ status: number; body: any }> {
-  for (let i = 0; i < 4; i++) {
-    let res: Response
-    try {
-      res = await fetch(JUP + path, { ...init, signal: stop() })
-    } catch {
-      throw new SellError('Could not reach Jupiter. Check your connection and try again.')
-    }
-    if (res.status !== 429) return { status: res.status, body: await res.json().catch(() => null) }
-    await sleep(700 * 2 ** i)
-  }
-  throw new SellError('Jupiter is busy right now. Try again in a minute.')
-}
-
-// Tries the safer route set first, then any route: a token with thin liquidity can still be sold.
-async function jupQuote(inputMint: string, amount: bigint): Promise<JupQuote> {
-  for (const restrict of [true, false]) {
-    const { status, body } = await jup(
-      `/quote?inputMint=${inputMint}&outputMint=${USDC}&amount=${amount}&slippageBps=${SWAP_SLIPPAGE_BPS}&restrictIntermediateTokens=${restrict}`,
-    )
-    const verdict = judgeQuote(status, body)
-    if (verdict === 'ok') {
-      try {
-        assertQuoteMatches(body, { inputMint, outputMint: USDC, amount })
-      } catch {
-        throw new SellError('Jupiter returned a quote that does not match this sale.')
-      }
-      return body as JupQuote
-    }
-    if (verdict === 'no-route') continue
-    throw new SellError(
-      verdict === 'unavailable'
-        ? 'Jupiter is not answering right now. Try again in a minute.'
-        : body?.error || 'Jupiter refused this quote.',
-    )
-  }
-  throw new NoRoute('There is no route to sell this token for USDC right now.')
-}
-
-async function jupSwap(q: JupQuote, owner: string): Promise<{ swapTransaction: string }> {
-  const { status, body } = await jup('/swap', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      quoteResponse: q,
-      userPublicKey: owner,
-      dynamicComputeUnitLimit: true,
-      prioritizationFeeLamports: { priorityLevelWithMaxLamports: { maxLamports: 20000, priorityLevel: 'medium' } },
-    }),
+// The price and the swap in one answer, for a token the wallet sells.
+async function jupBuild(inputMint: string, amount: bigint, owner: string): Promise<JupBuild> {
+  const { status, body } = await askJupiter({ amount, inputMint, outputMint: USDC, taker: owner }).catch((e: unknown) => {
+    throw new SellError(e instanceof Error ? e.message : 'Could not reach Jupiter. Check your connection and try again.')
   })
-  if (status < 200 || status >= 300 || !body?.swapTransaction)
-    throw new SellError(body?.error || 'Jupiter could not build this sale.')
-  return body
+  const verdict = judgeQuote(status, body)
+  if (verdict === 'no-route') throw new NoRoute('There is no route to sell this token for USDC right now.')
+  if (verdict !== 'ok') throw new SellError((body as { error?: string } | null)?.error || 'Jupiter refused this quote.')
+  try {
+    assertQuoteMatches(body as JupBuild, { inputMint, outputMint: USDC, amount })
+  } catch {
+    throw new SellError('Jupiter returned a quote that does not match this sale.')
+  }
+  return body as JupBuild
 }
 
 type Want = SwapExpectation & { rpc: typeof mainnetRpc }
 
+// The sale as it was reviewed: one built swap, and what its bytes and its simulation say.
 interface Prepared {
   want: Want
   rawIn: bigint
   outAmount: bigint
+  // The least the signed bytes allow the sale to pay, read from those bytes and never from Jupiter's own field.
   minOut: bigint
-  priceImpactPct: number | null
   txBase64: string
   lastValidBlockHeight: number
   feeLamports: number
@@ -135,57 +76,45 @@ interface Prepared {
   startSlot?: number
 }
 
-// The one place a sale meets the engine's checks. The static check reads the route bytes front to back; the ground truth simulates the
-// exact bytes and reads the owner's balances before and after. Either one failing refuses the sale. ground=false re-checks final bytes only.
-async function proveSale(want: Want, minOut: bigint, ground: boolean): Promise<{ verified: VerifiedSwap; unwrapped: bigint }> {
-  const verified = await verifyBuySwap(want)
-  const unwrapped = ground ? (await checkGroundTruth(want, verified, minOut)).unwrapped : 0n
-  return { verified, unwrapped }
-}
+const wantOf = (q: Pick<SaleQuote, 'owner' | 'mint' | 'rawIn' | 'outAmount' | 'routeMints'>, txBase64: string): Want => ({
+  txBase64,
+  owner: q.owner,
+  inMint: q.mint,
+  outMint: USDC,
+  micros: q.rawIn,
+  outAmount: q.outAmount.toString(),
+  routeMints: q.routeMints,
+  rpc: mainnetRpc,
+})
 
-// Quote, build and prove one sale. The blockhash here is Jupiter's and is replaced right before the wallet opens.
-async function prepare(owner: string, mint: string, rawIn: bigint): Promise<Prepared> {
-  const q = await jupQuote(mint, rawIn)
-  const outAmount = parseUnits(q.outAmount)
-  const minOut = parseUnits(q.otherAmountThreshold)
-  if (outAmount === null || minOut === null || minOut > outAmount || q.inAmount !== rawIn.toString())
-    throw new SellError('Jupiter returned a quote that does not match this sale.')
-  const impact = Number(q.priceImpactPct) * 100
-  const swap = await jupSwap(q, owner)
-  const want: Want = {
-    txBase64: swap.swapTransaction,
-    owner,
-    inMint: mint,
-    outMint: USDC,
-    micros: rawIn,
-    outAmount: q.outAmount,
-    routeMints: routeMintsOf(q as Parameters<typeof routeMintsOf>[0]),
-    rpc: mainnetRpc,
-  }
-  const { verified, unwrapped } = await proveSale(want, minOut, true)
-  const message = getTransactionDecoder().decode(getBase64Encoder().encode(swap.swapTransaction)).messageBytes
-  const wsolAta = await ataAddress(owner, TOKEN, WSOL)
-  const kept = verified.ataCreates.filter((a) => a !== wsolAta)
-  const [fee, rent] = await Promise.all([
-    mainnetRpc
-      .getFeeForMessage(getBase64Decoder().decode(message) as TransactionMessageBytesBase64, { commitment: 'confirmed' })
-      .send({ abortSignal: stop() }),
-    kept.length ? mainnetRpc.getMinimumBalanceForRentExemption(165n).send({ abortSignal: stop() }) : Promise.resolve(0n),
-  ])
-  if (fee.value === null) throw new SellError('Could not read the network fee for this sale.')
+// The one place a sale meets the engine's checks. The static check reads the route bytes front to back; the ground truth simulates the
+// exact bytes and reads the owner's balances before and after, fee and rent included. Either one failing refuses the sale.
+async function prove(want: Want, rawIn: bigint): Promise<Prepared> {
+  const verified = await verifyBuySwap(want)
+  const truth = await checkGroundTruth(want, verified)
   return {
     want,
     rawIn,
-    outAmount,
-    minOut,
-    priceImpactPct: Number.isFinite(impact) ? impact : null,
-    txBase64: swap.swapTransaction,
+    outAmount: BigInt(want.outAmount),
+    minOut: verified.minOut,
+    txBase64: want.txBase64,
     lastValidBlockHeight: 0,
-    feeLamports: Number(fee.value),
-    rentLamports: kept.length * Number(rent),
-    newAccounts: kept.length,
-    unwrapsLamports: Number(unwrapped),
+    feeLamports: Number(truth.fee),
+    rentLamports: Number(truth.rent),
+    newAccounts: truth.newAccounts,
+    unwrapsLamports: Number(truth.unwrapped),
   }
+}
+
+// The reviewed sale itself, proven again as the chain stands now. Jupiter is not asked again, so the least it pays is the minimum the person read.
+// Jupiter's blockhash runs out before a review does, and a node reports no fee for an old one, so a fresh one goes in first.
+async function proveReviewed(q: SaleQuote): Promise<Prepared> {
+  const { value } = await mainnetRpc.getLatestBlockhash({ commitment: 'confirmed' }).send({ abortSignal: stop() })
+  const prep = await prove(wantOf(q, withBlockhash(q.txBase64, value.blockhash)), q.rawIn).catch((e: unknown) => {
+    throw e instanceof SimulationFailed ? new SellError('This sale would fail right now, most often because the price moved. Nothing was sold. Review the sale again.') : e
+  })
+  if (prep.minOut !== q.minOut) throw new SellError('The least this sale pays is not the minimum you reviewed, so nothing was sold. Review the sale again.')
+  return prep
 }
 
 // One fresh confirmed blockhash on the sale, read right before the wallet opens. Returns the sale with its real expiry and tells the screen when the approval window closes.
@@ -263,7 +192,10 @@ export interface SaleQuote {
   all: boolean
   shares: number | null
   outAmount: bigint
+  // The least the reviewed swap can pay. The wallet is asked to sign exactly that swap.
   minOut: bigint
+  txBase64: string
+  routeMints: string[]
   priceImpactPct: number | null
   referencePrice: number | null
   lossPct: number | null
@@ -290,18 +222,28 @@ export async function quoteSale(owner: string, mint: string, ref: Reference, por
   if (hold.frozen) throw new SellError('This token account is frozen by its issuer, so it cannot be sold.')
 
   let rawIn: bigint
+  let sized: JupBuild | undefined
+  let at = 0
+  const price = async (amount: bigint) => {
+    const b = await jupBuild(mint, amount, owner)
+    at = Date.now()
+    return b
+  }
   if (portion.kind === 'percent') {
     rawIn = rawForPercent(hold.balance, portion.percent)
-    if (rawIn === 0n) throw new SellError('That is too small a part of what you hold. Choose a larger share or All.')
+    if (rawIn === 0n) throw new SellError('That is too small a part of what you hold. Choose a larger part or All.')
   } else {
     const target = portion.micros
-    const worth = BigInt((await jupQuote(mint, hold.balance)).outAmount)
+    const everything = await price(hold.balance)
+    const worth = BigInt(everything.outAmount)
     if (worth < target)
       throw new SellError(`You hold about ${usd(worth)} of this, less than ${usd(target)}. Choose All to sell everything.`)
     rawIn = rawForDollars(target, { inRaw: hold.balance, outMicros: worth }) as bigint
     if (rawIn > hold.balance) rawIn = hold.balance
+    if (rawIn === hold.balance) sized = everything
     for (let i = 0; i < 3; i++) {
-      const out = BigInt((await jupQuote(mint, rawIn)).outAmount)
+      if (sized?.inAmount !== rawIn.toString()) sized = await price(rawIn)
+      const out = BigInt(sized.outAmount)
       if (out >= target && out * 1000n <= target * (1000n + TARGET_BAND)) break
       const next = rawForDollars(target, { inRaw: rawIn, outMicros: out })
       if (next === null || next === rawIn || (next > hold.balance && rawIn === hold.balance)) break
@@ -309,9 +251,19 @@ export async function quoteSale(owner: string, mint: string, ref: Reference, por
     }
   }
 
-  const prep = await prepare(owner, mint, rawIn)
+  const once = async (q: JupBuild) => {
+    const routeMints = routeMintsOf(q)
+    const { txBase64 } = assemble(q, owner)
+    return { prep: await prove(wantOf({ owner, mint, rawIn, outAmount: BigInt(q.outAmount), routeMints }, txBase64), rawIn), q, routeMints, txBase64 }
+  }
+  // One new quote settles most sales that fail within seconds of being built. Nothing has been shown yet.
+  const { prep, q, routeMints, txBase64 } = await once(sized?.inAmount === rawIn.toString() ? sized : await price(rawIn)).catch(async (e: unknown) => {
+    if (e instanceof SimulationFailed) return once(await price(rawIn))
+    throw e
+  })
+  const impact = Number(q.priceImpactPct) * 100
   const shares = sharesFromRaw(rawUiAmount(rawIn, hold.decimals), hold.multiplier)
-  const [lamports, sol] = await Promise.all([solBalance(owner), jupQuote(WSOL, 1_000_000_000n).catch(() => null)])
+  const lamports = await solBalance(owner)
   return {
     owner,
     mint,
@@ -325,22 +277,24 @@ export async function quoteSale(owner: string, mint: string, ref: Reference, por
     shares,
     outAmount: prep.outAmount,
     minOut: prep.minOut,
-    priceImpactPct: prep.priceImpactPct,
+    txBase64,
+    routeMints,
+    priceImpactPct: Number.isFinite(impact) ? impact : null,
     referencePrice: ref.price,
     lossPct: lossPct(ref.price, shares, prep.outAmount),
     feeLamports: prep.feeLamports,
     rentLamports: prep.rentLamports,
     newAccounts: prep.newAccounts,
     unwrapsLamports: prep.unwrapsLamports,
-    solUsdMicros: sol ? Number(sol.outAmount) : null,
+    solUsdMicros: ref.solPrice && ref.solPrice > 0 ? Math.round(ref.solPrice * 1e6) : null,
     lamports,
-    at: Date.now(),
+    at,
   }
 }
 
 let busy = false
 
-// Rebuilds the sale fresh, asks the wallet, writes the signed sale to disk, then sends it. A refusal by the verifier or the wallet leaves nothing behind.
+// Proves the reviewed sale again, asks the wallet, writes the signed sale to disk, then sends it. A refusal by the verifier or the wallet leaves nothing behind.
 export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (untilMs: number, answerBy: number) => void): Promise<Order> {
   if (busy) throw new SellError('A sale is already running.')
   busy = true
@@ -357,9 +311,7 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
     openSales.add(id)
     const order = await signOnlyProven<Prepared, Order>({
       check: async () => {
-        const prep = await prepare(quoted.owner, quoted.mint, quoted.rawIn)
-        if (prep.outAmount * 100n < quoted.outAmount * MIN_OUT_PERCENT)
-          throw new SellError('The price moved since you looked. Review the sale again.')
+        const prep = await proveReviewed(quoted)
         assertUnwrapAgreed(prep.unwrapsLamports, quoted.unwrapOk, quoted.unwrapsLamports, SellError)
         if (feesRoseOver(quoted.feeLamports + quoted.rentLamports, prep.feeLamports + prep.rentLamports))
           throw new SaleFeeRise('Network fees and account rent are now higher than the sale you approved. Review the sale again.')
@@ -367,7 +319,7 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
         return prep
       },
       freshen: (prep) => freshen(prep, onWindow),
-      recheck: async (prep) => void (await proveSale(prep.want, prep.minOut, false)),
+      recheck: async (prep) => void (await verifyBuySwap(prep.want)),
       sign: async (prep) => {
         // The multiplier in the spec is a placeholder: commit writes the real one, which may be unknown (null).
         const spec: LegSpec = {
@@ -401,6 +353,12 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
           await signAndRecord(wallet, support, id, [built], (legs) =>
             sellStore.save({ ...record, legs: legs.map((l) => ({ ...l, side: 'sell' as const, multiplier: quoted.multiplier })) }),
             sellStore,
+            {
+              beforeWallet: () => {
+                // A BasketError, so that the engine passes it on as it is: the wallet never opened and is not to blame.
+                if (quoteStale(quoted.at, MAX_QUOTE_AGE_MS)) throw new BasketError('This quote is out of date. Review the sale again.')
+              },
+            },
           )
         } catch (e) {
           releaseIntents(sellStore, id, [quoted.mint], e instanceof Error ? e.message : 'The wallet did not sign.')

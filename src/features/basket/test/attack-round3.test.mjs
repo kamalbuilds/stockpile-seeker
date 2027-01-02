@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import * as kit from '@solana/kit'
 
-import { ataOf, clock, diskOrders, kill, legStates, MINT, makeWallet, planOf, proc, quote, RENT, restart, setup, SRC, submit, tick, until, USDC, retry } from './harness.mjs'
+import { ataOf, clock, diskOrders, kill, legStates, MINT, makeWallet, planOf, onBuild, proc, quote, rebuild, RENT, restart, routeAccounts, routeData, setup, SRC, submit, tick, until, USDC, retry, wireBuild } from './harness.mjs'
 import { disk } from './mmkv-double.mjs'
 
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
@@ -19,7 +19,7 @@ const SEND = (max = 10) => ({ max_transactions_per_request: max, features: ['sol
 const ONE = [['aapl', 100]]
 const MIN = 60_000
 const DAY = 86_400_000
-const APPLE = { mint: MINT('aapl'), name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
+const APPLE = { company: 'aapl', mint: MINT('aapl'), issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
 const SOLREF = (at = new Date(Date.now() - 60_000)) => ({ price: 200, source: 'coingecko', at: at.toISOString() })
 const WITH_SOL = (at = new Date(Date.now() - 60_000), servedAt = Date.now()) => ({ ...APPLE, solReference: SOLREF(at), servedAt })
 
@@ -627,59 +627,17 @@ async function solMarket(ctx, opts = {}) {
   const JUP = 'JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4'
   const build = (q) => {
     const ata = (at, m, program) => ({ programAddress: 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL', data: Uint8Array.from([1]), accounts: [[owner, WS], [at, W], [owner, WS], [m, RO], [SYSTEM, RO], [program, RO]] })
-    const ixs = [
-      { programAddress: 'ComputeBudget111111111111111111111111111111', data: cat([2], le(90_000, 4)) },
-      { programAddress: 'ComputeBudget111111111111111111111111111111', data: cat([3], le(1000, 8)) },
+    const role = (ix) => ({ ...ix, accounts: ix.accounts.map(([address, role]) => ({ address, role })) })
+    const setup = [
       ...(wrapped === null ? [ata(wsolAta, WSOL, TOKEN)] : []),
       { programAddress: SYSTEM, data: cat(le(2, 4), le(q.inAmount, 8)), accounts: [[owner, WS], [wsolAta, W]] },
       { programAddress: TOKEN, data: Uint8Array.from([17]), accounts: [[wsolAta, W]] },
       ata(outAta, mint, TOKEN22),
-      {
-        programAddress: JUP,
-        data: cat(
-          [0xe5, 0x17, 0xcb, 0x97, 0x7a, 0xe3, 0xad, 0x2a],
-          le(1, 4),
-          [0, 100, 0, 1],
-          le(q.inAmount, 8),
-          le(q.outAmount, 8),
-          le(100, 2),
-          [0],
-        ),
-        accounts: [
-          [TOKEN, RO],
-          [owner, WS],
-          [wsolAta, W],
-          [outAta, W],
-          [JUP, RO],
-          [mint, RO],
-          [JUP, RO],
-          [world.mintOf('msft'), RO],
-          [JUP, RO],
-        ],
-      },
-      {
-        programAddress: TOKEN,
-        data: Uint8Array.from([9]),
-        accounts: [
-          [wsolAta, W],
-          [owner, W],
-          [owner, WS],
-        ],
-      },
-    ].map((ix) => ({ ...ix, accounts: (ix.accounts ?? []).map(([address, role]) => ({ address, role })) }))
-    const blockhash = kit.getBase58Decoder().decode(Uint8Array.from({ length: 32 }, (_, i) => (i === 0 ? ++world.swapCount : i * 3 + 1)))
-    const lastValidBlockHeight = world.height + 150
-    const m = kit.pipe(
-      kit.createTransactionMessage({ version: 0 }),
-      (x) => kit.setTransactionMessageFeePayer(owner, x),
-      (x) => kit.setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight: BigInt(lastValidBlockHeight) }, x),
-      (x) => kit.appendTransactionMessageInstructions(ixs, x),
-    )
-    const built = { id: 'aapl', mint, lastValidBlockHeight, creates: [outAta], inAmount: BigInt(q.inAmount), inMint: WSOL, outAmount: BigInt(q.outAmount) }
-    world.swaps.set(blockhash, built)
-    world.swapByMint.set(mint, built)
-    Object.assign(state, { lamIn: built.inAmount, out: built.outAmount })
-    return { swapTransaction: kit.getBase64EncodedWireTransaction(kit.compileTransaction(m)), lastValidBlockHeight }
+    ].map(role)
+    const route = { programAddress: JUP, data: routeData(q.inAmount, q.outAmount), accounts: routeAccounts({ owner, from: wsolAta, to: outAta, inMint: WSOL, outMint: mint, inProgram: TOKEN, outProgram: TOKEN22 }) }
+    const cleanup = role({ programAddress: TOKEN, data: Uint8Array.from([9]), accounts: [[wsolAta, W], [owner, W], [owner, WS]] })
+    Object.assign(state, { lamIn: BigInt(q.inAmount), out: BigInt(q.outAmount) })
+    return wireBuild(world, q, { cleanup, impact: '0.001', route, setup }, { creates: [outAta], id: 'aapl', mint })
   }
   const ownerAfter = () => BigInt(world.lamports) - 5090n - BigInt(RENT) - state.lamIn - BigInt(opts.drain ?? 0) + (wrapped === null ? 0n : wrapped + BigInt(RENT))
   const view = (after) => (a) => {
@@ -691,7 +649,7 @@ async function solMarket(ctx, opts = {}) {
   const real = globalThis.fetch
   globalThis.fetch = async (url, init) => {
     const u = new URL(String(url))
-    if (u.pathname.endsWith('/quote')) {
+    if (u.pathname.endsWith('/build')) {
       const { inputMint, outputMint, amount } = Object.fromEntries(u.searchParams)
       const answer = (out) =>
         reply({
@@ -705,15 +663,15 @@ async function solMarket(ctx, opts = {}) {
       if (outputMint === WSOL)
         return answer(Number(amount) * (opts.lamportsPerMicro ?? LAMPORTS_PER_MICRO) * (opts.solTimes ?? 1))
       if (inputMint === WSOL && outputMint === mint)
-        return answer((Number(amount) * (opts.rawPerLamport ?? 1 / LAMPORTS_PER_MICRO)) / (opts.payTimes ?? 1))
-    }
-    if (u.pathname.endsWith('/swap')) {
-      const { quoteResponse } = JSON.parse(init.body)
-      if (quoteResponse.inputMint === WSOL) return reply(build(quoteResponse))
+        return reply(build({ inputMint, outputMint, inAmount: amount, outAmount: String(Math.floor((Number(amount) * (opts.rawPerLamport ?? 1 / LAMPORTS_PER_MICRO)) / (opts.payTimes ?? 1))) }))
+      // The way back: the same pool, the other way round.
+      if (inputMint === mint && outputMint === 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')
+        return answer((Number(amount) * (opts.payTimes ?? 1)) / (opts.rawPerLamport ?? 1 / LAMPORTS_PER_MICRO) / (opts.lamportsPerMicro ?? LAMPORTS_PER_MICRO))
     }
     return real(url, init)
   }
-  lie('getMultipleAccounts', (body, [addresses]) => void (body.result.value = addresses.map(view(false))))
+  // The lookup table of the route is read through the same method, and is the harness's own.
+  lie('getMultipleAccounts', (body, [addresses]) => void (body.result.value = addresses.map((a, i) => (body.result.value[i]?.data?.parsed ? body.result.value[i] : view(false)(a)))))
   lie('simulateTransaction', (body, [, config]) => void (body.result.value = { ...body.result.value, err: null, accounts: config.accounts.addresses.map(view(true)) }))
   // The landed swap as a node reports it: lamports on the owner, and a wrapped SOL row only for an account that existed before and was closed.
   lie('getTransaction', (body) => {
@@ -769,7 +727,9 @@ test('basket price: a stock price dated 10 minutes ahead of the service clock is
 test('SOL buy: a real-sized buy of a 140 dollar stock with a multiplier is bought, and the same buy at a 100 times worse stock quote is refused when it is quoted, with both prices in the refusal', async () => {
   for (const multiplier of [1.0028, 10]) {
     const NVDA = {
+      company: 'aapl',
       mint: MINT('aapl'),
+      issuer: 'xStocks',
       name: 'Nvidia',
       symbol: 'NVDAx',
       decimals: 8,
@@ -927,19 +887,15 @@ async function sale(tweak) {
 for (const percent of [95n, 96n, 99n, 101n]) {
   test('sale: a route built to sell ' + percent + '% of the amount shown is refused by the bytes', async () => {
     await assert.rejects(
-      sale(() => {
-        const real = globalThis.fetch
-        globalThis.fetch = async (url, init) => {
-          const res = await real(url, init)
-          if (!String(url).endsWith('/swap')) return res
-          const body = await res.json()
-          const wire = Buffer.from(body.swapTransaction, 'base64')
-          const at = wire.indexOf(Buffer.from(le(100_000_000, 8)))
-          assert.ok(at > 0)
-          wire.set(le(1_000_000n * percent, 8), at)
-          return reply({ ...body, swapTransaction: wire.toString('base64') })
-        }
-      }),
+      sale(() =>
+        rebuild((ixs) =>
+          ixs.map((ix) => {
+            if (!ix.programAddress.startsWith('JUP6')) return ix
+            assert.deepEqual(ix.data.slice(8, 16), le(100_000_000, 8))
+            return { ...ix, data: cat(ix.data.slice(0, 8), le(1_000_000n * percent, 8), ix.data.slice(16)) }
+          }),
+        ),
+      ),
       /spends a different amount/,
     )
   })
@@ -1054,15 +1010,14 @@ function tableTurns(ctx) {
       const table = { data: { parsed: { info, type: 'lookupTable' }, program: 'address-lookup-table', space: 120 }, executable: false, lamports: 1, owner: 'AddressLookupTab1e1111111111111111111111111', space: 120 }
       return reply({ jsonrpc: '2.0', id: req.id, result: { context: { slot: ctx.world.height }, value: [table] } })
     }
-    const res = await real(url, init)
-    if (!String(url).endsWith('/swap')) return res
-    const body = await res.json()
-    const compiled = kit.getCompiledTransactionMessageDecoder().decode(kit.getTransactionDecoder().decode(kit.getBase64Encoder().encode(body.swapTransaction)).messageBytes)
-    const message = kit.decompileTransactionMessage(compiled, { lastValidBlockHeight: BigInt(body.lastValidBlockHeight) })
-    addresses = [...new Set(message.instructions.flatMap((ix) => ix.accounts ?? []).filter((a) => a.role === W).map((a) => a.address))]
-    const packed = kit.compressTransactionMessageUsingAddressLookupTables(message, { [TABLE]: addresses })
-    return reply({ ...body, swapTransaction: kit.getBase64EncodedWireTransaction(kit.compileTransaction(packed)) })
+    return real(url, init)
   }
+  onBuild((body) => {
+    const all = [...body.setupInstructions, body.swapInstruction].flatMap((ix) => ix.accounts)
+    // A table only grows: the sale that checks the way back is built after the purchase and uses the same one.
+    addresses = [...new Set([...addresses, ...all.filter((a) => a.isWritable && !a.isSigner && a.pubkey !== ctx.wallet.account.address).map((a) => a.pubkey)])]
+    return { ...body, addressesByLookupTableAddress: { [TABLE]: addresses } }
+  })
   return () => (simulated = false)
 }
 for (const kind of ['basket', 'single buy', 'sale'])

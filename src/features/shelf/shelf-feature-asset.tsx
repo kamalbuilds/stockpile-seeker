@@ -1,3 +1,5 @@
+import { buyWords } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -6,6 +8,7 @@ import { Card } from 'heroui-native/card'
 import { Chip } from 'heroui-native/chip'
 import { ActivityIndicator, Image, Text, useWindowDimensions, View } from 'react-native'
 
+import { useSpend } from '@/features/basket/data-access/spend-store'
 import { shelfApi, type Asset, type Issuer } from '@/features/shelf/data-access/shelf-api'
 import { addToShelf, useShelf } from '@/features/shelf/data-access/shelf-store'
 import { closeLabel, compactUsd, pct, usd } from '@/features/shelf/util/format'
@@ -19,11 +22,13 @@ import { Sparkline } from '@/features/shelf/ui/sparkline'
 import { deviceCurrency, localMoney } from '@/features/shelf/util/currency'
 import { Label, Mono, Serif, usePaper } from '@/features/basket/ui/paper'
 import { displayName } from '@/features/basket/ui/names'
+import { useUpdateNeeded } from '@/features/basket/ui/update-needed'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import { formatError } from '@/features/wallet/util/format-error'
 
 export function ShelfFeatureAsset({ id }: { id: string }) {
-  const asset = useQuery({ queryFn: () => shelfApi.asset(id), queryKey: ['asset', id], refetchInterval: 30_000 })
+  const { country } = useSpend()
+  const asset = useQuery({ queryFn: () => shelfApi.asset(id, country), queryKey: ['asset', id, country], refetchInterval: 30_000 })
   const { width } = useWindowDimensions()
   const p = usePaper()
   const cur = deviceCurrency()
@@ -90,11 +95,11 @@ export function ShelfFeatureAsset({ id }: { id: string }) {
       <Sparkline color={up ? p.good : p.bad} height={72} markAt={a.close?.at} points={a.chart} width={width - 32} />
 
       <SessionStrip asset={a} best={best} />
-      <Verdict asset={a} best={best} />
+      <Verdict asset={{ ...a, serverBest: asset.data?.best ?? null }} best={best} />
       {target ? <SolanaChart insights={insights.data} issuer={target} width={width - 32} /> : null}
       {target ? <ExchangeCompare insights={insights.data} issuer={target} /> : null}
       {target ? <LiveTape insights={insights.data} symbol={target.symbol} /> : null}
-      <Holders insights={insights.data} />
+      {target ? <Holders insights={insights.data} symbol={target.symbol} /> : null}
       {target ? <SmartMoney insights={insights.data} symbol={target.symbol} /> : null}
 
       <View className="gap-2">
@@ -105,7 +110,7 @@ export function ShelfFeatureAsset({ id }: { id: string }) {
       </View>
 
       <BuyPanel asset={a} fx={fx} issuer={best} />
-      <TokenFacts insights={insights.data} />
+      {target ? <TokenFacts insights={insights.data} symbol={target.symbol} /> : null}
       <ShelfButton asset={a} />
       <CoinGeckoAttribution />
     </ShellUiPage>
@@ -113,6 +118,7 @@ export function ShelfFeatureAsset({ id }: { id: string }) {
 }
 
 function SessionStrip({ asset, best }: { asset: Asset; best: Issuer | null }) {
+  const words = buyWords(useBuyGate())
   if (!asset.session) return null
   if (asset.session === 'OPEN') {
     return (
@@ -130,14 +136,17 @@ function SessionStrip({ asset, best }: { asset: Asset; best: Issuer | null }) {
       {asset.close ? (
         <Text className="text-sm text-muted">
           Tokenized {asset.symbol} has moved {pct(asset.close.movePct)} since the {closeLabel(asset.close.at)} close (
-          {usd(asset.close.price)}). You can buy it right now, hours before any broker opens.
+          {usd(asset.close.price)}).{words.closedStrip(!!best)}
         </Text>
       ) : null}
     </Card>
   )
 }
 
-function Verdict({ asset, best }: { asset: Asset; best: Issuer | null }) {
+function Verdict({ asset, best }: { asset: Asset & { serverBest: string | null }; best: Issuer | null }) {
+  const gate = useBuyGate()
+  const words = buyWords(gate)
+  const update = useUpdateNeeded()
   const skipped = asset.issuers.filter((i) => i.mint !== asset.best && sharePrice(i))
   const priciest = skipped.reduce<Issuer | null>(
     (m, i) => ((sharePremium(i) ?? -1e9) > (m ? (sharePremium(m) ?? -1e9) : -1e9) ? i : m),
@@ -145,24 +154,33 @@ function Verdict({ asset, best }: { asset: Asset; best: Issuer | null }) {
   )
   return (
     <Card className="gap-2 border border-success/40 p-4">
-      <Label>Stockpile verdict</Label>
-      {best ? (
+      <Label>{best ? words.assetLabel(best.mint === asset.serverBest) : 'On Solana'}</Label>
+      {gate.state !== 'allowed' && (best || asset.issuers.some((i) => i.routable)) ? (
+        <Text className="text-base text-foreground">{gate.state === 'refused' ? gate.reason : 'Your country could not be checked yet. Prices stay visible.'}</Text>
+      ) : best ? (
         <Text className="text-base text-foreground">
-          Buy <Text className="font-bold">{best.symbol}</Text> from {best.issuer}:{' '}
+          <Text className="font-bold">{best.symbol}</Text> from {best.issuer}:{' '}
           {sharePrice(best) != null ? `${usd(sharePrice(best))} a share, ` : ''}
           {sharePremium(best) != null ? `${pct(sharePremium(best))} vs the all-issuer price, ` : ''}
-          {compactUsd(best.liquidityUsd)} in pools
-          {best.priceImpactPct != null ? `, ${best.priceImpactPct.toFixed(2)}% impact on $5` : ''}.
+          {compactUsd(best.liquidityUsd)} in pools.
+        </Text>
+      ) : asset.buyRefusal === 'unknown' ? (
+        <Text className="text-base text-foreground">Your country could not be read, so nothing is offered for buying.</Text>
+      ) : update ? (
+        <Text className="text-base text-foreground">This version of Stockpile is too old to buy. Prices stay visible, and you can still sell what you hold.</Text>
+      ) : asset.issuers.some((i) => i.routable && i.buy === false) ? (
+        <Text className="text-base text-foreground">
+          Stockpile does not offer {asset.name} for buying where you are. Prices stay visible, and you can still sell what you hold.
         </Text>
       ) : (
         <Text className="text-base text-foreground">
           No Solana version of {asset.name} has {compactUsd(asset.minLiquidityUsd)} of liquidity and a live Jupiter
-          route. Holding off is the call.
+          route right now.
         </Text>
       )}
       {priciest && (sharePremium(priciest) ?? 0) > 0.5 ? (
         <Text className="text-sm text-muted">
-          Skip {priciest.issuer}: {pct(sharePremium(priciest))} above the all-issuer price with{' '}
+          {priciest.issuer} is {pct(sharePremium(priciest))} above the all-issuer price with{' '}
           {compactUsd(priciest.liquidityUsd)} of liquidity.
         </Text>
       ) : null}
@@ -175,7 +193,7 @@ function IssuerRow({ issuer: i, isBest, minLiquidity }: { issuer: Issuer; isBest
   const premium = sharePremium(i)
   const status = !price
     ? i.multiplier == null
-      ? 'Share ratio unreadable'
+      ? 'Price per share unreadable'
       : 'No onchain price'
     : i.liquidityUsd < minLiquidity
       ? 'Too thin'

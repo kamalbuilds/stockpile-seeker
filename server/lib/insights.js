@@ -86,12 +86,18 @@ async function candles(pool, cfg) {
 }
 
 // Cheapest exchange with a real order book: at least $2K of depth inside 2% on both sides and $5K of 24h volume.
-async function exchanges(id) {
-  const j = await cg(`/rwas/${encodeURIComponent(id)}/tickers?depth=true`, 60_000)
+// The tickers cover every issuer's token of the company, so only those of the token with this mint are compared.
+async function exchanges(id, mint) {
+  const [d, j] = await Promise.all([
+    cg(`/rwas/${encodeURIComponent(id)}?tokens=true&tokenized_market_data=true`, 60_000),
+    cg(`/rwas/${encodeURIComponent(id)}/tickers?depth=true`, 60_000),
+  ])
+  const coin = (d.tokens || []).find((t) => t.platforms?.solana === mint)?.id
+  if (!coin) throw new Error('this token is not listed for the company')
   const venues = j.tickers
     .filter(
       (t) =>
-        isSymbol(t.base) && isSymbol(t.target) && !NOT_A_VENUE.has(t.market.identifier) && !t.is_stale && !t.is_anomaly,
+        t.coin_id === coin && isSymbol(t.base) && isSymbol(t.target) && !NOT_A_VENUE.has(t.market.identifier) && !t.is_stale && !t.is_anomaly,
     )
     .map((t) => ({
       venue: t.market.name,
@@ -177,7 +183,7 @@ export async function getInsights({ id, mint, pool, cur }) {
     part(() => concentration(mint)),
     need(pool, () => tape(pool, mint, cfg)),
     need(pool, () => candles(pool, cfg)),
-    part(() => exchanges(id)),
+    part(() => exchanges(id, mint)),
     part(() => smartMoney(mint)),
     part(() => tokenFacts(mint, cfg)),
     cur ? part(() => fx(cur)) : Promise.resolve({ ok: false, error: 'no currency requested' }),

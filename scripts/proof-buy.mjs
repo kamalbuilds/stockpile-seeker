@@ -1,18 +1,28 @@
-// Mainnet proof run of Shelf's buy path without the phone UI:
-// Shelf API picks the issuer -> Jupiter quote + swap -> sign with a local keypair -> send -> poll to a terminal state -> read the token balance.
+// Mainnet proof run of Stockpile's buy path without the phone UI:
+// Stockpile API picks the issuer -> Jupiter Swap API V2 /build -> assemble -> simulate -> sign with a local keypair -> send -> poll to a terminal state -> read the token balance.
 // usage: node scripts/proof-buy.mjs <keypair.json> <rwa-id> <usd>
+//        node scripts/proof-buy.mjs --dry <wallet address> <rwa-id> <usd>   builds and simulates for that wallet, and stops: no key, nothing signed
 import { readFileSync } from 'node:fs'
 import {
+  appendTransactionMessageInstructions,
+  compileTransaction,
+  compressTransactionMessageUsingAddressLookupTables,
   createKeyPairFromBytes,
+  createTransactionMessage,
   getAddressFromPublicKey,
+  getBase58Decoder,
   getBase64Encoder,
   getBase64EncodedWireTransaction,
-  getTransactionDecoder,
-  signTransaction,
   getSignatureFromTransaction,
+  pipe,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
+  signTransaction,
 } from '@solana/kit'
 
-const [keyPath, assetId = 'coca-cola', usd = '0.1'] = process.argv.slice(2)
+const args = process.argv.slice(2)
+const dry = args[0] === '--dry'
+const [who, assetId = 'coca-cola', usd = '0.1'] = dry ? args.slice(1) : args
 const RPC = 'https://api.mainnet-beta.solana.com'
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
 const rpc = async (method, params) =>
@@ -24,43 +34,62 @@ const rpc = async (method, params) =>
     })
   ).json()
 
-const kp = await createKeyPairFromBytes(new Uint8Array(JSON.parse(readFileSync(keyPath, 'utf8'))))
-const owner = await getAddressFromPublicKey(kp.publicKey)
-const asset = await (await fetch(`https://shelf-api-rose.vercel.app/api/asset?id=${assetId}`)).json()
-const issuer = asset.issuers.find((i) => i.mint === asset.best)
-if (!issuer) throw new Error('Shelf found no routable issuer')
+const kp = dry ? null : await createKeyPairFromBytes(new Uint8Array(JSON.parse(readFileSync(who, 'utf8'))))
+const owner = kp ? await getAddressFromPublicKey(kp.publicKey) : who
+const asset = await (await fetch(`https://shelf-api-rose.vercel.app/api/asset?id=${assetId}&app=0.5.0`)).json()
+// best is null where buying is not offered. A dry run buys nothing, so it takes the deepest xStocks token then.
+const issuer = asset.issuers.find((i) => i.mint === asset.best) ?? (dry ? asset.issuers.find((i) => i.issuer === 'xStocks') : undefined)
+if (!issuer) throw new Error('Stockpile found no routable issuer')
 console.log(`owner ${owner}\nbuying $${usd} of ${issuer.symbol} (${issuer.issuer}) mint ${issuer.mint}`)
 
 const amount = Math.round(Number(usd) * 1e6)
-const quote = await (
+const build = await (
   await fetch(
-    `https://lite-api.jup.ag/swap/v1/quote?inputMint=${USDC}&outputMint=${issuer.mint}&amount=${amount}&slippageBps=100`,
+    `https://api.jup.ag/swap/v2/build?inputMint=${USDC}&outputMint=${issuer.mint}&amount=${amount}&taker=${owner}&slippageBps=100&transactionVersion=0&dynamicSwap=false&computeUnitPricePercentile=medium&maxBytes=1200`,
   )
 ).json()
-if (!quote.outAmount) throw new Error('no quote: ' + JSON.stringify(quote))
+if (!build.outAmount) throw new Error('no swap: ' + JSON.stringify(build))
 const mult = Number.isFinite(issuer.multiplier) && issuer.multiplier > 0 ? issuer.multiplier : null
 const shares = (rawUi) => (mult === null ? 'unknown (multiplier unread)' : rawUi * mult)
 console.log(
-  `quote out ${shares(quote.outAmount / 10 ** issuer.decimals)} ${issuer.symbol} shares, impact ${(quote.priceImpactPct * 100).toFixed(3)}%`,
+  `quote out ${shares(build.outAmount / 10 ** issuer.decimals)} ${issuer.symbol} shares, impact ${(build.priceImpactPct * 100).toFixed(3)}%`,
 )
 
-const swap = await (
-  await fetch('https://lite-api.jup.ag/swap/v1/swap', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      quoteResponse: quote,
-      userPublicKey: owner,
-      dynamicComputeUnitLimit: true,
-      prioritizationFeeLamports: { priorityLevelWithMaxLamports: { maxLamports: 20000, priorityLevel: 'medium' } },
-    }),
-  })
-).json()
-if (!swap.swapTransaction) throw new Error('no swap tx: ' + JSON.stringify(swap))
-const signed = await signTransaction(
-  [kp],
-  getTransactionDecoder().decode(getBase64Encoder().encode(swap.swapTransaction)),
+const COMPUTE = 'ComputeBudget111111111111111111111111111111'
+const UNITS = 800_000
+const MAX_PRIORITY_LAMPORTS = 20_000
+const price = build.computeBudgetInstructions[0] ? Buffer.from(build.computeBudgetInstructions[0].data, 'base64').readBigUInt64LE(1) : 0n
+const most = BigInt(Math.floor((MAX_PRIORITY_LAMPORTS * 1e6) / UNITS))
+const budget = (tag, size, value) => {
+  const data = Buffer.alloc(1 + size)
+  data[0] = tag
+  for (let i = 0; i < size; i++) data[1 + i] = Number((BigInt(value) >> BigInt(8 * i)) & 255n)
+  return { data, programAddress: COMPUTE }
+}
+const ix = (x) => ({
+  accounts: x.accounts.map((a) => ({ address: a.pubkey, role: (a.isSigner ? 2 : 0) + (a.isWritable ? 1 : 0) })),
+  data: getBase64Encoder().encode(x.data),
+  programAddress: x.programId,
+})
+const { blockhash, lastValidBlockHeight } = build.blockhashWithMetadata
+const tx = compileTransaction(
+  pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayer(owner, m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: getBase58Decoder().decode(Uint8Array.from(blockhash)), lastValidBlockHeight: BigInt(lastValidBlockHeight) }, m),
+    (m) =>
+      appendTransactionMessageInstructions(
+        [budget(2, 4, UNITS), budget(3, 8, price < most ? price : most), ...[...build.setupInstructions, build.swapInstruction, build.cleanupInstruction, ...build.otherInstructions].filter(Boolean).map(ix)],
+        m,
+      ),
+    (m) => compressTransactionMessageUsingAddressLookupTables(m, build.addressesByLookupTableAddress ?? {}),
+  ),
 )
+const sim = (await rpc('simulateTransaction', [getBase64EncodedWireTransaction(tx), { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true, commitment: 'confirmed' }])).result?.value
+if (!sim || sim.err) throw new Error('simulation failed: ' + JSON.stringify(sim?.err ?? 'no answer'))
+console.log(`simulated on mainnet: ok, ${sim.unitsConsumed} compute units`)
+if (dry) process.exit(0)
+const signed = await signTransaction([kp], tx)
 const sig = getSignatureFromTransaction(signed)
 const sent = await rpc('sendTransaction', [
   getBase64EncodedWireTransaction(signed),

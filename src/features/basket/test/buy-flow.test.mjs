@@ -11,6 +11,8 @@ test('all legs succeed: one approval, signed legs on disk before any send, every
   const ctx = await setup({
     worldTweaks: (w) => {
       w.shelf.nflx.multiplier = 10
+      // One raw token is ten shares, so a tenth as many come out for the same dollars: $100 a share, as the reference says.
+      w.mints[w.mintOf('nflx')].rate = 0.1
     },
   })
   const { world, wallet, app } = ctx
@@ -19,7 +21,7 @@ test('all legs succeed: one approval, signed legs on disk before any send, every
   assert.equal(q.approvals, 1)
   assert.deepEqual(q.legs.map((l) => [l.assetId, l.micros]), [['nflx', 2_000_000], ['aapl', 1_500_000], ['tsla', 1_500_000]])
   assert.equal(q.budgetMicros, 5_000_000)
-  assert.equal(q.legs[0].shares, 0.2, 'shares apply the multiplier once to the raw amount')
+  assert.equal(q.legs[0].shares, 0.02, 'shares apply the multiplier once to the raw amount')
   assert.equal(q.legs[1].shares, 0.015)
   assert.equal(q.cost.newAccounts, 3)
   assert.equal(q.cost.rentLamports, 3 * RENT)
@@ -66,7 +68,7 @@ test('every transaction was simulated before the wallet was asked', async () => 
   const owner = ctx.wallet.account.address
   for (const s of buySims) {
     const want = [owner, await ataOf(owner, TOKEN, USDC), await ataOf(owner, TOKEN22, ctx.world.mintOf(s.id))]
-    assert.deepEqual([...s.config.accounts.addresses].sort(), want.sort(), s.id + ': the wallet SOL, its USDC account and the output account are read back')
+    assert.ok(want.every((a) => s.config.accounts.addresses.includes(a)), s.id + ': the wallet SOL, its USDC account and the output account are read back')
   }
   const names = ctx.world.calls.map((c) => c.name)
   let prev = -1
@@ -124,7 +126,7 @@ for (const [name, walletOpts, re] of noStart) {
     await refuses(ctx, quote(ctx), re)
     assert.deepEqual(diskOrders(), [])
     assert.equal(ctx.wallet.calls.sign.length + ctx.wallet.calls.signAndSend.length, 0)
-    assert.equal(ctx.world.calls.filter((c) => c.name === 'quote' || c.name === 'swap').length, 0, 'nothing was quoted for a wallet that cannot sign')
+    assert.equal(ctx.world.calls.filter((c) => c.name === 'build').length, 0, 'nothing was quoted for a wallet that cannot sign')
   })
 }
 

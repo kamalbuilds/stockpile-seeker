@@ -63,23 +63,18 @@ export function readMint(parsed: unknown, nowSec: number): MintInfo | null {
 }
 
 // A route is what is missing when Jupiter says so; anything else that is not a quote is a different problem and must not read as "no route".
-const NO_ROUTE_CODES = new Set(['NO_ROUTES_FOUND', 'COULD_NOT_FIND_ANY_ROUTE', 'TOKEN_NOT_TRADABLE'])
+const NO_ROUTE = /^(no routes? found|(token )?not tradable)$/i
 
 export type QuoteVerdict = 'ok' | 'no-route' | 'busy' | 'unavailable' | 'refused'
 
 export function judgeQuote(status: number, body: unknown): QuoteVerdict {
-  const b = body as { outAmount?: unknown; errorCode?: unknown } | null | undefined
+  const b = body as { outAmount?: unknown; error?: unknown } | null | undefined
   if (status === 429) return 'busy'
   if (status >= 200 && status < 300) {
     return typeof b?.outAmount === 'string' && /^\d+$/.test(b.outAmount) && BigInt(b.outAmount) > 0n ? 'ok' : 'no-route'
   }
-  if (typeof b?.errorCode === 'string' && NO_ROUTE_CODES.has(b.errorCode)) return 'no-route'
+  if (status === 400 && typeof b?.error === 'string' && NO_ROUTE.test(b.error)) return 'no-route'
   return status >= 500 || status === 0 ? 'unavailable' : 'refused'
-}
-
-// A strictly positive whole number of units, or null.
-export function parseUnits(v: unknown): bigint | null {
-  return typeof v === 'string' && /^\d+$/.test(v) && BigInt(v) > 0n ? BigInt(v) : null
 }
 
 // A sale of this mint still in flight. Same two states as the order engine's pending.

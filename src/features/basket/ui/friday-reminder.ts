@@ -5,13 +5,14 @@ import { Linking, Platform } from 'react-native'
 import { createMMKV } from 'react-native-mmkv'
 
 import { openWeek } from '@/features/basket/util/basket'
-import { fridayReminderTimes } from '@/features/basket/ui/reminder-plan'
+import { fridayReminderTimes, reminderMinute } from '@/features/basket/ui/reminder-plan'
 
 const storage = createMMKV({ id: 'basket-reminder' })
 const KEY = 'scheduledIds'
 const OLD_WEEKLY_KEY = 'scheduledId'
+const MINUTE_KEY = 'minute'
 const CHANNEL = 'friday'
-const AHEAD = 8
+const AHEAD = 2
 
 export type ReminderState = 'unasked' | 'on' | 'denied'
 
@@ -26,10 +27,11 @@ export async function reminderState(): Promise<ReminderState> {
 }
 
 // Called from a button the user pressed, after their first basket exists. Never at launch.
-export async function enableFridayReminder(madeWeeks: ReadonlySet<string>): Promise<ReminderState> {
+export async function enableFridayReminder(madeWeeks: ReadonlySet<string>, mayBook: () => boolean): Promise<ReminderState> {
   let perm = await Notifications.getPermissionsAsync()
   if (!perm.granted && perm.canAskAgain) perm = await Notifications.requestPermissionsAsync()
-  if (!perm.granted) return reminderState()
+  // The permission dialog can stay open while the answer changes.
+  if (!perm.granted || !mayBook()) return reminderState()
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(CHANNEL, {
       importance: AndroidImportance.DEFAULT,
@@ -60,14 +62,17 @@ function serial(run: () => Promise<void>): Promise<void> {
 export function scheduleFridayReminders(madeWeeks: ReadonlySet<string>): Promise<void> {
   return serial(async () => {
     await cancelScheduled()
+    const minute = reminderMinute(storage.getString(MINUTE_KEY))
+    storage.set(MINUTE_KEY, String(minute))
     const ids: string[] = []
-    for (const at of fridayReminderTimes(Date.now(), madeWeeks, openWeek, AHEAD)) {
+    for (const at of fridayReminderTimes(Date.now(), madeWeeks, openWeek, AHEAD, minute)) {
       ids.push(
         await Notifications.scheduleNotificationAsync({
           content: {
-            body: 'This week\'s basket is ready. One approval buys a little stock in what you spent on.',
+            // Booked ahead, so it can fire anywhere: the words invite nothing.
+            body: 'It is Friday. Open Stockpile to see your week.',
             data: { url: '/basket' },
-            title: 'Your Friday basket is open',
+            title: 'Your week in Stockpile',
           },
           trigger: { channelId: CHANNEL, date: at, type: Notifications.SchedulableTriggerInputTypes.DATE },
         }),
@@ -76,6 +81,9 @@ export function scheduleFridayReminders(madeWeeks: ReadonlySet<string>): Promise
     storage.set(KEY, JSON.stringify(ids))
   })
 }
+
+// Buying is refused here: nothing booked may fire. The person's choice is kept, so the reminder returns with an allowed country.
+export const cancelFridayReminders = () => serial(cancelScheduled)
 
 export async function disableFridayReminder() {
   await serial(async () => {

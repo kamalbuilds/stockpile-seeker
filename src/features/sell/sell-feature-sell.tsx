@@ -12,6 +12,8 @@ import { dayLabel, toCents, usdc } from '@/features/basket/ui/money'
 import { Label, Leader, Mono, Receipt, Serif, Stamp, usePaper, type Tone } from '@/features/basket/ui/paper'
 import { legShares, sharesText, solscanUrl } from '@/features/basket/ui/legs'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
+import { CheckProgress } from '@/features/basket/ui/check-progress'
+import { UpdateNote, useUpdateNeeded } from '@/features/basket/ui/update-needed'
 import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
 import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
@@ -82,6 +84,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
   const [agreed, setAgreed] = useUnwrapAgreed(quoted)
   const [now] = useState(() => Date.now())
   const closed = marketClosed(now)
+  const update = useUpdateNeeded()
 
   const ref = useQuery({
     enabled: !!owner,
@@ -154,7 +157,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700' }}>{`Sell ${name}`}</Serif>
         {h && h.balance !== 0n ? (
           <Mono style={{ color: p.mute, fontSize: 13 }}>
-            {held !== null ? `You hold ${sharesText(held)}${heldWorth !== null ? `, about ${usdc(heldWorth * 1e6)}` : ''}.` : 'You hold this token.'}
+            {held !== null ? `Your tokens follow ${sharesText(held)}${heldWorth !== null ? `, about ${usdc(heldWorth * 1e6)}` : ''}.` : 'You hold this token.'}
           </Mono>
         ) : null}
       </View>
@@ -165,6 +168,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
         </Notice>
       ) : null}
 
+      {update ? <UpdateNote sale /> : null}
       {!owner ? (
         <InkButton label="Connect wallet" onPress={() => void wallet.connect().catch((e) => setReview({ message: formatError(e), s: 'error' }))} />
       ) : holding.isError && !h ? (
@@ -216,7 +220,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
                 value={q.shares !== null ? sharesText(q.shares)! : q.all ? 'All' : choice === 'dollars' ? 'By amount' : choice + '%'}
               />
               <Leader label="You receive about" sub="USDC, into your own wallet" value={usdc(Number(q.outAmount))} />
-              <Leader strong label="Minimum you receive" sub="The sale fails rather than pay less than this" value={usdc(Number(q.minOut))} />
+              <Leader strong label="Minimum you receive" sub="The sale fails rather than pay less than this" value={usdc(Math.floor(Number(q.minOut) / 1e4) * 1e4)} />
               <Leader
                 label="Network fee"
                 sub={q.solUsdMicros === null ? undefined : solText(q.feeLamports)}
@@ -225,7 +229,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
               {q.rentLamports > 0 ? (
                 <Leader
                   label="Account rent"
-                  sub={`${q.solUsdMicros === null ? '' : solText(q.rentLamports) + ', '}held by the network for ${q.newAccounts} new USDC account in your wallet`}
+                  sub={`${q.solUsdMicros === null ? '' : solText(q.rentLamports) + ', '}a one-time network cost to open ${q.newAccounts} new account${q.newAccounts > 1 ? 's' : ''} in your wallet, for USDC or for a token the sale passes through. Stockpile does not return it`}
                   value={q.solUsdMicros === null ? solText(q.rentLamports) : usdc(lamportsUsd(q.rentLamports, q.solUsdMicros))}
                 />
               ) : null}
@@ -283,6 +287,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
               onPress={() => void quote()}
             />
           )}
+          {review.s === 'quoting' || (review.s === 'signing' && !review.until) ? <CheckProgress at={null} /> : null}
           {reviewing ? <LineButton disabled={review.s === 'signing'} label="Back" onPress={() => setReview({ s: 'idle' })} /> : null}
         </View>
       )}

@@ -34,12 +34,14 @@ const JUPITER = 'JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4'
 const SYSTEM = '11111111111111111111111111111111'
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const TOKEN_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
-const ROUTE = [0xe5, 0x17, 0xcb, 0x97, 0x7a, 0xe3, 0xad, 0x2a]
+// route_v2, the only Jupiter instruction the app signs: accounts and arguments read from the same IDL as the Swap enum below.
+const ROUTE = [0xbb, 0x64, 0xfa, 0xcc, 0x31, 0xc4, 0xaf, 0x14]
+const EVENT_AUTHORITY = 'D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf'
 const MAX_KEYS = 100
 const MAX_STEPS = 20
 
 // Byte layout of every variant of Jupiter's Swap enum, in enum order: tags 0 to 229, read from the Anchor IDL account of the Jupiter v6 program
-// (JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4) at slot 485095410 on 2026-12-23. A number is that many fixed bytes. The jupiter-amm-interface crate orders
+// (JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4) at slot 485095410 on 2026-12-23, unchanged at slot 488924309 on 2027-01-02. A number is that many fixed bytes. The jupiter-amm-interface crate orders
 // the enum differently from the program, so it is not used. Any tag not listed is refused.
 // o = Option<RemainingAccountsInfo>, r = RemainingAccountsInfo, n = Option<u8>, s = bytes, c = Vec<CandidateSwap>, k = Vec<CandidateSwapWithBps>.
 type Layout = (number | 'o' | 'r' | 'n' | 's' | 'c' | 'k')[]
@@ -462,6 +464,13 @@ export function parseRoute(d: ArrayLike<number>) {
         }
     }
   }
+  need(22)
+  const inAmount = u(d, at, 8)
+  const outAmount = u(d, at + 8, 8)
+  const slippageBps = Number(u(d, at + 16, 2))
+  const feeBps = Number(u(d, at + 18, 2))
+  const positiveSlippageBps = Number(u(d, at + 20, 2))
+  at += 22
   const steps = count()
   if (steps < 1 || steps > MAX_STEPS) bad('its route has ' + steps + ' steps')
   for (let s = 0; s < steps; s++) {
@@ -470,15 +479,12 @@ export function parseRoute(d: ArrayLike<number>) {
     const fields = SWAP_FIELDS[tag]
     if (fields === undefined) bad('its route uses a swap type that is not known (' + tag + ')')
     walk(fields)
-    at += 3
+    // The share of the step in basis points, then the input and output index.
+    skip(4)
   }
-  need(19)
-  const inAmount = u(d, at, 8)
-  const outAmount = u(d, at + 8, 8)
-  const slippageBps = Number(u(d, at + 16, 2))
-  const feeBps = d[at + 18]
-  if (at + 19 !== d.length) bad('its route data has bytes nobody asked for')
-  return { inAmount, outAmount, slippageBps, feeBps }
+  // Jupiter may end a route with a slippage limit per step: a count, then ten bytes each. It can only make the swap stricter, and anything else after the route is refused.
+  if (at !== d.length && !(d.length === at + 4 + 10 * steps && Number(u(d, at, 4)) === steps)) bad('its route data has bytes nobody asked for')
+  return { inAmount, outAmount, slippageBps, feeBps, positiveSlippageBps }
 }
 
 // The wallet signs only what this accepts: one spend of exactly the leg's input, into the owner's own token account, nothing else.
@@ -546,25 +552,25 @@ export async function verifyBuySwap(x: SwapExpectation): Promise<VerifiedSwap> {
         if (account !== wsolAta || ++synced > 1) bad('it syncs an account that is not your wrapped SOL account')
         continue
       }
-      // Jupiter closes the owner's wrapped SOL account back to the owner: one it created, or the owner's own wSOL account when a route passes through SOL. Closing pays every lamport to the owner, and the simulation still counts them.
+      // Jupiter closes the owner's wrapped SOL account back to the owner when a route passes through SOL. Closing pays every lamport to the owner, and the simulation still counts them. No other account is ever closed.
       if (data.length !== 1 || data[0] !== 9 || accounts.length < 3)
         bad('it has a token instruction it should not have')
-      const own = ataCreates.includes(account) || account === wsolAta
-      if (!own || destination !== x.owner || authority !== x.owner)
-        bad('it closes an account it did not create or pays out to someone else')
+      if (account !== wsolAta || destination !== x.owner || authority !== x.owner)
+        bad('it closes an account other than your wrapped SOL or pays out to someone else')
     } else if (ix.programAddress === JUPITER) {
       route++
-      if (data.length < 27 || ROUTE.some((b, i) => data[i] !== b)) bad('it is not a plain Jupiter route')
-      if (accounts.length < 9) bad('the route has too few accounts')
+      if (data.length < 34 || ROUTE.some((b, i) => data[i] !== b)) bad('it is not a plain Jupiter route')
+      if (accounts.length < 10) bad('the route has too few accounts')
       const at = accounts.map((a) => a.address as string)
-      if (at[0] !== TOKEN && at[0] !== TOKEN_2022) bad('the route names a program that is not a token program')
-      if (at[1] !== x.owner) bad('the route does not spend from your wallet')
-      if (!inbound.includes(at[2]) || !outbound.includes(at[3]) || at[5] !== x.outMint)
+      if (at[0] !== x.owner) bad('the route does not spend from your wallet')
+      if ([at[5], at[6]].some((t) => t !== TOKEN && t !== TOKEN_2022)) bad('the route names a program that is not a token program')
+      if (!inbound.includes(at[1]) || !outbound.includes(at[2]) || at[3] !== inMint || at[4] !== x.outMint)
         bad('the route does not pay from your account into your own account for this token')
-      if (at[4] !== JUPITER && at[4] !== at[3])
+      if (at[1] !== (await ataAddress(x.owner, at[5], inMint)) || at[2] !== (await ataAddress(x.owner, at[6], x.outMint)))
+        bad('the route names a token program that does not hold your account')
+      if (at[7] !== JUPITER && at[7] !== at[2])
         bad('the route sends the result to a different account than the one it shows')
-      if (at[6] !== JUPITER) bad('the route pays a platform fee account')
-      if (at[8] !== JUPITER) bad('the route is not run by the Jupiter program')
+      if (at[8] !== EVENT_AUTHORITY || at[9] !== JUPITER) bad('the route is not run by the Jupiter program')
       const r = parseRoute(data)
       const lowest = inMint === USDC || inMint === WSOL ? (inAmount * 95n) / 100n : inAmount
       if (r.inAmount > inAmount || r.inAmount < lowest)
@@ -572,6 +578,7 @@ export async function verifyBuySwap(x: SwapExpectation): Promise<VerifiedSwap> {
       if (r.outAmount !== BigInt(x.outAmount)) bad('it returns a different amount than the quote')
       if (r.slippageBps !== SWAP_SLIPPAGE_BPS) bad('its slippage is not what was asked for')
       if (r.feeBps !== 0) bad('it takes a platform fee')
+      if (r.positiveSlippageBps !== 0) bad('it keeps part of a better price for someone else')
       minOut = (r.outAmount * BigInt(10_000 - r.slippageBps)) / 10_000n
     } else {
       bad('it calls a program it should not call')
@@ -844,6 +851,7 @@ export async function checkGroundTruth(
 
 // Swaps the blockhash in the message and leaves the rest alone. Run the static check again on what this returns.
 export function withBlockhash(txBase64: string, blockhash: string): string {
+  assertVersion0(getBase64Encoder().encode(txBase64))
   const tx = getTransactionDecoder().decode(getBase64Encoder().encode(txBase64))
   const compiled = getCompiledTransactionMessageDecoder().decode(tx.messageBytes)
   const messageBytes = getCompiledTransactionMessageEncoder().encode({ ...compiled, lifetimeToken: blockhash } as never)
@@ -852,13 +860,14 @@ export function withBlockhash(txBase64: string, blockhash: string): string {
   )
 }
 
-// The price paid per share against the independent reference. No reference, or more than 5% above it, refuses.
+// The price paid per share against the independent reference. No reference, or more than 5% away either way, refuses:
+// a price far below it is a stale or pushed pool, as on the basket's server check.
 export function assertNearReference(pricePerShare: number, reference: number | null | undefined) {
   if (!(reference! > 0) || !Number.isFinite(reference))
     throw new SwapVerifyError('There is no reference price to check this against, so nothing was sent.')
   if (!(pricePerShare > 0) || !Number.isFinite(pricePerShare))
     throw new SwapVerifyError('The price of this swap could not be worked out, so nothing was sent.')
   const gap = (pricePerShare / reference! - 1) * 100
-  if (pricePerShare * 100 > reference! * (100 + MAX_REFERENCE_GAP_PCT))
-    throw new SwapVerifyError('The quote is ' + gap.toFixed(1) + '% above the reference price ($' + pricePerShare.toFixed(2) + ' a share against $' + reference!.toFixed(2) + '), so nothing was sent.')
+  if (Math.abs(pricePerShare - reference!) * 100 > reference! * MAX_REFERENCE_GAP_PCT)
+    throw new SwapVerifyError('The quote is ' + Math.abs(gap).toFixed(1) + '% ' + (gap > 0 ? 'above' : 'below') + ' the reference price ($' + pricePerShare.toFixed(2) + ' a share against $' + reference!.toFixed(2) + '), so nothing was sent.')
 }

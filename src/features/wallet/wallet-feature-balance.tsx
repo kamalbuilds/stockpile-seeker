@@ -1,3 +1,5 @@
+import { buyWords } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import type { Lamports } from '@solana/kit'
 import { Account } from '@wallet-ui/react-native-kit'
 
@@ -22,6 +24,7 @@ function formatLamports(lamports: Lamports) {
 export function WalletFeatureBalance({ account }: { account: Account }) {
   const balance = useGetBalance(account.address)
   const p = usePaper()
+  const words = buyWords(useBuyGate())
   const value = balance.data?.value
   const balanceText = value !== undefined ? formatLamports(value) : balance.isError ? 'Unavailable' : 'Loading'
   // A failed refetch keeps the last value, so say so rather than passing it off as current.
@@ -31,7 +34,7 @@ export function WalletFeatureBalance({ account }: { account: Account }) {
     <Receipt>
       <Label>Network fees</Label>
       <Leader label="SOL balance" value={balanceText} strong />
-      <Mono style={{ color: p.mute, fontSize: 12, lineHeight: 17 }}>A little SOL pays the network fee each time you approve a basket.</Mono>
+      <Mono style={{ color: p.mute, fontSize: 12, lineHeight: 17 }}>{words.walletSol}</Mono>
       {isStale ? <Mono style={{ color: p.mute, fontSize: 12 }}>Last known value. The refresh failed.</Mono> : null}
       {balance.isError ? <Notice title="Balance could not load" tone="warn">{formatError(balance.error)}</Notice> : null}
       <TextAction label={balance.isFetching ? 'Refreshing' : 'Refresh balance'} onPress={() => void balance.refetch()} />

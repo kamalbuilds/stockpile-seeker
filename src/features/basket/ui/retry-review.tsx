@@ -1,15 +1,13 @@
 import { View } from 'react-native'
 
 import { Notice } from '@/features/basket/ui/buttons'
-import { solText } from '@/features/basket/ui/fees'
-import { sharesText } from '@/features/basket/ui/legs'
+import { inDollars, solText } from '@/features/basket/ui/fees'
+import { leastText, sharesText } from '@/features/basket/ui/legs'
 import { usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Receipt, Rule } from '@/features/basket/ui/paper'
 import { tokenChange, tokenChangeNotice } from '@/features/basket/ui/retry-words'
 import type { QuotedRetry } from '@/features/basket/util/buy-basket'
-
-const lamportsUsd = (lamports: number, solUsdMicros: number) => (lamports * solUsdMicros) / 1e9
 
 // Why this review cannot be approved: the wallet holds less than the retry takes.
 export function shortOf(q: QuotedRetry): string | null {
@@ -32,7 +30,7 @@ export function RetryReview({ quote, note }: { quote: QuotedRetry; note?: string
           <Leader
             key={l.assetId}
             label={displayName(l.assetId, l.name)}
-            sub={[sharesText(l.shares), 'price impact ' + l.priceImpactPct.toFixed(2) + '%', 'fee ' + solText(l.feeLamports), l.newAccounts ? 'rent ' + solText(l.rentLamports) : null, tokenChange(l)].filter(Boolean).join('. ')}
+            sub={[`about ${sharesText(l.shares)}, at least ${leastText(l.minShares)}`, 'price impact ' + l.priceImpactPct.toFixed(2) + '%', 'fee ' + solText(l.feeLamports), l.newAccounts ? 'rent ' + solText(l.rentLamports) : null, tokenChange(l)].filter(Boolean).join('. ')}
             value={usdc(l.micros)}
           />
         ))}
@@ -42,13 +40,13 @@ export function RetryReview({ quote, note }: { quote: QuotedRetry; note?: string
         ))}
         <Rule dashed={false} />
         <Leader strong label="Retry" value={usdc(quote.budgetMicros)} />
-        <Leader label="Network fees" sub={solText(c.feeLamports)} value={usdc(lamportsUsd(c.feeLamports, c.solUsdMicros))} />
+        <Leader label="Network fees" sub={inDollars(c.feeLamports, c.solUsdMicros).sub ?? undefined} value={inDollars(c.feeLamports, c.solUsdMicros).value} />
         <Leader
           label="Account rent"
-          sub={`${solText(c.rentLamports)}, ${c.newAccounts ? `held by the network for ${c.newAccounts} new stock account${c.newAccounts > 1 ? 's' : ''} in your wallet` : 'no new accounts needed'}`}
-          value={usdc(lamportsUsd(c.rentLamports, c.solUsdMicros))}
+          sub={`${c.solUsdMicros === null ? '' : solText(c.rentLamports) + ', '}${c.newAccounts ? `a one-time network cost to open ${c.newAccounts} new stock account${c.newAccounts > 1 ? 's' : ''} in your wallet. Stockpile does not return it` : 'no new accounts needed'}`}
+          value={inDollars(c.rentLamports, c.solUsdMicros).value}
         />
-        <Leader strong label="Cost to retry" sub={c.pctOfBasket.toFixed(1) + '% of the retry, paid in SOL'} value={usdc(c.totalMicros)} />
+        <Leader strong label="Cost to retry" sub={c.pctOfBasket === null ? 'paid in SOL' : c.pctOfBasket.toFixed(1) + '% of the retry, paid in SOL'} value={inDollars(c.totalLamports, c.solUsdMicros).value} />
       </Receipt>
       {changed ? <Notice title={changed.title} tone="warn">{changed.body}</Notice> : null}
       {note ? <Notice title={note} tone="ink" /> : null}

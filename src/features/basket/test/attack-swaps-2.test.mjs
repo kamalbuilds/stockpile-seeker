@@ -5,7 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 
-import { ataOf, clock, legStates, quote, SRC, setup, retry } from './harness.mjs'
+import { ataOf, clock, legStates, onBuild, quote, routeAccounts, routeData, SRC, setup, retry } from './harness.mjs'
 
 const load = (ctx, rel) => import(pathToFileURL(path.join(SRC, rel)).href + '?gen=' + ctx.app.gen)
 const walletDouble = (ctx) => {
@@ -52,26 +52,19 @@ test('N1 basket: a quote that takes more than the leg is dropped with its reason
 
 // ---------- N2: version 0 only, and the fee is exactly what the instructions ask for ----------
 
-const flipVersion = (to) => {
-  const real = globalThis.fetch
-  globalThis.fetch = async (u, i) => {
-    const res = await real(u, i)
-    if (!String(u).endsWith('/swap')) return res
-    const body = await res.json()
-    const wire = Buffer.from(body.swapTransaction, 'base64')
-    wire[1 + 64 * wire[0]] = to
-    return new Response(JSON.stringify({ ...body, swapTransaction: wire.toString('base64') }), { status: 200 })
-  }
-}
-
-for (const [label, byte] of [['version 1', 0x81], ['a legacy message', 0x01]]) {
-  test('N2: ' + label + ' is refused before the wallet is asked', async () => {
+for (const [label, said, byte] of [['version 1', 1, 0x81], ['a legacy message', 'legacy', 0x01]]) {
+  test('N2: ' + label + ' is refused before the wallet is asked, whether Jupiter answers with it or it is put in the quote', async () => {
     const ctx = await setup()
+    const owner = ctx.wallet.account.address
+    const mint = ctx.world.mintOf('aapl')
     const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
-    const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), ctx.wallet.account.address)
-    flipVersion(byte)
+    const q = await quoteBuy(2, 'USDC', mint, owner)
+    const wire = Buffer.from(q.txBase64, 'base64')
+    wire[1 + 64 * wire[0]] = byte
     const wallet = walletDouble(ctx)
-    await assert.rejects(executeBuy(wallet, ctx.wallet.account.address, q), /not a version 0 transaction/)
+    await assert.rejects(executeBuy(wallet, owner, { ...q, txBase64: wire.toString('base64') }), /not a version 0 transaction/)
+    onBuild((body) => ({ ...body, transactionVersion: said }))
+    await assert.rejects(quoteBuy(2, 'USDC', mint, owner), /not a version 0 transaction/)
     assert.equal(wallet.calls.length, 0)
   })
 }
@@ -260,29 +253,10 @@ const outAta = await V.ataAddress(owner, P.token22, MINT)
 const usdcAta = await V.ataAddress(owner, P.token, V.USDC)
 const wsolAta = await V.ataAddress(owner, P.token, V.WSOL)
 const AMOUNT = 2_000_000
-const routeIx = (src, first = P.token22) => ({
+const routeIx = (src, program = P.token) => ({
   programAddress: P.jup,
-  data: cat(
-    [0xe5, 0x17, 0xcb, 0x97, 0x7a, 0xe3, 0xad, 0x2a],
-    le(1, 4),
-    [17, 1],
-    [100, 0, 1],
-    le(AMOUNT, 8),
-    le(123456789, 8),
-    le(100, 2),
-    [0],
-  ),
-  accounts: [
-    { address: first, role: ACC.R },
-    { address: owner, role: ACC.WS },
-    { address: src, role: ACC.W },
-    { address: outAta, role: ACC.W },
-    { address: P.jup, role: ACC.R },
-    { address: MINT, role: ACC.R },
-    { address: P.jup, role: ACC.R },
-    { address: stranger, role: ACC.R },
-    { address: P.jup, role: ACC.R },
-  ],
+  data: routeData(AMOUNT, 123456789),
+  accounts: routeAccounts({ owner, from: src, to: outAta, inMint: src === wsolAta ? V.WSOL : V.USDC, outMint: MINT, inProgram: program, outProgram: P.token22 }),
 })
 const createIx = (ata, mint, program) => ({
   programAddress: P.ata,
@@ -326,7 +300,7 @@ const buyBytes = (txBase64, over = {}) =>
   V.verifyBuySwap({ txBase64, owner, outMint: MINT, micros: AMOUNT, outAmount: '123456789', rpc: {}, ...over })
 const honest = () => [createIx(outAta, MINT, P.token22), routeIx(usdcAta)]
 
-test('N10: a route whose first account is not a token program is refused', async () => {
+test('N10: a route that names a token program that is not one is refused', async () => {
   await buyBytes(wire(honest()))
   await assert.rejects(buyBytes(wire([createIx(outAta, MINT, P.token22), routeIx(usdcAta, stranger)])), /not a token program/)
 })
@@ -367,7 +341,7 @@ const close = (to) => ({
 test('N4: a wallet that already holds wrapped SOL can buy with SOL: closing its own wrapped SOL account back to itself is allowed, to anyone else is not', async () => {
   const ok = await wsolBuy([close(owner)])
   assert.deepEqual(ok.ataCreates, [outAta])
-  await assert.rejects(wsolBuy([close(stranger)]), /closes an account it did not create or pays out to someone else/)
+  await assert.rejects(wsolBuy([close(stranger)]), /closes an account other than your wrapped SOL or pays out to someone else/)
 })
 
 test('N4: the wrapped SOL a wallet held before may not fall', () => {

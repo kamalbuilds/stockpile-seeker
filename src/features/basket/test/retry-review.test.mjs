@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { clock, diskOrders, legStates, quote, refuses, setup } from './harness.mjs'
+import { clock, diskOrders, legStates, quote, refuses, setup, signedRoute } from './harness.mjs'
 
 const ALL = { nflx: 'confirmed', aapl: 'confirmed', tsla: 'confirmed' }
 const leg = (id) => diskOrders()[0].legs.find((l) => l.assetId === id)
@@ -75,19 +75,20 @@ test('retry review: a review 120 seconds old buys, 121 seconds old is refused wi
   assert.deepEqual(legStates(), ALL)
 })
 
-test('retry review: shares at 98% of the review are bought, one raw unit less is refused with the wallet closed', async () => {
+test('retry review: a retry that pays exactly the least it showed is bought, under it is refused with the wallet closed', async () => {
   const { ctx, review, buy, signs } = await expired()
   const before = signs()
   const q = await review()
-  const floor = (BigInt(q.legs[0].outAmount) * 98n) / 100n
-  const gross = q.legs[0].micros * ctx.world.cfg('aapl').rate
-  ctx.world.cfg('aapl').outScale = (Number(floor) - 0.5) / gross
-  await refuses(ctx, buy(q), /^No leg could be bought right now: .*price moved.* Review the retry again\.$/)
+  assert.equal(BigInt(q.legs[0].minOut), (BigInt(q.legs[0].outAmount) * 99n) / 100n)
+  ctx.world.cfg('aapl').priceNow = 0.9899
+  await refuses(ctx, buy(q), /^No leg could be bought right now: .*would fail on chain right now.* Review the retry again\.$/)
   assert.equal(signs(), before)
   assert.equal(leg('aapl').status, 'expired')
-  ctx.world.cfg('aapl').outScale = (Number(floor) + 0.5) / gross
+  ctx.world.cfg('aapl').priceNow = 0.99
   await ctx.app.orders.settleOrder((await buy(q)).order.id)
   assert.deepEqual(legStates(), ALL)
+  const ix = signedRoute(leg('aapl').tx)
+  assert.equal((ix.out * (10_000n - ix.slip)) / 10_000n, BigInt(q.legs[0].minOut), 'the least that was shown is the least that was signed')
 })
 
 test('retry review: fees plus rent a fifth above the review are bought, one lamport more is refused with the wallet closed', async () => {

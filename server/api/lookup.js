@@ -30,6 +30,6 @@ export default handle(async (req, res) => {
   const code = String(req.query.code || '').replace(/\D/g, '')
   if (code.length < 8 || code.length > 14) return send(res, 400, { error: 'code must be an 8 to 14 digit barcode' }, 0)
   const product = (await fromOpenFacts(code)) || (await fromUpcItemDb(code))
-  const company = product ? matchCompany(product.owner, product.brand, product.name) : null
+  const company = product ? matchCompany(product.owner, product.brand) : null
   send(res, 200, { code, product, company }, 86400)
 })

@@ -1,3 +1,6 @@
+import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
+import { buyWords } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { router } from 'expo-router'
 import { useMemo, useState } from 'react'
 import { Keyboard, TextInput, View } from 'react-native'
@@ -38,6 +41,7 @@ export function BasketFeatureStatement() {
   const [saved, setSaved] = useState<{ open: number; next: number; old: number } | null>(null)
   const [now] = useState(() => Date.now())
   const { currency } = spend
+  const words = buyWords(useBuyGate())
   const habitEvery = useMemo(() => new Map(spend.habits.map((h) => [h.assetId, h.every])), [spend.habits])
 
   if (!currency) {
@@ -94,11 +98,11 @@ export function BasketFeatureStatement() {
       <ShellUiPage>
         <Receipt>
           <Label>Added</Label>
-          {saved.open > 0 ? <Leader label="In the basket open now" value={String(saved.open)} /> : null}
-          {saved.next > 0 ? <Leader label={`In the basket that opens ${nextOpens}`} value={String(saved.next)} /> : null}
+          {saved.open > 0 ? <Leader label={words.statementNow} value={String(saved.open)} /> : null}
+          {saved.next > 0 ? <Leader label={words.statementNext(nextOpens)} value={String(saved.next)} /> : null}
           {saved.old > 0 ? <Leader label="Too old, not added" value={String(saved.old)} /> : null}
         </Receipt>
-        <InkButton label="Back to the basket" onPress={() => router.dismissTo('/basket')} />
+        <InkButton label={words.statementBack} onPress={() => router.dismissTo('/basket')} />
         <LineButton label="Paste another statement" onPress={() => { setSaved(null); setRead(null); setLeft(new Set()) }} />
       </ShellUiPage>
     )
@@ -167,8 +171,8 @@ export function BasketFeatureStatement() {
       {rows.length > 0 ? (
         <Notice title={`Found ${rows.length} spending line${rows.length > 1 ? 's' : ''}`} tone="ink">
           {[
-            listed('open') > 0 ? `${listed('open')} for the basket open now.` : null,
-            listed('next') > 0 ? `${listed('next')} for the basket that opens ${nextOpens}.` : null,
+            listed('open') > 0 ? words.statementNowCount(listed('open')) : null,
+            listed('next') > 0 ? words.statementNextCount(listed('next'), nextOpens) : null,
             old > 0 ? `${old} too old to add.` : null,
             left.size > 0 ? `${left.size} left out, tap Add this on a row to include it.` : null,
           ]
@@ -177,9 +181,9 @@ export function BasketFeatureStatement() {
         </Notice>
       ) : null}
 
-      {section('open', 'Counts in the basket open now', `Dated ${dateText(days.openFrom)} to ${dateText(days.openTo)}.`)}
-      {section('next', `Counts toward the basket that opens ${nextOpens}`, `Dated ${dateText(days.nextFrom)} or later. They wait for that basket.`)}
-      {section('old', 'Too old, not added', 'A basket only counts the week it belongs to. These stay out.')}
+      {section('open', words.statementNowTitle, `Dated ${dateText(days.openFrom)} to ${dateText(days.openTo)}.`)}
+      {section('next', words.statementNextTitle(nextOpens), words.statementNextSub(dateText(days.nextFrom)))}
+      {section('old', 'Too old, not added', words.statementOld)}
 
       {skipped.length > 0 ? (
         <View style={{ gap: 6 }}>
@@ -201,6 +205,7 @@ export function BasketFeatureStatement() {
           <InkButton label={`Add ${chosen.length} for ${spendMoney(total, currency)}`} onPress={save} />
         </>
       ) : null}
+      <CoinGeckoAttribution what="Company names and logos" />
     </ShellUiPage>
   )
 }

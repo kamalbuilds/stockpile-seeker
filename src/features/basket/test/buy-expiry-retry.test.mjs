@@ -239,7 +239,7 @@ test('retry gates: next period, another wallet, a blocked country and a company 
   await refuses(ctx, retry(ctx, res.order.id, { ...ctx.wallet, account: { address: ctx.world.mintOf('nflx') } }), /not the one this basket was made for/)
   ctx.app.spend.setCountry('GB')
   await refuses(ctx, retry(ctx, res.order.id, ctx.wallet), /Buying is not available in your country/)
-  ctx.app.spend.setCountry('IN')
+  ctx.app.spend.setCountry('AE')
   ctx.app.spend.neverBuy('aapl')
   await refuses(ctx, retry(ctx, res.order.id, ctx.wallet), /Nothing to retry in this basket/)
   ctx.app.spend.allowAgain('aapl')
@@ -263,4 +263,23 @@ test('two retries at once: the second is refused while the first runs', async ()
   await settle(ctx, done)
   assert.deepEqual(legStates(), ALL)
   assert.equal(sigsByAsset(ctx.world).aapl.length, 2)
+})
+
+test('retry is asked about again right before the wallet: a refused connection signs nothing', async () => {
+  const { ctx, res } = await buyWithLostAapl()
+  const review = await ctx.app.buy.quoteRetry(ctx.app.orders.getOrders()[0], ['aapl'], ctx.wallet)
+  const real = globalThis.fetch
+  globalThis.fetch = async (input, init) =>
+    String(input).includes('/api/country') ? new Response(JSON.stringify({ error: 'blocked' }), { status: 451 }) : real(input, init)
+  await assert.rejects(ctx.app.buy.retryLegs(res.order.id, ctx.wallet, review), /Buying is not available in your country/)
+  assert.equal(ctx.wallet.calls.sign.length, 1)
+})
+
+test('a retry review that ages past two minutes while the network is slow never reaches the wallet', async () => {
+  const { ctx, res } = await buyWithLostAapl()
+  const review = await ctx.app.buy.quoteRetry(ctx.app.orders.getOrders()[0], ['aapl'], ctx.wallet)
+  clock.now += 110_000
+  ctx.world.onCall = (call) => call.name === 'getLatestBlockhash' && (clock.now += 15_000)
+  await assert.rejects(ctx.app.buy.retryLegs(res.order.id, ctx.wallet, review), /review is out of date/)
+  assert.equal(ctx.wallet.calls.sign.length, 1)
 })

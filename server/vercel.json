@@ -3,5 +3,11 @@
     "api/*.js": {
       "maxDuration": 20
     }
-  }
+  },
+  "rewrites": [
+    {
+      "source": "/api/:list(app|catalog|mints|search)",
+      "destination": "/api/lists?list=:list"
+    }
+  ]
 }

@@ -41,4 +41,17 @@ export const jupiter = (quotes) => (m) => {
 }
 
 export const RPC = /api\.mainnet-beta\.solana\.com|SOLANA_RPC/
-export const JUP = /lite-api\.jup\.ag\/swap\/v1\/quote\?inputMint=(\w+)&outputMint=(\w+)&amount=(\d+)/
+export const JUP = /\/\/api\.jup\.ag\/swap\/v1\/quote\?inputMint=(\w+)&outputMint=(\w+)&amount=(\d+)/
+
+// Jupiter's price answer: every mint asked for is priced, except the ones named in none.
+export const PRICES = /\/\/api\.jup\.ag\/price\/v3\?ids=([\w,]+)/
+export const jupiterPrice = (none = []) => (m) => Object.fromEntries(m[1].split(',').filter((x) => !none.includes(x)).map((x) => [x, { usdPrice: 1 }]))
+
+// Jupiter V2 as the service measures with it. Keys as in jupiter(): 'mint:amount', 'mint', 'sell:mint:amount' or 'sell:mint'. A number is an HTTP status.
+export const BUILD = /\/\/api\.jup\.ag\/swap\/v2\/build\?inputMint=(\w+)&outputMint=(\w+)&amount=(\d+)/
+export const builds = (quotes) => (m) => {
+  const key = m[2] === USDC ? 'sell:' + m[1] : m[2]
+  const q = quotes[key + ':' + m[3]] ?? quotes[key]
+  if (typeof q === 'number') return { status: q, body: {} }
+  return q ? { outAmount: q.out, priceImpactPct: q.impact ?? '0.0001' } : { status: 400, body: { error: 'No routes found' } }
+}

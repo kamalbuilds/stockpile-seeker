@@ -6,7 +6,9 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 
-import { ataOf, diskOrders, legStates, quote, SRC, setup, USDC, retry } from './harness.mjs'
+import { getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from '@solana/kit'
+
+import { ataOf, builtSwap, diskOrders, legStates, quote, SRC, setup, USDC, retry } from './harness.mjs'
 
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const TOKEN22 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
@@ -39,7 +41,6 @@ async function groundTruth(ctx, id, { existing = false } = {}) {
   const owner = ctx.wallet.account.address
   const mint = world.mintOf(id)
   if (existing) {
-    world.cfg(id).creates = false
     world.existing.add(await ataOf(owner, TOKEN22, mint))
   }
   const [{ verifyBuySwap, checkGroundTruth }, { mainnetRpc }] = await Promise.all([
@@ -47,12 +48,8 @@ async function groundTruth(ctx, id, { existing = false } = {}) {
     load(ctx, 'features/wallet/data-access/mainnet-rpc.ts'),
   ])
   const micros = 2_000_000
-  const outAmount = String(micros)
-  const swapRes = await fetch('https://lite-api.jup.ag/swap/v1/swap', {
-    method: 'POST',
-    body: JSON.stringify({ quoteResponse: { outputMint: mint, inAmount: String(micros), outAmount }, userPublicKey: owner }),
-  })
-  const x = { txBase64: (await swapRes.json()).swapTransaction, owner, outMint: mint, micros, outAmount, rpc: mainnetRpc }
+  const { txBase64, outAmount } = await builtSwap(ctx, mint, micros)
+  const x = { txBase64, owner, outMint: mint, micros, outAmount, rpc: mainnetRpc }
   const v = await verifyBuySwap(x)
   return checkGroundTruth(x, v)
 }
@@ -116,7 +113,7 @@ for (const [mode, why] of BENT.filter(([m]) => m !== 'creditMinMinus1' && m !== 
   })
 
   test('buy time: a simulation that turns into ' + mode + ' after the quote never reaches the wallet', async () => {
-    const ctx = await setup()
+    const ctx = await setup({ worldTweaks: (w) => (w.cfg('aapl').touches = true) })
     const q = await quote(ctx)
     ctx.world.cfg('aapl').sim = mode
     let res
@@ -261,12 +258,9 @@ test('single-stock buy: an honest swap reaches the wallet once', async () => {
 })
 
 for (const [label, tweak] of [
-  ['a fee payer that is not the wallet', (w) => (w.cfg('aapl').tamper = 'payer')],
-  ['a different amount than the quote', (w) => (w.cfg('aapl').tamper = 'amount')],
   ['a simulation showing wrongDebit', (w) => (w.cfg('aapl').sim = 'wrongDebit')],
   ['a simulation showing missingCredit', (w) => (w.cfg('aapl').sim = 'missingCredit')],
   ['a simulation showing newDelegate', (w) => (w.cfg('aapl').sim = 'newDelegate')],
-  ['a simulation showing otherTokenDrop', (w) => (w.cfg('aapl').sim = 'otherTokenDrop')],
   ['a simulation that fails', (w) => (w.cfg('aapl').simErr = { InstructionError: [0, 'Custom'] })],
 ]) {
   test('single-stock buy: ' + label + ' is refused before the wallet is asked', async () => {
@@ -277,6 +271,48 @@ for (const [label, tweak] of [
     assert.equal(wallet.calls.length, 0, 'executeBuy put an unchecked transaction in front of the wallet')
   })
 }
+
+// The swap arrives with the price, so a hostile one is refused when it is quoted, and again if it is put in the quote after the review.
+for (const [label, tamper, why] of [
+  ["an account opened at another wallet's cost, so a second signature", 'payer', /signature from someone other than you/],
+  ['a different amount than the quote', 'amount', /spends a different amount/],
+]) {
+  test('single-stock buy: ' + label + ' is refused when quoted, and when swapped in after the review', async () => {
+    const hostile = await setup({ worldTweaks: (w) => (w.cfg('aapl').tamper = tamper) })
+    await assert.rejects(shelfBuy(hostile), why)
+    const ctx = await setup()
+    const owner = ctx.wallet.account.address
+    const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
+    const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), owner)
+    ctx.world.cfg('aapl').tamper = tamper
+    const { txBase64 } = await builtSwap(ctx, ctx.world.mintOf('aapl'), 2_000_000)
+    assert.notEqual(txBase64, q.txBase64)
+    const wallet = walletDouble(ctx)
+    await assert.rejects(executeBuy(wallet, owner, { ...q, txBase64 }), why)
+    await assert.rejects(executeBuy(wallet, owner, { ...q, txBase64: undefined }), /has no purchase to sign/)
+    assert.equal(wallet.calls.length, 0)
+  })
+}
+
+test('single-stock buy: a swap that takes another token of the wallet is refused when it is quoted', async () => {
+  const ctx = await setup({ worldTweaks: (w) => (w.cfg('aapl').sim = 'otherTokenDrop') })
+  await assert.rejects(shelfBuy(ctx), /take another token out of your wallet/)
+})
+
+test('single-stock buy: what the wallet is asked to sign is the swap that was reviewed, and Jupiter is not asked again', async () => {
+  const ctx = await setup()
+  const owner = ctx.wallet.account.address
+  const { quoteBuy, executeBuy } = await load(ctx, 'features/shelf/util/buy.ts')
+  const q = await quoteBuy(2, 'USDC', ctx.world.mintOf('aapl'), owner)
+  const asked = ctx.world.capture.quote.length
+  const wallet = walletDouble(ctx)
+  await executeBuy(wallet, owner, q)
+  assert.equal(ctx.world.capture.quote.length, asked)
+  const message = (tx) => getCompiledTransactionMessageDecoder().decode(tx.messageBytes)
+  const [reviewed, signed] = [message(getTransactionDecoder().decode(getBase64Encoder().encode(q.txBase64))), message(wallet.calls[0].txs[0])]
+  assert.notEqual(signed.lifetimeToken, reviewed.lifetimeToken, 'the blockhash is a fresh one')
+  assert.deepEqual({ ...signed, lifetimeToken: 0 }, { ...reviewed, lifetimeToken: 0 }, 'nothing else changed')
+})
 
 // ---------- no code path may sign a swap that skipped the checks ----------
 

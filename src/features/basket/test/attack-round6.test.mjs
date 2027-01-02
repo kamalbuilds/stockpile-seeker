@@ -17,7 +17,7 @@ const leg = (id = 'aapl') => diskOrders().flatMap((o) => o.legs).find((l) => l.a
 const bought = (ctx) => [...ctx.world.landed.values()].filter((l) => !l.err).map((l) => l.id)
 const said = (p) => p.then(() => 'bought', (e) => e.message)
 // The service now names another issuer's token of Apple as the best one.
-const flip = (ctx, mint, decimals) => (ctx.world.shelf.aapl = { ...ctx.world.shelf.aapl, mint, decimals, symbol: mint === NEW ? 'AAPL' : 'AAPLx', issuer: 'Other issuer' })
+const flip = (ctx, mint, decimals) => (ctx.world.shelf.aapl = { ...ctx.world.shelf.aapl, mint, decimals, symbol: mint === NEW ? 'AAPL' : 'AAPLx', issuer: mint === NEW ? 'Ondo Finance' : 'xStocks' })
 const stay = (ctx, fate) => (ctx.world.mints[OLD].fate = fate)
 
 // A one-company basket whose first try was refused on chain, bought with a wallet that only signs.
@@ -77,7 +77,7 @@ test('review: decimals, symbol and share size of the new token are the ones revi
   const { ctx, id, order } = await rejected()
   flip(ctx, NEW, 8)
   const q = await ctx.app.buy.quoteRetry(order(), ['aapl'], ctx.wallet)
-  assert.deepEqual([q.legs[0].mint, q.legs[0].decimals, q.legs[0].symbol, q.legs[0].issuer], [NEW, 8, 'AAPL', 'Other issuer'])
+  assert.deepEqual([q.legs[0].mint, q.legs[0].decimals, q.legs[0].symbol, q.legs[0].issuer], [NEW, 8, 'AAPL', 'Ondo Finance'])
   await ctx.app.buy.retryLegs(id, ctx.wallet, q)
   await ctx.app.orders.settleOrder(id)
   assert.deepEqual([leg().mint, leg().symbol, leg().outAmount, leg().status], [NEW, 'AAPL', q.legs[0].outAmount, 'confirmed'])

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { getAsset } from '../lib/asset.js'
-import { JUP, RPC, jupiter, mint, rpc, stubFetch } from './_stub.mjs'
+import { buyer } from '../lib/countries.js'
+import { PRICES, RPC, jupiterPrice, mint, rpc, stubFetch } from './_stub.mjs'
 
 let stub
 const realNow = Date.now
@@ -19,6 +20,7 @@ afterEach(() => {
 const XSTOCK = 'XsEH7wWfJJu2ZT3UCFeVfALnVA6CP5ur7Ee11KmzVpL'
 const ONDO = 'g4KnPrxPLeeKkwvDmZFMtYQPM64eHeShbD55vK6ondo'
 const SPLIT = { multiplier: '1', newMultiplier: '10', newMultiplierEffectiveTimestamp: 1763337300 }
+const KE = buyer({ headers: { 'x-vercel-ip-country': 'KE' }, query: {} })
 const token = (id, m, issuer) => ({ id, symbol: id, name: id, platforms: { solana: m }, issuer_details: { name: issuer } })
 const row = (address, price, reserve) => ({ attributes: { address, symbol: 'T', decimals: 8, price_usd: String(price), total_reserve_in_usd: String(reserve) } })
 
@@ -30,12 +32,12 @@ const routes = (id, x, o, accounts, price = 64.46) => [
   })],
   [new RegExp('/rwas/' + id + '/market_chart'), () => ({ tokenized_prices: [] })],
   [/onchain\/networks\/solana\/tokens\/multi\//, () => ({ data: [row(x, 646.31, 60000), row(o, 300.1, 60000)] })],
-  [JUP, jupiter({ [x]: { out: '771569', impact: '0.0006' } })],
+  [PRICES, jupiterPrice([o])],
 ]
 
 test('issuer prices are per share and a stale unroutable pool carries no premium', async () => {
   stub = stubFetch(routes('netflix', XSTOCK, ONDO, { [XSTOCK]: mint(8, SPLIT), [ONDO]: mint(9, SPLIT) }))
-  const a = await getAsset('netflix')
+  const a = await getAsset('netflix', KE)
   const x = a.issuers.find((i) => i.mint === XSTOCK)
   const o = a.issuers.find((i) => i.mint === ONDO)
   assert.equal(x.multiplier, 10)
@@ -49,9 +51,52 @@ test('issuer prices are per share and a stale unroutable pool carries no premium
   assert.equal(o.premiumPct, null, 'no route, no premium')
 })
 
+test('Jupiter busy or down is not "no route": a pool near the reference stays, one far from it goes, and the next answer decides', async () => {
+  for (const [id, answer] of [['mcdonald-s', { status: 429, body: {} }], ['costco', { status: 500, body: {} }]]) {
+    later()
+    const [x, o] = ['Xbusy' + id.slice(0, 3), 'Obusy' + id.slice(0, 3)]
+    const base = routes(id, x, o, { [x]: mint(8, SPLIT), [o]: mint(9, SPLIT) })
+    stub = stubFetch([[PRICES, () => answer], ...base])
+    const busy = await getAsset(id, KE)
+    assert.deepEqual(busy.issuers.map((i) => [i.mint, i.routable]), [[x, true], [o, false]], id)
+    assert.equal(busy.best, x)
+    stub.restore()
+    stub = stubFetch([[PRICES, jupiterPrice([x, o])], ...base])
+    const said = await getAsset(id, KE)
+    assert.ok(said.issuers.every((i) => !i.routable), 'a clear answer is used at once')
+    stub.restore()
+  }
+})
+
+test('one Jupiter call covers every issuer, repeats nothing for 30 seconds, and sends the key only to Jupiter', async () => {
+  later()
+  process.env.JUPITER_API_KEY = 'test-key'
+  try {
+    stub = stubFetch(routes('coca-cola', 'Xko', 'Oko', { Xko: mint(8, SPLIT), Oko: mint(9, SPLIT) }))
+    await getAsset('coca-cola', KE)
+    await getAsset('coca-cola', KE)
+    const asked = stub.calls.filter((c) => c.url.includes('jup.ag'))
+    assert.deepEqual(asked.map((c) => new URL(c.url).search), ['?ids=Xko,Oko'])
+    assert.equal(asked[0].init.headers['x-api-key'], 'test-key')
+    assert.ok(stub.calls.every((c) => c.url.includes('jup.ag') || !JSON.stringify(c.init ?? {}).includes('test-key')))
+  } finally {
+    delete process.env.JUPITER_API_KEY
+  }
+})
+
+test('a version that can no longer trade keeps every price and is offered nothing to buy', async () => {
+  later()
+  stub = stubFetch(routes('visa', 'Xv', 'Ov', { Xv: mint(8, SPLIT), Ov: mint(9, SPLIT) }))
+  const now = await getAsset('visa', KE)
+  const old = await getAsset('visa', KE, true)
+  assert.equal(now.best, 'Xv')
+  assert.equal(old.best, null)
+  assert.deepEqual(old.issuers, now.issuers)
+})
+
 test('an unreadable multiplier gives null price and premium, not the raw price', async () => {
   stub = stubFetch([[RPC, () => ({ status: 503, body: {} })], ...routes('apple', 'DownMintX', 'DownMintO', {}).slice(1)])
-  const a = await getAsset('apple')
+  const a = await getAsset('apple', KE)
   for (const i of a.issuers) {
     assert.equal(i.multiplier, null)
     assert.equal(i.price, null)
@@ -63,7 +108,7 @@ test('an unreadable multiplier gives null price and premium, not the raw price',
 
 test('the single-stock reference is CoinGecko per share with its source, not the Jupiter-derived pool price', async () => {
   stub = stubFetch(routes('netflix', XSTOCK, ONDO, { [XSTOCK]: mint(8, SPLIT), [ONDO]: mint(9, SPLIT) }))
-  const a = await getAsset('netflix')
+  const a = await getAsset('netflix', KE)
   assert.equal(a.reference.price, 64.46)
   assert.equal(a.reference.source, 'coingecko')
   assert.equal(a.reference.updatedAt, '2026-12-23T10:00:00Z')
@@ -73,7 +118,7 @@ test('the single-stock reference is CoinGecko per share with its source, not the
 test('a missing, zero or negative CoinGecko price is no reference, never a pool or Jupiter price', async () => {
   for (const [id, price] of [['nvidia', null], ['tesla', 0], ['microsoft', -5], ['amazon', 'abc']]) {
     stub = stubFetch(routes(id, 'X' + id, 'O' + id, { ['X' + id]: mint(8, SPLIT), ['O' + id]: mint(9, SPLIT) }, price))
-    const a = await getAsset(id)
+    const a = await getAsset(id, KE)
     assert.equal(a.reference.price, null, id)
     assert.equal(a.reference.source, null, id)
     assert.ok(a.issuers.some((i) => i.price > 0 && i.routable), 'a Jupiter-routable price exists and is not used: ' + id)
@@ -87,7 +132,7 @@ const solRoutes = (answer) => [[/simple\/price\?ids=solana&vs_currencies=usd&inc
 test('solReference is CoinGecko SOL in USD with its update time, and no Jupiter call prices SOL', async () => {
   later()
   stub = stubFetch(solRoutes({ solana: { usd: 142.37, last_updated_at: 1766570400 } }))
-  const a = await getAsset('nvidia')
+  const a = await getAsset('nvidia', KE)
   assert.deepEqual(a.solReference, { price: 142.37, source: 'coingecko', at: '2025-12-24T10:00:00.000Z' })
   assert.ok(!stub.calls.some((c) => c.url.includes('jup.ag') && c.url.includes(SOL_MINT)))
 })
@@ -107,7 +152,7 @@ test('solReference is null for a missing, zero, negative or non-numeric price or
   for (const answer of bad) {
     later()
     stub = stubFetch(solRoutes(answer))
-    assert.equal((await getAsset('nvidia')).solReference, null, JSON.stringify(answer))
+    assert.equal((await getAsset('nvidia', KE)).solReference, null, JSON.stringify(answer))
     stub.restore()
   }
 })
@@ -115,7 +160,7 @@ test('solReference is null for a missing, zero, negative or non-numeric price or
 test('a failed SOL price call leaves the asset intact with solReference null', async () => {
   later()
   stub = stubFetch(solRoutes({ status: 500, body: {} }))
-  const a = await getAsset('nvidia')
+  const a = await getAsset('nvidia', KE)
   assert.equal(a.solReference, null)
   assert.equal(a.reference.price, 64.46)
   assert.ok(a.issuers.length)
@@ -124,26 +169,26 @@ test('a failed SOL price call leaves the asset intact with solReference null', a
 test('the SOL price is cached for at most 60 seconds', async () => {
   later()
   stub = stubFetch(solRoutes({ solana: { usd: 142.37, last_updated_at: 1766570400 } }))
-  await getAsset('nvidia')
-  await getAsset('nvidia')
+  await getAsset('nvidia', KE)
+  await getAsset('nvidia', KE)
   assert.equal(stub.calls.filter((c) => c.url.includes('simple/price')).length, 1, 'inside the window it is reused')
   const t = Date.now()
   Date.now = () => t + 61_000
-  await getAsset('nvidia')
+  await getAsset('nvidia', KE)
   assert.equal(stub.calls.filter((c) => c.url.includes('simple/price')).length, 2, 'after 60 seconds it is read again')
 })
 
 test('a failed chart call keeps issuers and reference, a failed asset call still throws', async () => {
   const base = routes('chartless', 'Xchart', 'Ochart', { Xchart: mint(8, SPLIT), Ochart: mint(9, SPLIT) })
   stub = stubFetch([[/\/rwas\/chartless\/market_chart/, () => ({ status: 500, body: {} })], ...base])
-  const a = await getAsset('chartless')
+  const a = await getAsset('chartless', KE)
   assert.deepEqual(a.chart, [])
   assert.equal(a.close, null)
   assert.equal(a.reference.price, 64.46)
   assert.ok(a.issuers.length)
   stub.restore()
   stub = stubFetch([[/\/rwas\/chartless2\?tokens=true/, () => ({ status: 500, body: {} })], ...base])
-  await assert.rejects(getAsset('chartless2'), /CoinGecko 500/)
+  await assert.rejects(getAsset('chartless2', KE), /CoinGecko 500/)
 })
 
 const onchainDown = (id, handler) => [
@@ -160,7 +205,7 @@ const assertNoPrices = (a) => {
 
 test('a failed onchain call keeps the company and reference, and no issuer is routable or best', async () => {
   stub = stubFetch(onchainDown('onchainfail', () => ({ status: 500, body: {} })))
-  assertNoPrices(await getAsset('onchainfail'))
+  assertNoPrices(await getAsset('onchainfail', KE))
   assert.ok(!stub.calls.some((c) => c.url.includes('jup.ag')), 'no quote for an issuer with no price')
 })
 
@@ -171,5 +216,5 @@ test('a hung CoinGecko call is aborted by a timeout instead of hanging the asset
       init.signal.addEventListener('abort', () => reject(init.signal.reason))
     })
   stub = stubFetch(onchainDown('onchainhung', hang))
-  assertNoPrices(await getAsset('onchainhung'))
+  assertNoPrices(await getAsset('onchainhung', KE))
 })

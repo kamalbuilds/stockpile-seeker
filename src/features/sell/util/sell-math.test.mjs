@@ -8,7 +8,6 @@ const {
   hasPendingSale,
   judgeQuote,
   lossPct,
-  parseUnits,
   rawForDollars,
   rawForPercent,
   readMint,
@@ -118,17 +117,12 @@ test('only Jupiter saying there is no route reads as no route', () => {
   assert.equal(judgeQuote(200, { outAmount: '123' }), 'ok')
   assert.equal(judgeQuote(200, { outAmount: '0' }), 'no-route')
   assert.equal(judgeQuote(200, {}), 'no-route')
-  assert.equal(judgeQuote(400, { errorCode: 'NO_ROUTES_FOUND' }), 'no-route')
-  assert.equal(judgeQuote(400, { errorCode: 'TOKEN_NOT_TRADABLE' }), 'no-route')
+  assert.equal(judgeQuote(400, { error: 'No routes found' }), 'no-route')
+  assert.equal(judgeQuote(400, { error: 'Not tradable' }), 'no-route')
   assert.equal(judgeQuote(400, { error: 'Query parameter inputMint cannot be parsed' }), 'refused')
   assert.equal(judgeQuote(429, null), 'busy')
   assert.equal(judgeQuote(503, null), 'unavailable')
   assert.equal(judgeQuote(0, null), 'unavailable')
-})
-
-test('units must be a strictly positive whole number string', () => {
-  assert.equal(parseUnits('123'), 123n)
-  for (const v of ['0', '-1', '1.5', '', 'abc', 5, null, undefined]) assert.equal(parseUnits(v), null)
 })
 
 test('a sale in flight is found by mint, a finished one is not', () => {

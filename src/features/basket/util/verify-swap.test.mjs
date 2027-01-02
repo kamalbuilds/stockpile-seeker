@@ -30,6 +30,7 @@ const ATAP = address('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
 const JUP = address('JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4')
 const TOKEN = address('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
 const TOKEN22 = address('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
+const EVENTS = address('D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf')
 const SYSTEM = address('11111111111111111111111111111111')
 const WSOL = 'So11111111111111111111111111111111111111112'
 const USDT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'
@@ -70,31 +71,35 @@ const createIx = (o = {}) => ({
     { address: o.program ?? TOKEN22, role: R },
   ],
 })
-const WHIRLPOOL_STEP = cat([17, 1], [100, 0, 1])
+// The end of a route step: 10,000 basis points, input index 0, output index 1.
+const FULL = [0x10, 0x27, 0, 1]
+const WHIRLPOOL_STEP = cat([17, 1], FULL)
 const plan = (...steps) => cat(u32(steps.length), ...steps)
 const routeData = (o = {}) =>
   cat(
-    [0xe5, 0x17, 0xcb, 0x97, 0x7a, 0xe3, 0xad, 0x2a],
-    o.plan ?? plan(WHIRLPOOL_STEP),
+    [0xbb, 0x64, 0xfa, 0xcc, 0x31, 0xc4, 0xaf, 0x14],
     u64(o.inAmount ?? MICROS),
     u64(o.out ?? OUT_AMOUNT),
     u16(o.slip ?? 100),
-    Uint8Array.from([o.fee ?? 0]),
+    u16(o.fee ?? 0),
+    u16(o.positive ?? 0),
+    o.plan ?? plan(WHIRLPOOL_STEP),
     o.trailer ?? [],
   )
 const routeIx = (o = {}) => ({
   programAddress: JUP,
   data: o.data ?? routeData(o),
   accounts: [
-    { address: TOKEN22, role: R },
     { address: o.user ?? owner, role: o.userRole ?? WS },
     { address: o.src ?? usdcAta, role: W },
     { address: o.dst ?? outAta, role: W },
-    { address: o.dest4 ?? JUP, role: R },
+    { address: o.from ?? USDC, role: R },
     { address: o.mint ?? OUT, role: R },
-    { address: o.fee6 ?? JUP, role: R },
-    { address: other, role: R },
-    { address: o.prog8 ?? JUP, role: R },
+    { address: o.srcProgram ?? TOKEN, role: R },
+    { address: o.dstProgram ?? TOKEN22, role: R },
+    { address: o.dest7 ?? JUP, role: R },
+    { address: o.events ?? EVENTS, role: R },
+    { address: o.prog9 ?? JUP, role: R },
     ...(o.extra ?? []),
   ],
 })
@@ -168,7 +173,9 @@ test('must fail: a different USDC amount, quoted amount, slippage, or a platform
   await verify([limitIx(), createIx(), routeIx({ inAmount: (MICROS * 95) / 100 })])
   await refused([limitIx(), createIx(), routeIx({ out: '1' })], /different amount than the quote/)
   await refused([limitIx(), createIx(), routeIx({ slip: 5000 })], /slippage/)
-  await refused([limitIx(), createIx(), routeIx({ fee: 80 })], /platform fee/)
+  // 256 has a zero low byte: the fee is two bytes wide in route_v2, and both count.
+  for (const fee of [1, 80, 256, 10_000]) await refused([limitIx(), createIx(), routeIx({ fee })], /platform fee/)
+  for (const positive of [1, 256, 10_000]) await refused([limitIx(), createIx(), routeIx({ positive })], /part of a better price/)
   await refused(good(), /different amount/, { micros: MICROS - 1 })
   await refused(good(), /different amount than the quote/, { outAmount: '5' })
 })
@@ -207,6 +214,20 @@ test('must fail: money routed to or from the wrong token account, or a wrong min
   await refused([limitIx(), createIx(), routeIx({ mint: USDC })], /your own account/)
   await refused([limitIx(), createIx(), routeIx({ user: other, userRole: R })], /does not spend from your wallet/)
   await refused([limitIx(), routeIx()], /your own account/, { outMint: WSOL })
+})
+
+test('must fail: a source mint that is not what you pay with, or a token program that does not hold your account', async () => {
+  for (const from of [OUT, USDT, WSOL]) await refused([limitIx(), createIx(), routeIx({ from })], /your own account/)
+  await refused([limitIx(), createIx(), routeIx({ srcProgram: TOKEN22 })], /does not hold your account/)
+  await refused([limitIx(), createIx(), routeIx({ dstProgram: TOKEN })], /does not hold your account/)
+  await refused([limitIx(), createIx(), routeIx({ srcProgram: other })], /not a token program/)
+  await refused([limitIx(), createIx(), routeIx({ dstProgram: SYSTEM })], /not a token program/)
+})
+
+// Every other instruction of the Jupiter program, by its discriminator in the program's IDL: the older route, shared accounts, exact out, ledgers, attestation and the token account helpers.
+test('must fail: any instruction of the Jupiter program other than route_v2, with an honest body behind it', async () => {
+  const others = ['e517cb977ae3ad2a', 'c1209b3341d69c81', 'd19853937cfed8e9', 'a0752c34dc4d5140', '252ef97ec9a238ca', '9d8ab85215f4f324', '3560e5cad8bbfa18', 'd033ef977b2bed5c', 'b0d169a89a7d453e', '96564774a75d0e68', 'e6798f50779f6aaa', 'e455b9704e4f4d02', '3ec6d6c1d59f6cd2', '74ce1bbfa6130049', '1a4aec976840b7f9', '927c0e00b5717293', '5368c096b4479cc6', 'e8f2c5fdf08f8134', '93f17b64f484ae76', 'cb816785c57d6b56']
+  for (const d of others) await refused([limitIx(), createIx(), routeIx({ data: cat(Buffer.from(d, 'hex'), routeData().slice(8)) })], /not a plain Jupiter route/)
 })
 
 test('must fail: ATA creation for another wallet, at a wrong address, or for an unexpected mint', async () => {
@@ -280,8 +301,8 @@ test('F1 must fail: args hidden at the front of the data with an honest-looking 
 })
 
 test('F1 must fail: a swap type past the last one the program has, an overlong or cut route plan', async () => {
-  await refused([limitIx(), createIx(), routeIx({ plan: plan(cat([230], [100, 0, 1])) })], /not known/)
-  await refused([limitIx(), createIx(), routeIx({ plan: plan(cat([255, 0], [100, 0, 1])) })], /not known/)
+  await refused([limitIx(), createIx(), routeIx({ plan: plan(cat([230], FULL)) })], /not known/)
+  await refused([limitIx(), createIx(), routeIx({ plan: plan(cat([255, 0], FULL)) })], /not known/)
   await refused([limitIx(), createIx(), routeIx({ plan: u32(0) })], /0 steps/)
   await refused([limitIx(), createIx(), routeIx({ plan: u32(1000) })], /1000 steps/)
   await refused(
@@ -291,18 +312,18 @@ test('F1 must fail: a swap type past the last one the program has, an overlong o
 })
 
 test('route plans with option, vector, and multi-field swap types parse to the byte', async () => {
-  const sanctum = cat([43], [1, 2], u32(3), u32(4), [100, 0, 1])
-  const whirlpoolV2 = cat([47, 1], [1], u32(2), [0, 4, 1, 3], [100, 0, 1])
-  const whirlpoolV2None = cat([47, 1], [0], [100, 0, 1])
-  const humidifi = cat([87], u64(7), [1], [60, 0, 1])
-  const dynamicV1 = cat([111], u32(2), [0], u64(9), [1], [1, 1], [0], [40, 0, 1])
-  const dynamicV1Some = cat([111], u32(1), [10, 1, 0], [1, 5], [100, 0, 1])
-  const dynamicV2 = cat([146], u32(2), [0], u64(9), [1], u32(300), [1, 1], u32(5), [1, 2], [40, 0, 1])
-  const rfq = cat([120, 1], u32(3), [7, 7, 7], [100, 0, 1])
-  const goonFiV4 = cat([204, 1], [100, 0, 1])
-  const scorchV2 = cat([207], u64(5), u64(0), [100, 0, 1])
-  const router = cat([227], new Uint8Array(60), [100, 0, 1])
-  const last = cat([229], [100, 0, 1])
+  const sanctum = cat([43], [1, 2], u32(3), u32(4), FULL)
+  const whirlpoolV2 = cat([47, 1], [1], u32(2), [0, 4, 1, 3], FULL)
+  const whirlpoolV2None = cat([47, 1], [0], FULL)
+  const humidifi = cat([87], u64(7), [1], [0x70, 0x17, 0, 1])
+  const dynamicV1 = cat([111], u32(2), [0], u64(9), [1], [1, 1], [0], [0xa0, 0x0f, 0, 1])
+  const dynamicV1Some = cat([111], u32(1), [10, 1, 0], [1, 5], FULL)
+  const dynamicV2 = cat([146], u32(2), [0], u64(9), [1], u32(300), [1, 1], u32(5), [1, 2], [0xa0, 0x0f, 0, 1])
+  const rfq = cat([120, 1], u32(3), [7, 7, 7], FULL)
+  const goonFiV4 = cat([204, 1], FULL)
+  const scorchV2 = cat([207], u64(5), u64(0), FULL)
+  const router = cat([227], new Uint8Array(60), FULL)
+  const last = cat([229], FULL)
   for (const steps of [
     [sanctum],
     [whirlpoolV2],
@@ -326,23 +347,23 @@ test('route plans with option, vector, and multi-field swap types parse to the b
     assert.equal(r.slippageBps, 100)
   }
   assert.throws(() => V.parseRoute(routeData({ plan: plan(last) })), /does not parse|cut short|nobody asked/)
-  assert.throws(() => V.parseRoute(routeData({ plan: plan(cat([47, 1], [2], [100, 0, 1])) })), SwapVerifyError)
+  assert.throws(() => V.parseRoute(routeData({ plan: plan(cat([47, 1], [2], FULL)) })), SwapVerifyError)
   assert.throws(
-    () => V.parseRoute(routeData({ plan: plan(cat([111], u32(1), [200], [0], [100, 0, 1])) })),
+    () => V.parseRoute(routeData({ plan: plan(cat([111], u32(1), [200], [0], FULL)) })),
     SwapVerifyError,
   )
-  assert.throws(() => V.parseRoute(routeData({ plan: plan(cat([120, 1], u32(5000), [100, 0, 1])) })), SwapVerifyError)
+  assert.throws(() => V.parseRoute(routeData({ plan: plan(cat([120, 1], u32(5000), FULL)) })), SwapVerifyError)
 })
 
 test('F2 must fail: the route sends the stock to a destination account other than the one it shows', async () => {
   const thirdParty = await ataAddress(other, TOKEN22, OUT)
-  await refused([limitIx(), createIx(), routeIx({ dest4: thirdParty })], /different account than the one it shows/)
-  await refused([limitIx(), createIx(), routeIx({ dest4: usdcAta })], /different account than the one it shows/)
-  await refused([limitIx(), createIx(), routeIx({ fee6: other })], /platform fee account/)
-  await refused([limitIx(), createIx(), routeIx({ prog8: other })], /not run by the Jupiter program/)
+  await refused([limitIx(), createIx(), routeIx({ dest7: thirdParty })], /different account than the one it shows/)
+  await refused([limitIx(), createIx(), routeIx({ dest7: usdcAta })], /different account than the one it shows/)
+  await refused([limitIx(), createIx(), routeIx({ prog9: other })], /not run by the Jupiter program/)
+  await refused([limitIx(), createIx(), routeIx({ events: other })], /not run by the Jupiter program/)
   await refused([limitIx(), createIx(), routeIx({ data: routeData().slice(0, 7) })], /plain Jupiter route/)
-  await refused([limitIx(), createIx(), { ...routeIx(), accounts: routeIx().accounts.slice(0, 8) }], /too few accounts/)
-  const same = await verify([limitIx(), createIx(), routeIx({ dest4: outAta })])
+  await refused([limitIx(), createIx(), { ...routeIx(), accounts: routeIx().accounts.slice(0, 9) }], /too few accounts/)
+  const same = await verify([limitIx(), createIx(), routeIx({ dest7: outAta })])
   assert.deepEqual(same.ataCreates, [outAta])
 })
 
@@ -419,7 +440,7 @@ test('selling: stock in, USDC out, a bigint amount and a Token-2022 input accoun
   const ixs = (o = {}) => [
     limitIx(),
     createIx({ ata: usdcOut, mint: USDC, program: TOKEN }),
-    routeIx({ src: o.src ?? stockAta, dst: usdcOut, mint: USDC, inAmount: 12_345_678_901n, out: '2500000' }),
+    routeIx({ src: o.src ?? stockAta, dst: usdcOut, from: o.from ?? OUT, mint: USDC, srcProgram: TOKEN22, dstProgram: TOKEN, inAmount: 12_345_678_901n, out: '2500000' }),
   ]
   const honest = await tx(ixs())
   const wrongSource = await tx(ixs({ src: usdcAta }))
@@ -470,7 +491,7 @@ test('paying in SOL: exactly the input goes to your own wrapped SOL account, onc
     ...(o.wraps ?? [wrap()]),
     ...(o.noSync ? [] : [sync]),
     createIx(),
-    routeIx({ src: wsolAta, inAmount: lamports }),
+    routeIx({ src: wsolAta, from: WSOL, inAmount: lamports }),
     close,
   ]
   const run = async (ixs) =>
@@ -719,7 +740,7 @@ test('withBlockhash changes only the blockhash, and the static check passes on t
   assert.deepEqual(r.ataCreates, [outAta])
 })
 
-test('F6 must fail: no reference price, or a quote more than 5% above it', () => {
+test('F6 must fail: no reference price, or a quote more than 5% away from it either way', () => {
   const refusal = /nothing was sent/
   assert.throws(
     () => V.assertNearReference(100, null),
@@ -730,8 +751,10 @@ test('F6 must fail: no reference price, or a quote more than 5% above it', () =>
   assert.throws(() => V.assertNearReference(Number.NaN, 100), refusal)
   assert.throws(() => V.assertNearReference(105.01, 100), /5\.0% above the reference/)
   assert.throws(() => V.assertNearReference(130, 100), /30\.0% above/)
+  assert.throws(() => V.assertNearReference(94.99, 100), /5\.0% below the reference/)
+  assert.throws(() => V.assertNearReference(80, 100), /20\.0% below/)
   V.assertNearReference(105, 100)
-  V.assertNearReference(80, 100)
+  V.assertNearReference(95, 100)
 })
 
 test('ataAddress matches the account Jupiter really created for this mint', async () => {

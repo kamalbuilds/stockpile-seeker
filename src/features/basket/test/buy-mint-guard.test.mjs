@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { MINT, setup, SRC } from './harness.mjs'
 
 const load = (ctx, rel) => import(pathToFileURL(path.join(SRC, rel)).href + '?gen=' + ctx.app.gen)
-const APPLE = { mint: MINT('aapl'), name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
+const APPLE = { company: 'aapl', mint: MINT('aapl'), issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
 const OTHER_ISSUER = [
   ['decimals flip from 8 to 6', { ...APPLE, mint: MINT('tsla'), decimals: 6 }],
   ['same decimals, different mint', { ...APPLE, mint: MINT('tsla') }],

@@ -1,3 +1,6 @@
+import { IssuerDocs } from '@/features/basket/ui/issuer-docs'
+import { buyWords, sellHeld } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useState } from 'react'
 import { Linking, View } from 'react-native'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
@@ -6,16 +9,20 @@ import { orderStore, resumePending, type Order } from '@/features/basket/data-ac
 import { useSpend } from '@/features/basket/data-access/spend-store'
 import { WindowNotice } from '@/features/basket/ui/approval-window'
 import { InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
+import { CheckProgress } from '@/features/basket/ui/check-progress'
+import { checkLabel } from '@/features/basket/ui/check-words'
 import { LEG_WORD, legShares, sharesText, solscanUrl } from '@/features/basket/ui/legs'
 import { usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, Stamp, usePaper } from '@/features/basket/ui/paper'
 import { buyProblem, declined, legWords, needsNewQuote } from '@/features/basket/ui/problems'
 import { RetryReview, shortOf } from '@/features/basket/ui/retry-review'
+import { SellConsent } from '@/features/basket/ui/sell-consent'
 import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
+import { UpdateNeeded, useUpdateNeeded } from '@/features/basket/ui/update-needed'
 import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
-import { BasketError, isFeeRise, quoteRetry, retryLegs, type QuotedRetry } from '@/features/basket/util/buy-basket'
+import { BasketError, isFeeRise, quoteRetry, retryLegs, type LegProgress, type QuotedRetry } from '@/features/basket/util/buy-basket'
 import { canRetry, dropOrder, inFlight, isPending } from '@/features/basket/util/order'
 import { sentences } from '@/features/shell/util/sentences'
 import { formatError } from '@/features/wallet/util/format-error'
@@ -37,8 +44,10 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
   const [look, setLook] = useState<Look | null>(null)
   const never = useSpend().never
   const [agreed, setAgreed] = useUnwrapAgreed(look?.quote ?? null)
+  const [sellAgreed, setSellAgreed] = useUnwrapAgreed(look?.quote ?? null)
   const [until, setUntil] = useState<number | null>(null)
   const [signing, setSigning] = useState(false)
+  const [checking, setChecking] = useState<LegProgress | null>(null)
   // "Not the wallet this basket was made for" and a retry priced for the old wallet must go when the wallet does.
   useWalletChange(wallet.account?.address, () => {
     setError(null)
@@ -48,6 +57,9 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
   const bought = rows.filter((r) => r.l.status === 'confirmed')
   const pending = rows.filter((r) => isPending(r.l))
   const unknown = rows.filter((r) => isUnknown(r.l))
+  const gate = useBuyGate()
+  const update = useUpdateNeeded()
+  const words = buyWords(gate)
   const retryable = rows.filter((r) => canRetry(r.l) && !inFlight(r.l))
   const total = rows.reduce((s, r) => s + r.l.micros, 0)
   const paid = bought.reduce((s, r) => s + r.l.micros, 0)
@@ -69,9 +81,10 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
   async function review(order: Order, note?: string) {
     try {
       setError(null)
+      setChecking(null)
       setBusy(order.id)
       if (!wallet.account) await wallet.connect()
-      const quote = await quoteRetry(order, legsToRetry(order).map((l) => l.assetId), wallet)
+      const quote = await quoteRetry(order, legsToRetry(order).map((l) => l.assetId), wallet, setChecking)
       setLook({ note, order, quote })
     } catch (e) {
       setLook(null)
@@ -84,9 +97,10 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
   async function retry(order: Order, reviewed: QuotedRetry) {
     try {
       setError(null)
+      setChecking(null)
       setBusy(order.id)
       setSigning(true)
-      await retryLegs(order.id, wallet, agreed ? { ...reviewed, unwrapOk: true } : reviewed, { onWindow: (w) => setUntil(w.expiresAt) })
+      await retryLegs(order.id, wallet, agreed ? { ...reviewed, unwrapOk: true } : reviewed, { onLeg: setChecking, onWindow: (w) => setUntil(w.expiresAt) })
       setLook(null)
     } catch (e) {
       // An old review, a fee rise or a price refusal shows a new review. It is never approved without another tap.
@@ -117,12 +131,14 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
     setBusy(null)
   }
 
-  const retryOrders = orders.filter((o) => legsToRetry(o).length > 0)
+  // A retry is a buy: offered only on a clear yes, and the screen says why when legs wait for it.
+  const waiting = orders.filter((o) => legsToRetry(o).length > 0)
+  const retryOrders = gate.state === 'allowed' && !update ? waiting : []
 
   return (
     <View style={{ gap: 14 }}>
       <Receipt>
-        <Label>This Friday&apos;s basket</Label>
+        <Label>{words.basketLabel}</Label>
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700' }}>{headline}</Serif>
         <Mono style={{ color: p.mute, fontSize: 13 }}>{`${state}${usdc(paid)} of ${usdc(total)} bought`}</Mono>
         <Rule />
@@ -159,9 +175,17 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
           {error.again ? <LineButton label="Try again" onPress={() => void review(error.again as Order)} /> : null}
         </View>
       ) : null}
-      {signing ? <WindowNotice noun="purchase" until={until} /> : null}
+      {signing && (until || !checking) ? <WindowNotice noun="purchase" until={until} /> : null}
       {look ? <RetryReview note={look.note} quote={look.quote} /> : null}
       {look ? <UnwrapConsent agreed={agreed} lamports={look.quote.cost.unwrapsLamports} onChange={setAgreed} /> : null}
+      <SellConsent agreed={sellAgreed} mode={look?.quote.mode} onChange={setSellAgreed} />
+      {look ? <IssuerDocs issuers={look.quote.legs.map((l) => l.issuer)} /> : null}
+
+      {waiting.length > 0 && gate.state !== 'allowed' ? (
+        <Notice title={gate.state === 'refused' ? 'Buying is off' : 'Not checked yet'} tone="warn">{gate.state === 'refused' ? gate.reason : 'A retry is offered once your country has been checked.'}</Notice>
+      ) : null}
+
+      {waiting.length > 0 && update && gate.state === 'allowed' ? <UpdateNeeded /> : null}
 
       {retryOrders.map((o) => {
         const n = legsToRetry(o).length
@@ -171,7 +195,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
             <View key={o.id} style={{ gap: 10 }}>
               <InkButton
                 busy={busy === o.id}
-                disabled={busy !== null || shortOf(reviewed) !== null || (reviewed.cost.unwrapsLamports > 0 && !agreed)}
+                disabled={busy !== null || shortOf(reviewed) !== null || (reviewed.cost.unwrapsLamports > 0 && !agreed) || sellHeld(reviewed.mode, sellAgreed)}
                 hint="Opens your wallet to approve the retry"
                 label={reviewed.approvals > 1 ? `Approve in ${reviewed.approvals} steps` : 'Approve and retry'}
                 onPress={() => void retry(o, reviewed)}
@@ -180,8 +204,9 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
             </View>
           )
         }
-        return <InkButton key={o.id} busy={busy === o.id} disabled={busy !== null} label={`Review retry of ${n} leg${n > 1 ? 's' : ''}`} onPress={() => void review(o)} />
+        return <InkButton key={o.id} busy={busy === o.id} disabled={busy !== null} label={busy === o.id ? checkLabel(checking, 'Checking every leg') : `Review retry of ${n} leg${n > 1 ? 's' : ''}`} onPress={() => void review(o)} />
       })}
+      {busy !== null && busy !== 'check' && !until ? <CheckProgress at={checking} /> : null}
       {pending.length > unknown.length ? <LineButton disabled={busy !== null} label="Check again" onPress={() => void check()} /> : null}
       {retryable.length === 0 && pending.length === 0 && bought.length > 0 ? <Mono style={{ color: p.mute, fontSize: 12 }}>In your wallet now.</Mono> : null}
     </View>

@@ -25,7 +25,7 @@ export function handle(fn) {
     try {
       await fn(req, res)
     } catch (e) {
-      send(res, 502, { error: String(e.message || e) }, 0)
+      send(res, e.status ?? 502, { error: String(e.message || e) }, 0)
     }
   }
 }

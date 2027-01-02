@@ -1,3 +1,6 @@
+import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
+import { buyWords } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { getLocales } from 'expo-localization'
 import { useState } from 'react'
 import { View } from 'react-native'
@@ -16,7 +19,7 @@ import { spendMoney, usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, usePaper } from '@/features/basket/ui/paper'
 import { finishSetup } from '@/features/basket/ui/setup-flag'
-import { buyBlock, MAX_BUDGET_MICROS, MICROS, MIN_BUDGET_MICROS, planBasket, weekKey } from '@/features/basket/util/basket'
+import { MAX_BUDGET_MICROS, MICROS, MIN_BUDGET_MICROS, planBasket, weekKey } from '@/features/basket/util/basket'
 import { CURRENCIES } from '@/features/basket/util/statement'
 import { wrapMain, wrapRow } from '@/features/shell/ui/wrap-row'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
@@ -34,7 +37,7 @@ export function BasketFeatureSetup() {
   const p = usePaper()
   const [adding, setAdding] = useState(false)
   const [today] = useState(() => Date.now())
-  const [step, setStep] = useState(spend.currency && spend.country ? (spend.habits.length ? 2 : 1) : 0)
+  const [at, setStep] = useState(spend.currency && spend.country ? (spend.habits.length ? 2 : 1) : 0)
   const [custom, setCustom] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [cur, setCur] = useState(spend.currency ?? deviceCurrency())
@@ -43,7 +46,12 @@ export function BasketFeatureSetup() {
   const [changingCountry, setChangingCountry] = useState(false)
   const currency = spend.currency
   const dollars = spend.budgetMicros / MICROS
-  const blocked = buyBlock(country)
+  // The country on screen, which on a first run is not saved yet.
+  const gate = useBuyGate(country)
+  const words = buyWords(gate)
+  const open = gate.state === 'allowed'
+  // The weekly amount is only about buying, so it is asked only where buying is offered.
+  const step = at === 2 && !open ? 1 : at
 
   function save(write: () => void) {
     try {
@@ -83,7 +91,7 @@ export function BasketFeatureSetup() {
   return (
     <ShellUiPage>
       <View style={{ gap: 6 }}>
-        <Label>Step {step + 1} of 3</Label>
+        <Label>Step {step + 1} of {open ? 3 : 2}</Label>
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700', lineHeight: 36 }}>
           {step === 0 ? 'Your money, your country' : step === 1 ? 'What do you already pay for?' : 'How much each Friday?'}
         </Serif>
@@ -91,7 +99,7 @@ export function BasketFeatureSetup() {
           {step === 0
             ? 'Every amount you record uses this one currency. It stays on your phone.'
             : step === 1
-              ? 'Tap the brands in your week. Each Friday you buy a little of their stock.'
+              ? words.setupBrands
               : 'Your Friday basket splits this amount across what you spent on.'}
         </Mono>
       </View>
@@ -135,7 +143,7 @@ export function BasketFeatureSetup() {
               </View>
             )}
           </Receipt>
-          {blocked ? <Notice title="Buying is off" tone="warn">{blocked}</Notice> : null}
+          {gate.state === 'refused' && country ? <Notice title="Buying is off" tone="warn">{gate.reason}</Notice> : null}
           {error ? <Notice title="Not saved" tone="bad">{error}</Notice> : null}
           <InkButton disabled={!country} label="Continue" onPress={start} />
         </View>
@@ -161,7 +169,11 @@ export function BasketFeatureSetup() {
             <LineButton label="Search another brand" onPress={() => setAdding(true)} />
           )}
           <Mono style={{ color: p.mute, fontSize: 13 }}>Change any amount later in What you spend on.</Mono>
-          <InkButton disabled={spend.habits.length === 0} label="Next: weekly amount" onPress={() => setStep(2)} />
+          {!open ? (
+            <InkButton label="Done" onPress={finishSetup} />
+          ) : (
+            <InkButton disabled={spend.habits.length === 0} label="Next: weekly amount" onPress={() => setStep(2)} />
+          )}
           <LineButton label="Back" onPress={() => setStep(0)} />
         </View>
       ) : null}
@@ -201,6 +213,7 @@ export function BasketFeatureSetup() {
           <LineButton label="Back" onPress={() => setStep(1)} />
         </View>
       ) : null}
+      <CoinGeckoAttribution what="Company names and logos" />
     </ShellUiPage>
   )
 }

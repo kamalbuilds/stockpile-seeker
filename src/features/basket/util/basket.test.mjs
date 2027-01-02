@@ -296,10 +296,10 @@ test('same again: the last basket re-split over this budget, never-companies and
   }
 })
 
-test('buyBlock: US, GB, CA, AU and an unset country cannot buy, others can', () => {
-  for (const c of ['US', 'GB', 'CA', 'AU']) assert.match(buyBlock(c), /not available/, c)
+test('buyBlock: US, GB, CA, AU, IN, NG and an unset country cannot buy, others can', () => {
+  for (const c of ['US', 'GB', 'CA', 'AU', 'IN', 'NG', 'PH', 'PR']) assert.match(buyBlock(c), /not available/, c)
   for (const c of [null, undefined, '', 'us', 'USA', 'U']) assert.match(buyBlock(c), /Choose your country/, String(c))
-  for (const c of ['DE', 'IN', 'BR', 'NG', 'JP']) assert.equal(buyBlock(c), null, c)
+  for (const c of ['DE', 'KE', 'BR', 'AE', 'JP']) assert.equal(buyBlock(c), null, c)
 })
 
 // Independent oracle: calendar fields from Intl in the zone, Fridays found by a day loop on UTC dates (no DST).
@@ -499,7 +499,8 @@ test('resolvePlan treats a missing answer as not buyable and an empty plan as do
   let called = 0
   const none = await resolvePlan(r.plan, async () => (called++, {}))
   assert.equal(called, 0)
-  assert.deepEqual(none.dropped, [])
+  // What was dropped stays on the plan: a second resolve does not forget it.
+  assert.deepEqual(none.dropped, r.dropped)
 })
 
 test('resolvePlan: all companies refused with spend left over moves the whole budget to the index, then none if that is refused too', async () => {

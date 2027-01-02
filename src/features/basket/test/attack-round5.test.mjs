@@ -7,14 +7,14 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import * as kit from '@solana/kit'
 
-import { ataOf, clock, diskOrders, MINT, makeWallet, quote, RENT, retry, setup, SRC, until } from './harness.mjs'
+import { ataOf, clock, diskOrders, MINT, makeWallet, quote, rebuild, RENT, retry, setup, SRC, until } from './harness.mjs'
 
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const WSOL = 'So11111111111111111111111111111111111111112'
 const SOL = 1_000_000_000n
 const HOUR = 3_600_000
 const ONE = [['aapl', 100]]
-const APPLE = { mint: MINT('aapl'), name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
+const APPLE = { company: 'aapl', mint: MINT('aapl'), issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
 const { WRITABLE: W, WRITABLE_SIGNER: WS } = kit.AccountRole
 const load = (ctx, rel) => import(pathToFileURL(path.join(SRC, rel)).href + '?gen=' + ctx.app.gen)
 const shelf = (ctx) => load(ctx, 'features/shelf/util/buy.ts')
@@ -39,15 +39,7 @@ const acct = (lamports, owner, data) => ({ data: [Buffer.from(data).toString('ba
 async function holdsWrapped(ctx, held) {
   const owner = ctx.wallet.account.address
   const ata = await ataOf(owner, TOKEN, WSOL)
-  const real = globalThis.fetch
-  globalThis.fetch = async (url, init) => {
-    const res = await real(url, init)
-    if (!String(url).endsWith('/swap')) return res
-    const body = await res.json()
-    const message = kit.decompileTransactionMessage(kit.getCompiledTransactionMessageDecoder().decode(kit.getTransactionDecoder().decode(kit.getBase64Encoder().encode(body.swapTransaction)).messageBytes))
-    const close = { programAddress: TOKEN, data: Uint8Array.from([9]), accounts: [{ address: ata, role: W }, { address: owner, role: W }, { address: owner, role: WS }] }
-    return reply({ ...body, swapTransaction: kit.getBase64EncodedWireTransaction(kit.compileTransaction({ ...message, instructions: [...message.instructions, close] })) })
-  }
+  rebuild((ixs) => [...ixs, { programAddress: TOKEN, data: Uint8Array.from([9]), accounts: [{ address: ata, role: W }, { address: owner, role: W }, { address: owner, role: WS }] }])
   const account = () => {
     const d = new Uint8Array(165)
     d.set(kit.getAddressEncoder().encode(kit.address(WSOL)), 0)
@@ -139,7 +131,9 @@ test('wallet switch: a single buy reviewed for one wallet is not bought by anoth
   const { quoteBuy, executeBuy } = await shelf(ctx)
   const q = await quoteBuy(2, 'USDC', APPLE.mint, ctx.wallet.account.address, APPLE)
   const second = await makeWallet(ctx.world)
-  await executeBuy(second, second.account.address, q, APPLE).catch(() => {})
+  await assert.rejects(executeBuy(second, second.account.address, q, APPLE), /made for another wallet/)
+  // The reviewed swap names its wallet too, so a quote relabelled for the second one is stopped by the bytes.
+  await assert.rejects(executeBuy(second, second.account.address, { ...q, owner: second.account.address }, APPLE), /signature from someone other than you/)
   assert.equal(second.calls.sign.length, 0, 'the second wallet was asked to sign the review of the first')
 })
 
@@ -204,7 +198,7 @@ test('retry: a leg whose company is now cheapest on another issuer token can sti
   const { ctx, id } = await failedLeg()
   // The service picks one of up to three issuers by price on every call. Here another one wins for the rest of the week.
   const flipped = MINT('tsla')
-  ctx.world.shelf.aapl = { ...ctx.world.shelf.aapl, mint: flipped }
+  ctx.world.shelf.aapl = { ...ctx.world.shelf.aapl, mint: flipped, issuer: 'Ondo Finance' }
   const said = await retry(ctx, id).then(() => null, (e) => e.message)
   const again = await quote(ctx).then((q) => ctx.app.buy.buyBasket(q, ctx.wallet)).then(() => null, (e) => e.message)
   assert.ok(said === null || again === null, 'Retry: ' + said + ' | New basket: ' + again)
@@ -213,11 +207,11 @@ test('retry: a leg whose company is now cheapest on another issuer token can sti
 test('retry: a sign-only leg that failed on chain takes the new token, the review says so, the record keeps the old token and signature, and a second retry buys nothing', async () => {
   const { ctx, id } = await failedLeg()
   const old = leg('aapl')
-  ctx.world.shelf.aapl = { ...ctx.world.shelf.aapl, mint: MINT('tsla'), issuer: 'Other issuer' }
+  ctx.world.shelf.aapl = { ...ctx.world.shelf.aapl, mint: MINT('tsla'), issuer: 'Ondo Finance' }
   const order = () => ctx.app.orders.getOrders()[0]
   const review = await ctx.app.buy.quoteRetry(order(), ['aapl'], ctx.wallet)
   const [shown] = review.legs
-  assert.deepEqual([shown.mintChanged, shown.previousMint, shown.mint, shown.issuer], [true, old.mint, MINT('tsla'), 'Other issuer'])
+  assert.deepEqual([shown.mintChanged, shown.previousMint, shown.mint, shown.issuer], [true, old.mint, MINT('tsla'), 'Ondo Finance'])
   await ctx.app.buy.retryLegs(id, ctx.wallet, review)
   await ctx.app.orders.settleOrder(id)
   const now = leg('aapl')

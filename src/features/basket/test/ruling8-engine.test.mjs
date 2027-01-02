@@ -14,7 +14,7 @@ const SEND = (max = 10) => ({ max_transactions_per_request: max, features: ['sol
 const ONE = [['aapl', 100]]
 const TWO = [['nflx', 200], ['aapl', 150]]
 const DAY = 86_400_000
-const APPLE = { mint: MINT('aapl'), name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
+const APPLE = { company: 'aapl', mint: MINT('aapl'), issuer: 'xStocks', name: 'Apple', symbol: 'AAPLx', decimals: 8, multiplier: 1, reference: 100 }
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const TOKEN22 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
 
@@ -154,6 +154,8 @@ test('account race: an account that is not the wallet\'s and not one to be opene
   const { get } = await single(ctx)
   let n = 0
   lie('getMultipleAccounts', (body) => {
+    // The lookup table of the route is read through the same method.
+    if (body.result.value.some((a) => a?.data?.parsed)) return
     const pool = body.result.value.find((a) => a && a.lamports === RENT && a.owner === '11111111111111111111111111111111')
     assert.ok(pool, 'the pool account is among the accounts read')
     pool.lamports += ++n

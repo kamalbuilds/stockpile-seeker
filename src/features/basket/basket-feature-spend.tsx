@@ -1,3 +1,6 @@
+import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
+import { buyWords } from '@/features/basket/util/buy-gate'
+import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { router } from 'expo-router'
 import { useState } from 'react'
 import { Alert, View } from 'react-native'
@@ -6,7 +9,7 @@ import { allowAgain, removeEntry, removeHabit, useSpend } from '@/features/baske
 import { AddSpend } from '@/features/basket/ui/add-spend'
 import { InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
 import { useCatalog } from '@/features/basket/ui/company-picker'
-import { dayLabel, shortDate, spendMoney, usdc } from '@/features/basket/ui/money'
+import { dayLabel, shortDate, spendMoney } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, usePaper } from '@/features/basket/ui/paper'
 import { basketOpensAt, openWeek, weekKey, type Entry } from '@/features/basket/util/basket'
@@ -20,6 +23,7 @@ export function BasketFeatureSpend() {
   const [adding, setAdding] = useState<'habit' | 'entry' | null>(null)
   const [now] = useState(() => Date.now())
   const { currency } = spend
+  const words = buyWords(useBuyGate())
   const open = openWeek(now)
   const next = weekKey(now)
   const nameOf = (id: string) => {
@@ -28,7 +32,7 @@ export function BasketFeatureSpend() {
   }
 
   function confirmRemove(label: string, remove: () => void) {
-    Alert.alert('Remove ' + label + '?', 'It stops counting toward your baskets.', [
+    Alert.alert('Remove ' + label + '?', 'It is no longer counted.', [
       { text: 'Keep it' },
       { onPress: remove, style: 'destructive', text: 'Remove' },
     ])
@@ -72,9 +76,9 @@ export function BasketFeatureSpend() {
               <Mono style={{ color: p.mute, fontSize: 14 }}>Nothing yet. Scan a barcode and tap &quot;I bought this&quot;, or paste a statement.</Mono>
             </>
           ) : null}
-          {group('In the basket open now', 'Spending dated this week. It is bought on the next approval.', inOpen)}
-          {group('Waiting for the next basket', `Opens ${dayLabel(basketOpensAt(now))}.`, inNext)}
-          {group('Older, not counted', 'Dated before this week. A basket only counts its own week.', older)}
+          {group(words.spendNow.title, words.spendNow.sub, inOpen)}
+          {group(words.spendNext(dayLabel(basketOpensAt(now))).title, words.spendNext(dayLabel(basketOpensAt(now))).sub, inNext)}
+          {group('Older, not counted', words.spendOlder, older)}
         </Receipt>
       ) : (
         <Notice title="Pick your currency first" tone="warn">Every amount you record uses one currency. Set it in Settings.</Notice>
@@ -107,9 +111,10 @@ export function BasketFeatureSpend() {
         </Receipt>
       ) : null}
       <View style={{ gap: 4 }}>
-        <Mono style={{ color: p.mute, fontSize: 12 }}>{`Your spending never leaves this phone. Only company ids are sent to price a basket. ${usdc(spend.budgetMicros)} a week.`}</Mono>
+        <Mono style={{ color: p.mute, fontSize: 12 }}>{`Your spending never leaves this phone. Only company ids are sent to price a basket.`}</Mono>
         <TextAction label="Change amount, currency or country in Settings" onPress={() => router.navigate('/settings')} />
       </View>
+      <CoinGeckoAttribution what="Company names and logos" />
     </ShellUiPage>
   )
 }
