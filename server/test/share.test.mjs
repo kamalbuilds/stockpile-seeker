@@ -4,32 +4,32 @@ import { test } from 'node:test'
 
 import share from '../api/s.js'
 
-const call = (b, country) => {
+const call = async (b, country) => {
   const out = { headers: {} }
   const res = {
     setHeader: (k, v) => (out.headers[k.toLowerCase()] = v),
     status: (s) => ((out.status = s), res),
     send: (body) => ((out.body = body), res),
   }
-  share({ query: { b }, headers: country ? { 'x-vercel-ip-country': country } : {} }, res)
+  await share({ query: { b }, headers: country ? { 'x-vercel-ip-country': country } : {} }, res)
   return out
 }
 const rows = (html) => [...html.matchAll(/<li><b>(.*?)<\/b>/g)].map((m) => m[1])
 
-test('the page names only catalog companies, at most five, whatever the link says', () => {
-  assert.deepEqual(rows(call('coca-cola,<script>alert(1)</script>,netflix,netflix,__proto__,sp500,nope', 'DE').body), ['Coca-Cola', 'Netflix', 'S&#38;P 500 index'])
-  assert.equal(call('<script>alert(1)</script>', 'DE').body.includes('<script>'), false)
-  assert.equal(rows(call('apple,nvidia,netflix,coca-cola,amazon,walmart,nike', 'DE').body).length, 5)
-  assert.deepEqual(rows(call(undefined, 'DE').body), [])
+test('the page names only catalog companies, at most five, whatever the link says', async () => {
+  assert.deepEqual(rows((await call('coca-cola,<script>alert(1)</script>,netflix,netflix,__proto__,sp500,nope', 'DE')).body), ['Coca-Cola', 'Netflix', 'S&#38;P 500 index'])
+  assert.equal((await call('<script>alert(1)</script>', 'DE')).body.includes('<script>'), false)
+  assert.equal(rows((await call('apple,nvidia,netflix,coca-cola,amazon,walmart,nike', 'DE')).body).length, 5)
+  assert.deepEqual(rows((await call(undefined, 'DE')).body), [])
 })
 
-test('the download link is offered only where the app is offered, and no cache keeps the page', () => {
+test('the download link is offered only where the app is offered, and no cache keeps the page', async () => {
   for (const c of ['US', 'GB', 'CA', 'AU', 'PR', undefined]) {
-    const r = call('netflix', c)
+    const r = await call('netflix', c)
     assert.equal(r.body.includes('releases/latest'), false, String(c))
     assert.equal(r.headers['cache-control'], 'no-store')
   }
-  assert.equal(call('netflix', 'DE').body.includes('releases/latest'), true)
+  assert.equal((await call('netflix', 'DE')).body.includes('releases/latest'), true)
 })
 
 test('App Links: the site vouches for the app package and its release certificate, and the app asks for the same host and path', () => {

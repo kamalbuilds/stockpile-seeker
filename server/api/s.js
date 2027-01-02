@@ -1,5 +1,5 @@
-import { BLOCKED_COUNTRIES } from '../lib/basket.js'
 import { catalog } from '../lib/match.js'
+import country from './country.js'
 
 // The page a shared link shows when the app is not installed. Only company names from our own catalog are ever printed, so the link cannot put words on it.
 const APK = 'https://github.com/kamalbuilds/stockpile-seeker/releases/latest'
@@ -20,7 +20,7 @@ export function sharePage(ids, blocked) {
   const action = blocked
     ? '<p class="note">Stockpile is not offered in your country.</p>'
     : `<a class="button" href="${APK}">Download the Android app</a>
-<p class="note">Not offered in the United States or its territories, the United Kingdom, Canada, Australia or India.</p>`
+<p class="note">Not offered in the United States or its territories, the United Kingdom, Canada, Australia, India or other restricted countries.</p>`
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -57,10 +57,18 @@ ${action}
 </html>`
 }
 
-export default function handler(req, res) {
-  const country = String(req.headers?.['x-vercel-ip-country'] ?? '').trim().toUpperCase()
+// The same answer the app gets before a buy, from the same route, so the page can never offer what the app refuses.
+async function offered(req) {
+  let status = 0
+  const res = { setHeader() {}, status: (s) => ((status = s), res), json: () => res }
+  await country({ headers: req.headers ?? {}, query: {} }, res)
+  return status === 200
+}
+
+export default async function handler(req, res) {
+  const blocked = !(await offered(req))
   res.setHeader('Content-Type', 'text/html; charset=utf-8')
   // The page differs by country, so no shared cache may keep it.
   res.setHeader('Cache-Control', 'no-store')
-  res.status(200).send(sharePage(String(req.query?.b ?? '').split(',').slice(0, 10), !country || BLOCKED_COUNTRIES.includes(country)))
+  res.status(200).send(sharePage(String(req.query?.b ?? '').split(',').slice(0, 10), blocked))
 }
