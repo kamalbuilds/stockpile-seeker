@@ -15,7 +15,7 @@ export default function ScanLayout() {
           title: 'Scan',
         }}
       />
-      <Stack.Screen name="asset/[id]" options={{ title: '' }} />
+      <Stack.Screen name="asset/[id]" options={{ title: 'Stock' }} />
     </Stack>
   )
 }
