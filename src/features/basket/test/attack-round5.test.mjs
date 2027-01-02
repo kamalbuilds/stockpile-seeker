@@ -131,7 +131,9 @@ test('wallet switch: a single buy reviewed for one wallet is not bought by anoth
   const { quoteBuy, executeBuy } = await shelf(ctx)
   const q = await quoteBuy(2, 'USDC', APPLE.mint, ctx.wallet.account.address, APPLE)
   const second = await makeWallet(ctx.world)
-  await executeBuy(second, second.account.address, q, APPLE).catch(() => {})
+  await assert.rejects(executeBuy(second, second.account.address, q, APPLE), /made for another wallet/)
+  // The reviewed swap names its wallet too, so a quote relabelled for the second one is stopped by the bytes.
+  await assert.rejects(executeBuy(second, second.account.address, { ...q, owner: second.account.address }, APPLE), /signature from someone other than you/)
   assert.equal(second.calls.sign.length, 0, 'the second wallet was asked to sign the review of the first')
 })
 
