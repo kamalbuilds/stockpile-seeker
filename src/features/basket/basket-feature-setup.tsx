@@ -1,5 +1,5 @@
 import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
-import { buyWords, setupSteps } from '@/features/basket/util/buy-gate'
+import { buyWords, setupSteps, brandsStepHeld } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { getLocales } from 'expo-localization'
 import { useState } from 'react'
@@ -8,6 +8,7 @@ import { View } from 'react-native'
 import { removeHabit, setBudget, setCountry, setCurrency, useSpend } from '@/features/basket/data-access/spend-store'
 import { AddSpend } from '@/features/basket/ui/add-spend'
 import { AmountStepper } from '@/features/basket/ui/amount-stepper'
+import { useCatalog } from '@/features/basket/ui/company-picker'
 import { Chip, InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
 import { CountryPicker, deviceCountry } from '@/features/basket/ui/country-picker'
 import { countryName } from '@/features/basket/ui/countries'
@@ -35,6 +36,7 @@ function deviceCurrency() {
 export function BasketFeatureSetup() {
   const spend = useSpend()
   const p = usePaper()
+  const catalog = useCatalog()
   const [adding, setAdding] = useState(false)
   const [today] = useState(() => Date.now())
   const [at, setStep] = useState(spend.currency && spend.country ? (spend.habits.length ? 2 : 1) : 0)
@@ -170,7 +172,7 @@ export function BasketFeatureSetup() {
           {short ? (
             <InkButton label="Done" onPress={finishSetup} />
           ) : (
-            <InkButton disabled={spend.habits.length === 0} label="Next: weekly amount" onPress={() => setStep(2)} />
+            <InkButton disabled={brandsStepHeld(spend.habits.length, catalog.isError && !catalog.data)} label="Next: weekly amount" onPress={() => setStep(2)} />
           )}
           <LineButton label="Back" onPress={() => setStep(0)} />
         </View>

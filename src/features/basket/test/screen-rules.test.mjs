@@ -84,6 +84,15 @@ test('setup drops its amount step only on a refusal, and the stock page says the
   )
 })
 
+test('setup is never stuck: a brand is waited for only while brands can be picked', async () => {
+  const ctx = await setup()
+  const { brandsStepHeld } = await load(ctx, 'features/basket/util/buy-gate.ts')
+  assert.deepEqual([brandsStepHeld(0, false), brandsStepHeld(1, false), brandsStepHeld(0, true)], [true, false, false])
+  const read = (f) => fs.readFileSync(path.join(SRC, f), 'utf8')
+  assert.match(read('features/basket/basket-feature-setup.tsx'), /disabled=\{brandsStepHeld\(spend\.habits\.length, catalog\.isError && !catalog\.data\)\} label="Next: weekly amount"/)
+  assert.match(read('features/basket/ui/everyday-picker.tsx'), /catalog\.isError && !catalog\.data\)[\s\S]*The brand list could not be loaded[\s\S]*label="Try again"/)
+})
+
 test('no screen reads the allowed state for itself', () => {
   const files = fs.readdirSync(SRC, { recursive: true }).filter((f) => f.endsWith('.tsx'))
   assert.ok(files.length > 30)

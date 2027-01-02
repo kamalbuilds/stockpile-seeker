@@ -124,3 +124,5 @@ export function setupSteps(gate: Gate, country: string | null, at: number) {
 // What the top card of a stock page says: ask where the person lives, say why not, offer to check, or name the token.
 export const stockVerdict = (gate: Gate, country: string | null, offered: boolean): 'pick' | 'reason' | 'check' | 'token' =>
   mayInvite(gate) ? 'token' : !country ? 'pick' : !offered ? 'token' : gate.state === 'refused' ? 'reason' : 'check'
+// Setup waits for a brand before the amount step, unless the brand list cannot be loaded: then nobody could pick one.
+export const brandsStepHeld = (habits: number, listFailed: boolean) => habits === 0 && !listFailed

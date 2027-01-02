@@ -1,6 +1,7 @@
 import { Pressable, View } from 'react-native'
 
 import { addHabit, removeHabit, useSpend } from '@/features/basket/data-access/spend-store'
+import { LineButton, Notice } from '@/features/basket/ui/buttons'
 import { useCatalog } from '@/features/basket/ui/company-picker'
 import { EVERYDAY, suggestedCents } from '@/features/basket/ui/everyday'
 import { spendMoney } from '@/features/basket/ui/money'
@@ -16,6 +17,13 @@ export function EverydayPicker({ currency }: { currency: string }) {
   const catalog = useCatalog()
   const known = new Map((catalog.data?.companies ?? []).map((c) => [c.id, c]))
   const rows = EVERYDAY.filter((e) => known.has(e.id))
+  if (catalog.isError && !catalog.data)
+    return (
+      <View style={{ gap: 8 }}>
+        <Notice title="The brand list could not be loaded" tone="warn">Check your connection. You can also go on and add brands later.</Notice>
+        <LineButton busy={catalog.isFetching} label="Try again" onPress={() => void catalog.refetch()} />
+      </View>
+    )
   if (rows.length === 0) return null
   return (
     <View>
