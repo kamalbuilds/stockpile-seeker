@@ -225,6 +225,13 @@ export function makeWorld() {
     w.mints[mint] = { id, rate: 1, impact: '0.002', creates: true, fate: 'confirm', simErr: null, tamper: null }
   })
   w.mintOf = (id) => w.shelf[id].mint
+  // The market moves after a review: new quotes show the new price, and a swap built from an older quote pays the new price too.
+  w.movePrice = (id, factor) => {
+    const c = w.cfg(id)
+    c.rate *= factor
+    c.sellRate = (c.sellRate ?? c.usdPerRaw ?? 1) * factor
+    c.moved = true
+  }
   w.cfg = (id) => w.mints[w.shelf[id].mint]
   w.assetOfMint = (mint) => w.mints[mint]?.id
   // Kill the app on the first call that matches. when 'before': the call never runs. when 'after': it runs, its effect is real, and the app never sees the answer.
@@ -481,6 +488,16 @@ const unaffordable = (w, swap) =>
       ? { InsufficientFundsForRent: { account_index: 0 } }
       : null
 
+function paysNow(w, swap) {
+  const c = w.cfg(swap.id)
+  if (!c.moved) return swap.outAmount
+  return BigInt(Math.floor(Number(swap.inAmount) * (swap.sale ? c.sellRate : c.rate * (c.outScale ?? 1))))
+}
+
+// Jupiter's own slippage check: less than the signed minimum and the swap fails.
+const slipped = (w, swap) =>
+  paysNow(w, swap) < (swap.outAmount * 9_900n) / 10_000n ? { InstructionError: [3, { Custom: 6001 }] } : null
+
 function after(w, swap, key) {
   const mode = w.cfg(swap.id).sim
   const a = w.accts.get(key)
@@ -490,7 +507,7 @@ function after(w, swap, key) {
     return account(BigInt(w.lamports) - paid + (mode === 'wsolClosed' ? BigInt(RENT) : 0n), SYSTEM)
   }
   if (swap.sale && a?.kind === 'usdc') {
-    const credit = mode === 'saleLowCredit' ? swap.outAmount / 2n : swap.outAmount
+    const credit = mode === 'saleLowCredit' ? swap.outAmount / 2n : paysNow(w, swap)
     return account(RENT, TOKEN, tokenData({ mint: USDC, owner: w.owner, amount: (w.noUsdcAta ? 0n : BigInt(w.usdc)) + credit }))
   }
   if (swap.sale && a?.kind === 'held') return account(RENT, TOKEN22, tokenData({ mint: a.mint, owner: w.owner, amount: (w.hold[a.mint] ?? 0n) - swap.inAmount }))
@@ -501,7 +518,7 @@ function after(w, swap, key) {
   }
   if (a?.kind === 'out') {
     const floor = (swap.outAmount * 9_900n) / 10_000n
-    const got = { missingCredit: 0n, lowCredit: swap.outAmount / 2n, creditMin: floor, creditMinMinus1: floor - 1n }[mode] ?? swap.outAmount
+    const got = { missingCredit: 0n, lowCredit: swap.outAmount / 2n, creditMin: floor, creditMinMinus1: floor - 1n }[mode] ?? paysNow(w, swap)
     return account(
       RENT,
       TOKEN22,
@@ -572,7 +589,7 @@ async function rpc(w, method, params) {
         mode === 'unreadable' ? null : params[1].accounts?.addresses?.map((a) => after(w, swap, a)).slice(0, mode === 'shortAccounts' ? -1 : undefined)
       return {
         ...ctx,
-        value: { err: swap && (w.cfg(swap.id).simErr ?? unaffordable(w, swap)), logs: [], accounts: accounts ?? null, unitsConsumed: 1, returnData: null },
+        value: { err: swap && (w.cfg(swap.id).simErr ?? unaffordable(w, swap) ?? slipped(w, swap)), logs: [], accounts: accounts ?? null, unitsConsumed: 1, returnData: null },
       }
     }
     case 'getFeeForMessage': {

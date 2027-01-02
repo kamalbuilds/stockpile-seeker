@@ -11,11 +11,14 @@ export function useBuyGate(chosen?: string | null): Gate {
   const saved = useSpend().country
   const country = chosen === undefined ? saved : chosen
   const answers = useStore($answers)
-  useQuery({
+  // Never counted as fresh: a yes dropped by a refusal is asked for again as soon as a screen needs it.
+  const asked = useQuery({
     queryFn: () => askCountry(country),
     queryKey: ['buy-gate', country],
     refetchInterval: 60_000,
-    staleTime: 30_000,
+    staleTime: 0,
   })
-  return gateOf(country ? buyBlock(country) : null, answers[country ?? ''])
+  // With no country chosen this is never a yes: the reason says to choose one.
+  const gate = gateOf(buyBlock(country), answers[country ?? ''])
+  return gate.state === 'unknown' ? { again: () => void asked.refetch(), checking: asked.isFetching, state: 'unknown' } : gate
 }

@@ -1,0 +1,457 @@
+{
+  "country-in": {
+    "error": "Stockpile is not available in your country",
+    "country": "IN"
+  },
+  "country-de": {
+    "country": "DE",
+    "issuers": [
+      "xStocks"
+    ]
+  },
+  "asset-in": {
+    "id": "nvidia",
+    "name": "Nvidia",
+    "symbol": "NVDA",
+    "type": "stock",
+    "image": "https://coin-images.coingecko.com/coins/images/102173743/large/nvidia-tokenized-bStocks-nvdab.png?1781196662",
+    "brands": [
+      "nvidia",
+      "geforce"
+    ],
+    "reference": {
+      "price": 131.29421267312762,
+      "source": "coingecko",
+      "change24hPct": -3.02386,
+      "change7dPct": -6.94956,
+      "updatedAt": "2027-01-02T09:53:40Z"
+    },
+    "session": "CLOSED",
+    "close": {
+      "at": 1798750800000,
+      "price": 134.9026,
+      "movePct": -2.6748093267827224
+    },
+    "solReference": {
+      "price": 57.49,
+      "source": "coingecko",
+      "at": "2027-01-02T09:54:44.000Z"
+    },
+    "issuers": [
+      {
+        "issuer": "xStocks",
+        "symbol": "NVDAx",
+        "name": "NVIDIA xStock",
+        "mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+        "pool": "49iMatQtoyabsYAQc8GafVq6aeBFVDxSRH44oiatyyw6",
+        "decimals": 8,
+        "multiplier": 1.0028200945446666,
+        "price": 131.41140235760435,
+        "premiumPct": 0.08925731156824483,
+        "routable": true,
+        "priceImpactPct": 0.019570381679284217,
+        "liquidityUsd": 4091941.460439479,
+        "volume24hUsd": 5433283.14608494,
+        "buy": false
+      },
+      {
+        "issuer": "Backpack Securities",
+        "symbol": "NVDA",
+        "name": "Nvidia (Backpack Securities)",
+        "mint": "NVDAVuiB7hwd3m5Wa1JuHNovPaPG6BH1QNztbKFxNjv",
+        "pool": "39WocYEPr94xTaR7xpc9phndeH7cm1mBzQTkg7aHh1cZ",
+        "decimals": 6,
+        "multiplier": 1.001117043409694,
+        "price": 131.40558167499293,
+        "premiumPct": 0.08482399916786836,
+        "routable": true,
+        "priceImpactPct": 0.08967232490631792,
+        "liquidityUsd": 990957.1902176504,
+        "volume24hUsd": 468354.041605055,
+        "buy": false
+      }
+    ],
+    "best": null,
+    "buyRefusal": "blocked",
+    "minLiquidityUsd": 25000,
+    "chart": [
+      [
+        1798275600000,
+        140.5409
+      ],
+      [
+        1798279200000,
+        140.471
+      ]
+    ],
+    "issuerCountAllChains": 14
+  },
+  "asset-de": {
+    "id": "nvidia",
+    "name": "Nvidia",
+    "symbol": "NVDA",
+    "type": "stock",
+    "image": "https://coin-images.coingecko.com/coins/images/102173743/large/nvidia-tokenized-bStocks-nvdab.png?1781196662",
+    "brands": [
+      "nvidia",
+      "geforce"
+    ],
+    "reference": {
+      "price": 131.09074091452672,
+      "source": "coingecko",
+      "change24hPct": -3.1466,
+      "change7dPct": -6.94956,
+      "updatedAt": "2027-01-02T09:57:20Z"
+    },
+    "session": "CLOSED",
+    "close": {
+      "at": 1798750800000,
+      "price": 134.9026,
+      "movePct": -2.825637968040117
+    },
+    "solReference": {
+      "price": 57.42,
+      "source": "coingecko",
+      "at": "2027-01-02T09:58:24.000Z"
+    },
+    "issuers": [
+      {
+        "issuer": "xStocks",
+        "symbol": "NVDAx",
+        "name": "NVIDIA xStock",
+        "mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+        "pool": "49iMatQtoyabsYAQc8GafVq6aeBFVDxSRH44oiatyyw6",
+        "decimals": 8,
+        "multiplier": 1.0028200945446666,
+        "price": 131.36608694345657,
+        "premiumPct": 0.21004231649691874,
+        "routable": true,
+        "priceImpactPct": 0,
+        "liquidityUsd": 4091941.460439479,
+        "volume24hUsd": 5433283.14608494,
+        "buy": true
+      },
+      {
+        "issuer": "Backpack Securities",
+        "symbol": "NVDA",
+        "name": "Nvidia (Backpack Securities)",
+        "mint": "NVDAVuiB7hwd3m5Wa1JuHNovPaPG6BH1QNztbKFxNjv",
+        "pool": "39WocYEPr94xTaR7xpc9phndeH7cm1mBzQTkg7aHh1cZ",
+        "decimals": 6,
+        "multiplier": 1.001117043409694,
+        "price": 131.40558167499293,
+        "premiumPct": 0.24017009765128447,
+        "routable": true,
+        "priceImpactPct": 0.0629954523813061,
+        "liquidityUsd": 990957.1902176504,
+        "volume24hUsd": 468354.041605055,
+        "buy": false
+      }
+    ],
+    "best": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+    "buyRefusal": null,
+    "minLiquidityUsd": 25000,
+    "chart": [
+      [
+        1798275600000,
+        140.5409
+      ],
+      [
+        1798279200000,
+        140.471
+      ]
+    ],
+    "issuerCountAllChains": 14
+  },
+  "basket-in": {
+    "error": "Stockpile baskets are not available in your country",
+    "country": "IN"
+  },
+  "basket-de": {
+    "legs": [
+      {
+        "id": "netflix",
+        "name": "Netflix",
+        "symbol": "NFLX",
+        "image": "https://coin-images.coingecko.com/coins/images/55632/large/Ticker_NFLX__Company_Name_Netflix_Inc.__size_200x200_2x.png?1746862692",
+        "issuer": "xStocks",
+        "mint": "XsEH7wWfJJu2ZT3UCFeVfALnVA6CP5ur7Ee11KmzVpL",
+        "decimals": 8,
+        "multiplier": 10,
+        "price": 62.471965705389714,
+        "micros": 5000000,
+        "buyable": false,
+        "priceImpactPct": 1.8648956834838988,
+        "roundTripPct": null,
+        "reference": 61.25064977144037,
+        "referenceSource": "coingecko",
+        "referenceAt": "2027-01-02T09:57:00Z",
+        "reason": "Price impact 1.86% is over 1%"
+      }
+    ],
+    "index": {
+      "id": "spdr-s-p-500-etf-trust",
+      "name": "SPDR S&P 500 ETF Trust",
+      "symbol": "SPY",
+      "image": "https://coin-images.coingecko.com/coins/images/66695/large/Ticker_SPX__Company_Name_SP500__size_200x200_2x.png?1750266819",
+      "issuer": "xStocks",
+      "mint": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+      "decimals": 8,
+      "multiplier": 1.0097654634480615,
+      "price": 713.4292506498568,
+      "micros": 2000000,
+      "buyable": true,
+      "priceImpactPct": 0.016459317939127454,
+      "roundTripPct": 0.01185,
+      "reference": 713.4203558251802,
+      "referenceSource": "coingecko",
+      "referenceAt": "2027-01-02T09:57:20Z",
+      "reason": null
+    }
+  },
+  "wallet": {
+    "address": "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9",
+    "holdings": [],
+    "realizedPnlUsd": 0,
+    "unrealizedPnlUsd": 0
+  },
+  "mints": {
+    "mints": [
+      "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
+      "123mYEnRLM2LLYsJW3K6oyYh8uP1fngj732iG638ondo"
+    ]
+  },
+  "prices": {
+    "prices": {
+      "nvidia": 131.27597376974643,
+      "apple": 334.6946850512398
+    }
+  },
+  "lookup": {
+    "code": "5449000000996",
+    "product": {
+      "name": "Coca-Cola Original",
+      "brand": "COCA-COLA SERVICES SA/NV",
+      "owner": null,
+      "image": "https://images.openfoodfacts.org/images/products/544/900/000/0996/front_en.1129.200.jpg",
+      "source": "world.openfoodfacts.org"
+    },
+    "company": {
+      "id": "coca-cola",
+      "name": "Coca-Cola",
+      "symbol": "ko",
+      "type": "stock",
+      "onSolana": true,
+      "issuers": [
+        "xStocks",
+        "Ondo Finance"
+      ],
+      "brands": [
+        "coca-cola",
+        "coca cola"
+      ],
+      "matchedOn": "coca cola"
+    }
+  },
+  "search": {
+    "results": [
+      {
+        "id": "coca-cola",
+        "name": "Coca-Cola",
+        "symbol": "ko",
+        "type": "stock",
+        "onSolana": true,
+        "issuers": [
+          "xStocks",
+          "Ondo Finance"
+        ],
+        "brands": [
+          "coca-cola",
+          "coca cola"
+        ]
+      }
+    ]
+  },
+  "catalog": {
+    "companies": [
+      {
+        "id": "apple",
+        "name": "Apple",
+        "symbol": "aapl",
+        "type": "stock",
+        "onSolana": true,
+        "issuers": [
+          "xStocks",
+          "Ondo Finance"
+        ],
+        "brands": [
+          "apple",
+          "iphone"
+        ]
+      },
+      {
+        "id": "nvidia",
+        "name": "Nvidia",
+        "symbol": "nvda",
+        "type": "stock",
+        "onSolana": true,
+        "issuers": [
+          "xStocks",
+          "Ondo Finance"
+        ],
+        "brands": [
+          "nvidia",
+          "geforce"
+        ]
+      }
+    ]
+  },
+  "discover": {
+    "assets": [
+      {
+        "id": "gold",
+        "name": "Gold",
+        "symbol": "XAU",
+        "type": "commodity",
+        "image": null,
+        "price": 3540.55,
+        "change24hPct": -0.51544,
+        "volumeUsd": 94932884,
+        "brands": [
+          "gold"
+        ]
+      },
+      {
+        "id": "nvidia",
+        "name": "Nvidia",
+        "symbol": "NVDA",
+        "type": "stock",
+        "image": "https://coin-images.coingecko.com/coins/images/102173743/large/nvidia-tokenized-bStocks-nvdab.png?1781196662",
+        "price": 131.29,
+        "change24hPct": -3.02937,
+        "volumeUsd": 67607275,
+        "brands": [
+          "nvidia",
+          "geforce"
+        ]
+      }
+    ]
+  },
+  "insights": {
+    "holders": {
+      "ok": true,
+      "data": {
+        "count": 243985,
+        "baseCount": 241338,
+        "baseAt": 1798279800335,
+        "change": 2647,
+        "changePct": 1.0968019955415227,
+        "at": 1798883335624,
+        "series": [
+          241338,
+          241338
+        ]
+      }
+    },
+    "concentration": {
+      "ok": true,
+      "data": {
+        "top10Pct": 71.6274,
+        "top1Pct": 20.916,
+        "top": [
+          {
+            "rank": 1,
+            "address": "3x86a8mi6ryFNYjAr822YSh6KRGq1YGBJLxoUjx2VUYh",
+            "label": null,
+            "pct": 20.916
+          },
+          {
+            "rank": 2,
+            "address": "S7vYFFWH6BjJyEsdrPQpqpYTqLTrPRK6KW3VwsJuRaS",
+            "label": null,
+            "pct": 16.1918
+          }
+        ],
+        "read": "A few wallets hold most of the supply. Large sells from them can move the price on thin pools."
+      }
+    },
+    "tape": {
+      "ok": true,
+      "data": {
+        "trades": 300,
+        "buys": 223,
+        "sells": 77,
+        "buyUsd": 30802.71755914658,
+        "sellUsd": 5414.657179699329,
+        "spanHours": 1.0038888888888888,
+        "lastTradeAt": 1798883653000,
+        "last": [
+          {
+            "at": 1798883653000,
+            "kind": "buy",
+            "usd": 43.45310842615928,
+            "price": 131.41140235757837
+          },
+          {
+            "at": 1798883653000,
+            "kind": "buy",
+            "usd": 41.303294712142666,
+            "price": 131.41140235757837
+          }
+        ]
+      }
+    },
+    "candles": {
+      "ok": true,
+      "data": [
+        [
+          1798711200000,
+          136.00949727165343
+        ],
+        [
+          1798714800000,
+          135.46214858984538
+        ]
+      ]
+    },
+    "exchanges": {
+      "ok": true,
+      "data": {
+        "best": {
+          "venue": "BingX",
+          "pair": "NVDAX/USDT",
+          "price": 131.19,
+          "spreadPct": 0.083784,
+          "depthUsd": 6036.582616104431,
+          "volumeUsd": 33692
+        },
+        "venues": 9
+      }
+    },
+    "smartMoney": {
+      "ok": false,
+      "error": "The operation was aborted due to timeout"
+    },
+    "token": {
+      "ok": true,
+      "data": {
+        "name": "NVIDIA xStock",
+        "freezeAuthority": "91XxqBuCppj6vL9zTqjB651Fb6GoNgv2NU4o7aAueZ8c",
+        "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+        "websites": [
+          "https://xstocks.com",
+          "https://backed.fi"
+        ],
+        "twitter": "xStocksFi",
+        "verified": true,
+        "score": 79.22077922077922,
+        "note": "The issuer can freeze your balance, pause all transfers and move tokens out of any wallet. That is standard for regulated stock tokens: it lets the issuer comply with sanctions and court orders."
+      }
+    },
+    "fx": {
+      "ok": false,
+      "error": "no currency requested"
+    },
+    "pool": "49iMatQtoyabsYAQc8GafVq6aeBFVDxSRH44oiatyyw6"
+  }
+}

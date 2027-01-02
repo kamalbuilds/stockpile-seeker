@@ -15,6 +15,7 @@ import { useCatalog } from '@/features/basket/ui/company-picker'
 import { CountryPicker } from '@/features/basket/ui/country-picker'
 import { DamagedNotice } from '@/features/basket/ui/damaged-notice'
 import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
+import { atLeastText } from '@/features/basket/ui/legs'
 import { leftOutView, planToQuote } from '@/features/basket/ui/left-out'
 import { dayLabel, reasonFor, spendMoney, usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
@@ -199,9 +200,9 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   }
 
   function never(id: string) {
-    Alert.alert('Never buy ' + nameOf(id) + '?', 'It stays out of every basket until you allow it again in What you spend on.', [
+    Alert.alert('Leave out ' + nameOf(id) + ' every week?', 'It stays out of every basket until you allow it again in What you spend on.', [
       { text: 'Keep it' },
-      { onPress: () => neverBuy(id), style: 'destructive', text: 'Never buy' },
+      { onPress: () => neverBuy(id), style: 'destructive', text: 'Leave it out' },
     ])
   }
 
@@ -259,14 +260,14 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
                 : reasonFor(l.assetId, spend.entries, spend.habits, week, currency)
             const bits = [
               why,
-              shares !== null && shares !== undefined ? (q ? '' : '~') + shares.toLocaleString(undefined, { maximumFractionDigits: shares < 1 ? 4 : 2 }) + ' × share price' : null,
+              q ? atLeastText(q.minShares) : shares !== null && shares !== undefined ? '~' + shares.toLocaleString(undefined, { maximumFractionDigits: shares < 1 ? 4 : 2 }) + ' × share price' : null,
               typeof impact === 'number' ? 'price impact ' + impact.toFixed(2) + '%' : null,
               typeof trip === 'number' ? 'round trip ' + (Math.abs(trip) < 0.05 ? 0 : trip).toFixed(1) + '%' : null,
             ].filter(Boolean)
             return (
               <View key={l.assetId} style={{ gap: 2 }}>
                 <Leader label={s?.name ? displayName(l.assetId, s.name) : nameOf(l.assetId)} sub={bits.join('. ')} value={usdc(l.micros)} />
-                {reviewing || l.assetId === INDEX_LEG ? null : <TextAction label={'Never buy ' + nameOf(l.assetId)} onPress={() => never(l.assetId)} />}
+                {reviewing || l.assetId === INDEX_LEG ? null : <TextAction label={'Leave out ' + nameOf(l.assetId) + ' every week'} onPress={() => never(l.assetId)} />}
               </View>
             )
           })}

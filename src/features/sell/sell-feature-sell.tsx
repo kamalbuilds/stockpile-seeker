@@ -9,6 +9,7 @@ import { Chip, InkButton, LineButton, Notice, TextAction } from '@/features/bask
 import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
 import { marketClosed } from '@/features/basket/ui/market'
 import { dayLabel, toCents, usdc } from '@/features/basket/ui/money'
+import { needsNewQuote } from '@/features/basket/ui/problems'
 import { Label, Leader, Mono, Receipt, Serif, Stamp, usePaper, type Tone } from '@/features/basket/ui/paper'
 import { legShares, sharesText, solscanUrl } from '@/features/basket/ui/legs'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
@@ -138,6 +139,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
     } catch (e) {
       if (mine !== attempt.current) return
       if (e instanceof SaleFeeRise) return void quote(FEES_NOTE, want)
+      if (needsNewQuote(e)) return void quote('The price moved since you looked. This is a new review. Check it, then approve.', want)
       setReview({ message: formatError(e), s: 'error' })
     }
   }
@@ -216,7 +218,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
                 value={q.shares !== null ? sharesText(q.shares)! : q.all ? 'All' : choice === 'dollars' ? 'By amount' : choice + '%'}
               />
               <Leader label="You receive about" sub="USDC, into your own wallet" value={usdc(Number(q.outAmount))} />
-              <Leader strong label="Minimum you receive" sub="The sale fails rather than pay less than this" value={usdc(Number(q.minOut))} />
+              <Leader strong label="Minimum you receive" sub="The sale fails rather than pay less than this" value={usdc(Math.floor(Number(q.minOut) / 10_000) * 10_000)} />
               <Leader
                 label="Network fee"
                 sub={q.solUsdMicros === null ? undefined : solText(q.feeLamports)}

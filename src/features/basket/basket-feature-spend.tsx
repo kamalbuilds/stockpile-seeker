@@ -101,7 +101,7 @@ export function BasketFeatureSpend() {
 
       {spend.never.length > 0 ? (
         <Receipt>
-          <Label>Never buy</Label>
+          <Label>Left out every week</Label>
           {spend.never.map((id) => (
             <View key={id} style={{ gap: 2 }}>
               <Leader label={nameOf(id)} value="skipped" />

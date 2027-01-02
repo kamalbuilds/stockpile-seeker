@@ -75,14 +75,15 @@ test('retry review: a review 120 seconds old buys, 121 seconds old is refused wi
   assert.deepEqual(legStates(), ALL)
 })
 
-test('retry review: shares at 98% of the review are bought, one raw unit less is refused with the wallet closed', async () => {
+test('retry review: a price at the reviewed minimum is bought, one raw unit under it is refused with the wallet closed', async () => {
   const { ctx, review, buy, signs } = await expired()
   const before = signs()
   const q = await review()
-  const floor = (BigInt(q.legs[0].outAmount) * 98n) / 100n
+  const floor = q.legs[0].minOut
   const gross = q.legs[0].micros * ctx.world.cfg('aapl').rate
+  ctx.world.cfg('aapl').moved = true
   ctx.world.cfg('aapl').outScale = (Number(floor) - 0.5) / gross
-  await refuses(ctx, buy(q), /^No leg could be bought right now: .*price moved.* Review the retry again\.$/)
+  await refuses(ctx, buy(q), /^No leg could be bought right now: .*would fail on chain.* Review the retry again\.$/)
   assert.equal(signs(), before)
   assert.equal(leg('aapl').status, 'expired')
   ctx.world.cfg('aapl').outScale = (Number(floor) + 0.5) / gross

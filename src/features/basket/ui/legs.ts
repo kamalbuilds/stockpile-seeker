@@ -22,6 +22,13 @@ export function solscanUrl(l: Pick<OrderLeg, 'status' | 'signature' | 'seen'>): 
 }
 
 // A token follows a share's price and is not a share, so an amount is said as so many times that price.
+// A promised minimum is rounded down, so the screen never says more than the signed bytes keep.
+export function atLeastText(n: number | null) {
+  if (n === null) return 'at least an unknown amount'
+  const step = n < 1 ? 1e5 : 1e3
+  return `at least ${sharesText(Math.floor(n * step * (1 + 1e-12)) / step)}`
+}
+
 export function sharesText(n: number | null) {
   return n === null ? null : `${n.toLocaleString(undefined, { maximumFractionDigits: n < 1 ? 5 : 3 })} × share price`
 }

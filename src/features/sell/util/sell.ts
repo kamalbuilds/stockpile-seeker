@@ -14,6 +14,7 @@ import {
   assertQuoteMatches,
   routeMintsOf,
   checkGroundTruth,
+  SimulationFailed,
   SWAP_SLIPPAGE_BPS,
   USDC,
   verifyBuySwap,
@@ -37,8 +38,7 @@ const NET_MS = 10_000
 const stop = () => AbortSignal.timeout(NET_MS)
 // A quote older than this is never signed: the prices behind it have moved.
 const MAX_QUOTE_AGE_MS = 45_000
-// At sale time the swap must still return at least this share of the USDC shown at review.
-const MIN_OUT_PERCENT = 98n
+const PRICE_MOVED = 'The price moved since you looked. Review the sale again.'
 // A dollar target is met when the quote lands within this many thousandths above it.
 const TARGET_BAND = 5n
 
@@ -123,7 +123,9 @@ interface Prepared {
   want: Want
   rawIn: bigint
   outAmount: bigint
+  // The least the built bytes can pay out, read from the bytes themselves.
   minOut: bigint
+  jupiter: JupQuote
   priceImpactPct: number | null
   txBase64: string
   lastValidBlockHeight: number
@@ -137,18 +139,18 @@ interface Prepared {
 
 // The one place a sale meets the engine's checks. The static check reads the route bytes front to back; the ground truth simulates the
 // exact bytes and reads the owner's balances before and after. Either one failing refuses the sale. ground=false re-checks final bytes only.
-async function proveSale(want: Want, minOut: bigint, ground: boolean): Promise<{ verified: VerifiedSwap; unwrapped: bigint }> {
+async function proveSale(want: Want, ground: boolean): Promise<{ verified: VerifiedSwap; unwrapped: bigint }> {
   const verified = await verifyBuySwap(want)
-  const unwrapped = ground ? (await checkGroundTruth(want, verified, minOut)).unwrapped : 0n
+  const unwrapped = ground ? (await checkGroundTruth(want, verified)).unwrapped : 0n
   return { verified, unwrapped }
 }
 
 // Quote, build and prove one sale. The blockhash here is Jupiter's and is replaced right before the wallet opens.
-async function prepare(owner: string, mint: string, rawIn: bigint): Promise<Prepared> {
-  const q = await jupQuote(mint, rawIn)
+// reviewed: the quote the person saw. The sale is built from it again, so the signed minimum is the one on screen, and a price that has left it fails the simulation.
+async function prepare(owner: string, mint: string, rawIn: bigint, reviewed?: JupQuote): Promise<Prepared> {
+  const q = reviewed ?? (await jupQuote(mint, rawIn))
   const outAmount = parseUnits(q.outAmount)
-  const minOut = parseUnits(q.otherAmountThreshold)
-  if (outAmount === null || minOut === null || minOut > outAmount || q.inAmount !== rawIn.toString())
+  if (outAmount === null || q.inAmount !== rawIn.toString())
     throw new SellError('Jupiter returned a quote that does not match this sale.')
   const impact = Number(q.priceImpactPct) * 100
   const swap = await jupSwap(q, owner)
@@ -162,7 +164,7 @@ async function prepare(owner: string, mint: string, rawIn: bigint): Promise<Prep
     routeMints: routeMintsOf(q as Parameters<typeof routeMintsOf>[0]),
     rpc: mainnetRpc,
   }
-  const { verified, unwrapped } = await proveSale(want, minOut, true)
+  const { verified, unwrapped } = await proveSale(want, true)
   const message = getTransactionDecoder().decode(getBase64Encoder().encode(swap.swapTransaction)).messageBytes
   const wsolAta = await ataAddress(owner, TOKEN, WSOL)
   const kept = verified.ataCreates.filter((a) => a !== wsolAta)
@@ -177,7 +179,8 @@ async function prepare(owner: string, mint: string, rawIn: bigint): Promise<Prep
     want,
     rawIn,
     outAmount,
-    minOut,
+    minOut: verified.minOut,
+    jupiter: q,
     priceImpactPct: Number.isFinite(impact) ? impact : null,
     txBase64: swap.swapTransaction,
     lastValidBlockHeight: 0,
@@ -264,6 +267,7 @@ export interface SaleQuote {
   shares: number | null
   outAmount: bigint
   minOut: bigint
+  jupiter: JupQuote
   priceImpactPct: number | null
   referencePrice: number | null
   lossPct: number | null
@@ -325,6 +329,7 @@ export async function quoteSale(owner: string, mint: string, ref: Reference, por
     shares,
     outAmount: prep.outAmount,
     minOut: prep.minOut,
+    jupiter: prep.jupiter,
     priceImpactPct: prep.priceImpactPct,
     referencePrice: ref.price,
     lossPct: lossPct(ref.price, shares, prep.outAmount),
@@ -357,9 +362,10 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
     openSales.add(id)
     const order = await signOnlyProven<Prepared, Order>({
       check: async () => {
-        const prep = await prepare(quoted.owner, quoted.mint, quoted.rawIn)
-        if (prep.outAmount * 100n < quoted.outAmount * MIN_OUT_PERCENT)
-          throw new SellError('The price moved since you looked. Review the sale again.')
+        const prep = await prepare(quoted.owner, quoted.mint, quoted.rawIn, quoted.jupiter).catch((e: unknown) => {
+          throw e instanceof SimulationFailed ? new SellError(PRICE_MOVED) : e
+        })
+        if (prep.minOut < quoted.minOut) throw new SellError(PRICE_MOVED)
         assertUnwrapAgreed(prep.unwrapsLamports, quoted.unwrapOk, quoted.unwrapsLamports, SellError)
         if (feesRoseOver(quoted.feeLamports + quoted.rentLamports, prep.feeLamports + prep.rentLamports))
           throw new SaleFeeRise('Network fees and account rent are now higher than the sale you approved. Review the sale again.')
@@ -367,7 +373,7 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
         return prep
       },
       freshen: (prep) => freshen(prep, onWindow),
-      recheck: async (prep) => void (await proveSale(prep.want, prep.minOut, false)),
+      recheck: async (prep) => void (await proveSale(prep.want, false)),
       sign: async (prep) => {
         // The multiplier in the spec is a placeholder: commit writes the real one, which may be unknown (null).
         const spec: LegSpec = {

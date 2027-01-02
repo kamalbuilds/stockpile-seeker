@@ -298,19 +298,19 @@ test('a transaction the verifier refuses at quote time drops the leg, and at buy
   assert.equal(res.complete, false)
 })
 
-test('price moved between quote and buy: a leg under 98% of the quoted shares is skipped, 98% exactly is bought', async () => {
+test('price moved between quote and buy: past the minimum on screen the leg is skipped, inside it is bought', async () => {
   const ctx = await setup()
   const q = await quote(ctx)
-  ctx.world.cfg('nflx').outScale = 0.979
+  ctx.world.movePrice('nflx', 0.985)
   const worse = await ctx.app.buy.buyBasket(q, ctx.wallet)
   assert.deepEqual(worse.skipped.map((s) => s.assetId), ['nflx'])
-  assert.match(worse.skipped[0].reason, /The price moved since you looked/)
+  assert.match(worse.skipped[0].reason, /would fail on chain/)
   await settle(ctx, worse)
   assert.deepEqual(ctx.world.sentAssets().sort(), ['aapl', 'tsla'])
 
   const ctx2 = await setup()
   const q2 = await quote(ctx2)
-  ctx2.world.cfg('nflx').outScale = 0.98
+  ctx2.world.movePrice('nflx', 0.995)
   const edge = await ctx2.app.buy.buyBasket(q2, ctx2.wallet)
   assert.deepEqual(edge.skipped, [])
   await settle(ctx2, edge)

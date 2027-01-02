@@ -1,4 +1,4 @@
-import { heard, walletMode, type WalletMode } from '@/features/basket/util/buy-gate'
+import { heardCountry, walletMode, type WalletMode } from '@/features/basket/util/buy-gate'
 import {
   getBase58Decoder,
   getBase64EncodedWireTransaction,
@@ -87,6 +87,8 @@ export interface Quote {
   unwrapOk?: boolean
   // The wallet this quote was proven for. executeBuy refuses any other.
   owner?: string
+  // The least the proven swap pays out, in raw units of the output token.
+  minOut?: string
 }
 
 export interface BuyCost {
@@ -211,8 +213,9 @@ async function proven(owner: string, q: Quote) {
     txBase64: body.swapTransaction as string,
     rpc: mainnetRpc,
   }
-  const truth = await checkGroundTruth(expect, await verifyBuySwap(expect))
-  return { expect, cost: { feeLamports: Number(truth.fee), rentLamports: Number(truth.rent), newAccounts: truth.newAccounts, unwrapsLamports: Number(truth.unwrapped) } }
+  const verified = await verifyBuySwap(expect)
+  const truth = await checkGroundTruth(expect, verified)
+  return { expect, minOut: verified.minOut, cost: { feeLamports: Number(truth.fee), rentLamports: Number(truth.rent), newAccounts: truth.newAccounts, unwrapsLamports: Number(truth.unwrapped) } }
 }
 
 // USD amount to the input token's base units: USDC is 1:1, SOL is priced off a live Jupiter USDC->SOL quote.
@@ -229,7 +232,9 @@ export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: 
     if (asset) await assertSolPrice(base, asset)
     if (asset?.decimals !== undefined) assertShareValue(base, { decimals: asset.decimals, multiplier: asset.multiplier ?? null, reference: asset.reference ?? null })
     await assertWayBack(base)
-    return owner ? { ...base, owner, cost: (await proven(owner, base)).cost } : base
+    if (!owner) return base
+    const built = await proven(owner, base)
+    return { ...base, owner, cost: built.cost, minOut: String(built.minOut) }
   }
   // A pool that moved between the quote and the check fails the simulation, about 1 SOL buy in 20. One whole new quote settles most of them. Nothing has been shown or signed yet.
   return once().catch((e) => {
@@ -288,7 +293,7 @@ const UNCHECKED = 'Could not check that buying is available in your country, so 
 export async function askCountry(country: string | null) {
   const res = await fetch(SHELF_API_URL + '/api/country' + (country ? `?country=${country}` : ''), { cache: 'no-store', signal: net() }).catch(() => null)
   const body = (await res?.json().catch(() => null)) ?? null
-  return { answer: heard(country, res?.status, body), body: body as { issuers?: unknown } | null }
+  return { answer: heardCountry(country, res?.status, body), body: body as { issuers?: unknown } | null }
 }
 
 // The last question before the wallet: never remembered, and only a clear yes signs. issuers are those of the tokens about
@@ -345,7 +350,9 @@ export async function executeBuy(
       throw new Error(`Buying this would move the price ${impact.toFixed(2)}%, over the ${MAX_IMPACT_PCT}% limit, so nothing was bought.`)
     await assertSolPrice(q, asset)
     if (asset) assertShareValue(q, asset)
-    const { expect, cost } = await proven(owner, q)
+    const { expect, cost, minOut } = await proven(owner, q)
+    // The review shows q.minOut as the least the person gets. Without it, or under it, nothing is signed.
+    if (q.minOut === undefined || minOut < BigInt(q.minOut)) throw new Error('The price moved since you looked. Get a new quote.')
     assertUnwrapAgreed(cost.unwrapsLamports, q.unwrapOk, q.cost?.unwrapsLamports ?? 0, Error)
     if (feesRoseOver(q.cost ? q.cost.feeLamports + q.cost.rentLamports : NaN, cost.feeLamports + cost.rentLamports))
       throw new FeeRise('Network fees and account rent are now higher than the purchase you approved. Get a new quote.')

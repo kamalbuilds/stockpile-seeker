@@ -193,7 +193,8 @@ async function get<T>(path: string): Promise<T> {
   const body = await res.json().catch(() => null)
   // A country refusal, whichever call hears it, changes every screen at once.
   const refusal = heard(/[?&]country=([A-Z]{2})/.exec(path)?.[1] ?? null, res.status, body)
-  if (refusal?.state === 'refused') throw new Error(refusal.reason)
+  // A stock page that says buying is refused is still a page: only an error answer is thrown.
+  if (!res.ok && refusal?.state === 'refused') throw new Error(refusal.reason)
   if (!res.ok) throw Object.assign(new Error(body?.error || 'The Stockpile service did not answer'), { status: res.status })
   const servedAt = Date.parse(res.headers.get('date') ?? '')
   return (body && Number.isFinite(servedAt) ? { ...body, servedAt, heardAt: performance.now(), heardWall: Date.now() } : body) as T

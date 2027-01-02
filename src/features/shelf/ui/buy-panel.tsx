@@ -9,7 +9,7 @@ import { WindowNotice } from '@/features/basket/ui/approval-window'
 import { Chip, InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
 import { DamagedNotice } from '@/features/basket/ui/damaged-notice'
 import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
-import { legShares, sharesText } from '@/features/basket/ui/legs'
+import { atLeastText, legShares, sharesText } from '@/features/basket/ui/legs'
 import { shortDate } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Serif, usePaper } from '@/features/basket/ui/paper'
@@ -203,6 +203,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
           <Leader label="Token" sub={`issued by ${issuer.issuer}`} value={issuer.symbol} />
           <Leader strong label="You pay" sub={paidSub} value={amountPaid(q)} />
           <Leader label="You get about" sub={q.routePlan.map((r) => r.swapInfo.label).join(', ')} value={got === null ? 'unknown' : (sharesText(got) as string)} />
+          <Leader strong label="You get" sub="The purchase fails rather than give less than this" value={atLeastText(q.minOut === undefined ? null : shares(q.minOut))} />
           <Leader label="Network fee" value={solText(cost.feeLamports)} />
           <Leader
             label="Account rent"

@@ -2,7 +2,7 @@ import { View } from 'react-native'
 
 import { Notice } from '@/features/basket/ui/buttons'
 import { solText } from '@/features/basket/ui/fees'
-import { sharesText } from '@/features/basket/ui/legs'
+import { atLeastText } from '@/features/basket/ui/legs'
 import { usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Receipt, Rule } from '@/features/basket/ui/paper'
@@ -32,7 +32,7 @@ export function RetryReview({ quote, note }: { quote: QuotedRetry; note?: string
           <Leader
             key={l.assetId}
             label={displayName(l.assetId, l.name)}
-            sub={[sharesText(l.shares), 'price impact ' + l.priceImpactPct.toFixed(2) + '%', 'fee ' + solText(l.feeLamports), l.newAccounts ? 'rent ' + solText(l.rentLamports) : null, tokenChange(l)].filter(Boolean).join('. ')}
+            sub={[atLeastText(l.minShares), 'price impact ' + l.priceImpactPct.toFixed(2) + '%', 'fee ' + solText(l.feeLamports), l.newAccounts ? 'rent ' + solText(l.rentLamports) : null, tokenChange(l)].filter(Boolean).join('. ')}
             value={usdc(l.micros)}
           />
         ))}
