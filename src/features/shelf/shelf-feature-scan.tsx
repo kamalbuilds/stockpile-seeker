@@ -12,11 +12,14 @@ import { Chip, InkButton, LineButton, Notice } from '@/features/basket/ui/button
 import { useDraft } from '@/features/basket/ui/draft'
 import { Label, Mono, MONO, Receipt, usePaper } from '@/features/basket/ui/paper'
 import { spendMoney } from '@/features/basket/ui/money'
+import { displayName } from '@/features/basket/ui/names'
 import { Discover } from '@/features/shelf/ui/discover'
 import { addToShelf } from '@/features/shelf/data-access/shelf-store'
 import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
+import { ShareCard } from '@/features/share/ui/share-card'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import { wrapMain, wrapRow, wrapSide } from '@/features/shell/ui/wrap-row'
+import { track } from '@/features/usage/data-access/usage-store'
 import { formatError } from '@/features/wallet/util/format-error'
 
 // Real retail barcodes, resolved live through Open Food Facts like a camera scan.
@@ -58,13 +61,14 @@ export function ShelfFeatureScan() {
     ),
   )
 
-  async function resolve(code: string) {
+  async function resolve(code: string, camera = false) {
     if (lastCode.current === code && scan.status !== 'error') return
     lastCode.current = code
     setScan({ status: 'loading', code })
     try {
       const result = await shelfApi.lookup(code)
       setScan({ status: 'done', result })
+      if (camera) track('first_scan')
     } catch (e) {
       setScan({ status: 'error', message: formatError(e) })
     }
@@ -91,7 +95,7 @@ export function ShelfFeatureScan() {
 
   function onBarcode(e: BarcodeScanningResult) {
     const code = e.data.replace(/\D/g, '')
-    if (code.length >= 8 && code.length <= 14) void resolve(code)
+    if (code.length >= 8 && code.length <= 14) void resolve(code, true)
   }
 
   return (
@@ -259,6 +263,7 @@ function ScanResult({ scan, onRetry, onOpen }: { scan: ScanState; onRetry: () =>
         <InkButton label="Set up your basket to record this" onPress={() => router.push('/basket')} />
       )}
       {company?.onSolana ? <LineButton label={`Open ${company.name} stock`} onPress={() => onOpen(company, scan.result)} /> : null}
+      {company?.onSolana ? <ShareCard companies={[{ id: company.id, name: displayName(company.id, company.name) }]} kind="scan" /> : null}
     </Receipt>
   )
 }

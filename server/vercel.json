@@ -3,5 +3,11 @@
     "api/*.js": {
       "maxDuration": 20
     }
-  }
+  },
+  "rewrites": [
+    {
+      "source": "/s",
+      "destination": "/api/s"
+    }
+  ]
 }
