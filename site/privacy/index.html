@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stockpile privacy policy</title>
+<meta name="description" content="What the Stockpile app stores, what leaves your phone and who receives it.">
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="legal">
+<header><a class="name" href="/"><img src="/icon.png" alt="">Stockpile</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://github.com/kamalbuilds/stockpile-seeker">Source</a></header>
+<main>
+<h1>Privacy policy</h1>
+<p>Effective 2 January 2027. This covers the Stockpile Android app (package com.kamalbuilds.shelf), its server and this website. The developer is kamalbuilds.</p>
+<p>In short: there is no account, no advertising and no analytics code from us, and we keep no database of users. The app does need outside services to price and buy tokens, and they receive what is listed here.</p>
+<h2>What stays on your phone</h2>
+<ul>
+<li>Your spending entries and habits, weekly amount, currency, the country you state, companies you excluded and weeks you skipped.</li>
+<li>Records of your buys and sales, scanned products, text you pasted or typed and have not yet used, reminder settings, and your wallet's public address with its connection token.</li>
+<li>Reminders are scheduled on the phone itself. Statement text you paste is read on the phone and is not sent to us.</li>
+</ul>
+<p>Android's backup feature, if you have it on, may copy this app data to your Google account.</p>
+<h2>What the camera does</h2>
+<p>Camera pictures are used to read barcodes on the phone and are not uploaded. Barcode reading uses Google ML Kit, which may send Google device, app and performance information under <a href="https://developers.google.com/ml-kit/android-data-disclosure">Google's ML Kit disclosure</a>.</p>
+<h2>What our server receives</h2>
+<p>The app calls our server at shelf-api-rose.vercel.app, hosted by Vercel. Like any web server it sees your IP address.</p>
+<ul>
+<li>Barcode numbers you scan. The server looks them up at Open Food Facts, Open Beauty Facts, Open Products Facts and UPCitemdb.</li>
+<li>Company names you type into search, and the companies and dollar amounts of a basket you ask to be priced.</li>
+<li>Your wallet's public address and the tokenized stocks it holds, to show your holdings. The server passes the address to CoinGecko.</li>
+<li>Which stock you are viewing and your phone's currency, to fetch prices from CoinGecko.</li>
+<li>Your country, worked out by Vercel from your IP address, to refuse buying in restricted places.</li>
+</ul>
+<p>We do not write these to a database. The server holds some answers in memory or cache for a short time (up to about a day for barcode lookups), and Vercel keeps request logs, which can include the address or barcode in the request, under its own retention rules.</p>
+<h2>What your phone sends to others</h2>
+<ul>
+<li><b>Solana public RPC</b> (api.mainnet-beta.solana.com): your wallet address, balance checks and signed transactions.</li>
+<li><b>Jupiter</b> (lite-api.jup.ag): your wallet address, the tokens and the amounts, to quote and build swaps.</li>
+<li><b>Your wallet app</b>: the transactions you are asked to approve.</li>
+<li><b>Image hosts</b> such as CoinGecko and the product databases: your IP address, when pictures load.</li>
+<li>Solscan, CoinGecko and other sites open in your browser only when you tap a link.</li>
+</ul>
+<p>Each of these services applies its own privacy policy. Transactions on Solana are public and permanent; nobody, including us, can erase them.</p>
+<h2>This website</h2>
+<p>It sets no cookies and loads no third-party scripts. The example basket runs in your browser. Vercel, which hosts it, keeps ordinary request logs.</p>
+<h2>Why, and your choices</h2>
+<p>The data above is used only to run the features you ask for and to apply the country restriction. We do not sell it. To delete what the app holds, clear the app's storage in Android settings or uninstall it, and remove any Android backup in your Google account. To ask about or request deletion of data, open an issue at <a href="https://github.com/kamalbuilds/stockpile-seeker/issues">github.com/kamalbuilds/stockpile-seeker/issues</a>. Issues are public, so do not put personal details or a wallet address in one; we will agree a private way to continue.</p>
+<h2>Age</h2>
+<p>Stockpile is for adults aged 18 or over. It is not meant for children.</p>
+<h2>Changes</h2>
+<p>If the app starts collecting something new, this page changes first and the date above is updated.</p>
+</main>
+<footer><span>Stockpile is not offered to residents of the United States and its territories, the United Kingdom, Canada, Australia or India. Tokenized stocks give price exposure, not shareholder rights.</span><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://github.com/kamalbuilds/stockpile-seeker/issues">Support</a></footer>
+</body>
+</html>

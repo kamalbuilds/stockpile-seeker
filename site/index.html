@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stockpile: your week's shopping as a stock basket</title>
+<meta name="description" content="An Android app for Solana Seeker that turns weekly spending into a small basket of tokenized stocks, approved in your own wallet.">
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><a class="name" href="/"><img src="/icon.png" alt="">Stockpile</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://github.com/kamalbuilds/stockpile-seeker">Source</a></header>
+<main>
+<section class="hero">
+<div>
+<h1>Your week, bought as stocks</h1>
+<p>Stockpile is an Android app for Solana Seeker. It notes what you spent, and on Friday offers a small basket of tokenized stocks in those companies. You approve it in your own wallet.</p>
+<a class="button" href="https://github.com/kamalbuilds/stockpile-seeker/releases/latest">Download the APK from GitHub</a>
+</div>
+<div class="till" data-ui hidden>
+<div class="slip"><h2>This week you spent</h2><div id="spend"></div></div>
+<div class="slip"><h2>Friday's basket</h2>
+<div class="budget"><span>Put in</span><button type="button" id="less" aria-label="Lower the weekly budget">−</button><b id="budget"></b><button type="button" id="more" aria-label="Raise the weekly budget">+</button></div>
+<ul id="basket" aria-live="polite"></ul>
+<div class="total"><span>One basket</span><span id="total"></span></div>
+<p id="leftover"></p></div>
+</div>
+<noscript><p>The app splits your weekly amount across the companies you spent with, at least $1 each and five at most.</p></noscript>
+</section>
+
+<section class="dark">
+<h2>How a week goes</h2>
+<div class="week">
+<div><h3>Note what you spend</h3><p>Set habits once, such as a monthly Netflix bill. Add one-off buys, scan a barcode, or paste lines from a bank statement. The statement is read on your phone.</p></div>
+<div><h3>Open Friday's basket</h3><p>Each week closes on Friday. Your amount, $5 unless you change it and never more than $100, is split in proportion to what you spent. Skip a week or drop a company whenever you like.</p></div>
+<div><h3>Approve in your wallet</h3><p>One approval covers the basket when your wallet can sign the buys together; the app tells you first if it needs more. The tokens land in your wallet, and you can sell them back to USDC.</p></div>
+</div>
+</section>
+
+<section class="checks">
+<h2>Checked before your wallet opens</h2>
+<dl>
+<dt>1%</dt><dd>A buy that would move the token's price by more than this is left out, with the reason shown.</dd>
+<dt>5%</dt><dd>So is a quote this far from CoinGecko's price for the same stock, or one with no price to compare.</dd>
+<dt>2%</dt><dd>The app also quotes selling straight back. If that round trip loses more, the token is not offered.</dd>
+</dl>
+</section>
+
+<section class="faq">
+<h2>Questions</h2>
+<details><summary>Do I own shares?</summary><p>No. You hold a token that follows a share price. It carries no vote and no shareholder claim on the company, and its issuer can pause or move tokens.</p></details>
+<details><summary>Who holds my money?</summary><p>You do. Stockpile never has your funds or your keys. Your USDC stays in your wallet until you approve a swap, which runs through Jupiter.</p></details>
+<details><summary>What does it cost?</summary><p>Stockpile adds no fee. You pay Solana network fees, a one-time account deposit in SOL for each stock new to your wallet, and whatever the market price spread costs. The app shows the fees before you approve.</p></details>
+<details><summary>Where can I use it?</summary><p>Not in the United States or its territories, the United Kingdom, Canada, Australia or India. Elsewhere you are responsible for checking that your local law allows it.</p></details>
+</section>
+</main>
+<script type="module" src="/app.js"></script>
+<footer><span>Stockpile is not offered to residents of the United States and its territories, the United Kingdom, Canada, Australia or India. Tokenized stocks give price exposure, not shareholder rights.</span><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://github.com/kamalbuilds/stockpile-seeker/issues">Support</a></footer>
+</body>
+</html>
