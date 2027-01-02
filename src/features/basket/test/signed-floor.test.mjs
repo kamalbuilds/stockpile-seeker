@@ -5,7 +5,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from '@solana/kit'
+import { getCompiledTransactionMessageDecoder } from '@solana/kit'
 
 import { quote, setup, SRC } from './harness.mjs'
 
