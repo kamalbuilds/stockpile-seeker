@@ -30,6 +30,9 @@
     "wallet-ui"
   ],
   "main": "./index.js",
+  "engines": {
+    "node": ">=24"
+  },
   "version": "0.0.0",
   "dependencies": {
     "@expo/metro-runtime": "~58.0.15",

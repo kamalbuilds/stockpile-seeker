@@ -5,11 +5,12 @@ import { Linking, Platform } from 'react-native'
 import { createMMKV } from 'react-native-mmkv'
 
 import { openWeek } from '@/features/basket/util/basket'
-import { fridayReminderTimes } from '@/features/basket/ui/reminder-plan'
+import { fridayReminderTimes, reminderMinute } from '@/features/basket/ui/reminder-plan'
 
 const storage = createMMKV({ id: 'basket-reminder' })
 const KEY = 'scheduledIds'
 const OLD_WEEKLY_KEY = 'scheduledId'
+const MINUTE_KEY = 'minute'
 const CHANNEL = 'friday'
 const AHEAD = 2
 
@@ -61,8 +62,10 @@ function serial(run: () => Promise<void>): Promise<void> {
 export function scheduleFridayReminders(madeWeeks: ReadonlySet<string>): Promise<void> {
   return serial(async () => {
     await cancelScheduled()
+    const minute = reminderMinute(storage.getString(MINUTE_KEY))
+    storage.set(MINUTE_KEY, String(minute))
     const ids: string[] = []
-    for (const at of fridayReminderTimes(Date.now(), madeWeeks, openWeek, AHEAD)) {
+    for (const at of fridayReminderTimes(Date.now(), madeWeeks, openWeek, AHEAD, minute)) {
       ids.push(
         await Notifications.scheduleNotificationAsync({
           content: {

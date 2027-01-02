@@ -15,7 +15,7 @@ import { Mono, Serif, usePaper } from '@/features/basket/ui/paper'
 import { OpenBasket } from '@/features/basket/ui/open-basket'
 import { OrderReceipt } from '@/features/basket/ui/order-receipt'
 import { ReminderCard } from '@/features/basket/ui/reminder-card'
-import { UpdateNeeded, useUpdateNeeded } from '@/features/basket/ui/update-needed'
+import { UpdateNeeded, UpdateNote, useUpdateNeeded } from '@/features/basket/ui/update-needed'
 import { useSetupDone } from '@/features/basket/ui/setup-flag'
 import { basketOpensAt, openWeek } from '@/features/basket/util/basket'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
@@ -61,12 +61,13 @@ function Basket({ currency }: { currency: string }) {
 
       {mine.length > 0 && !signing ? (
         <OrderReceipt onDropped={() => setDropped(true)} orders={mine} />
-      ) : update && !signing ? (
-        <UpdateNeeded place="basket" />
+      ) : update && gate.state === 'allowed' && !signing ? (
+        <UpdateNeeded />
       ) : (
         <>
           {dropped ? <Notice title="Nothing was bought" tone="ink">You did not approve it in your wallet, so the basket was taken off the list. Your basket is open again below.</Notice> : null}
           <OpenBasket currency={currency} now={now} onSigning={setSigning} week={week} />
+          {update && gate.state !== 'allowed' ? <UpdateNote /> : null}
         </>
       )}
 

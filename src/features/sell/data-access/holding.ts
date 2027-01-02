@@ -62,6 +62,8 @@ export interface Reference {
   name: string | null
   symbol: string | null
   price: number | null
+  // SOL in dollars, to show the fee. Never asked of Jupiter: that would spend a place the sale itself needs.
+  solPrice?: number | null
 }
 
 const NONE: Reference = { assetId: null, name: null, symbol: null, price: null }
@@ -73,7 +75,7 @@ export async function readReference(owner: string, mint: string, id: string | nu
     const assetId = id ?? (await Promise.race([shelfApi.wallet(owner, [mint]), late])).holdings.find((h) => h.mint === mint)?.assetId ?? null
     if (!assetId) return NONE
     const a = await Promise.race([shelfApi.asset(assetId), late])
-    return { assetId, name: a.name, symbol: a.symbol, price: a.reference.price }
+    return { assetId, name: a.name, symbol: a.symbol, price: a.reference.price, solPrice: a.solReference?.price ?? null }
   } catch {
     return NONE
   }

@@ -145,6 +145,8 @@ export interface BasketLeg {
   referenceSource?: string | null
   // When the reference price was last updated, an ISO time.
   referenceAt?: string | null
+  // Further tokens of this company that may be bought here, tried when the first one fails a check in the app.
+  others?: Pick<BasketLeg, 'issuer' | 'symbol' | 'mint' | 'decimals' | 'multiplier' | 'price' | 'priceImpactPct' | 'roundTripPct'>[]
   micros: number
   buyable: boolean
   priceImpactPct: number | null

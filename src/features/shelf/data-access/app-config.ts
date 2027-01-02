@@ -5,7 +5,7 @@ import { SHELF_API_URL } from '@/features/shelf/data-access/shelf-api'
 import { APP_VERSION, olderThan } from '@/features/shelf/util/version'
 
 // Our service may move the app between these hosts and API versions without a new install. It can never name a host that is not here.
-export const JUPITER_HOSTS = ['api.jup.ag', 'lite-api.jup.ag']
+export const JUPITER_HOSTS = ['api.jup.ag']
 const MIN_API = 2
 const MAX_API = 9
 
@@ -29,10 +29,10 @@ export function readConfig(answer: unknown): AppConfig {
 
 const KEY = 'answer'
 const storage = createMMKV({ id: 'app-config' })
-// The last answer outlives the app and our service: a sale must still find Jupiter when the service is down. It is checked again on every read.
+// Only the two checked words about Jupiter are kept. The minimum version is not: a stop is believed while our service says it, never from memory.
 function saved(): AppConfig {
   try {
-    return readConfig(JSON.parse(storage.getString(KEY) ?? 'null'))
+    return readConfig({ jupiter: JSON.parse(storage.getString(KEY) ?? 'null') })
   } catch {
     return BUILT_IN
   }
@@ -54,8 +54,11 @@ export async function loadConfig(): Promise<AppConfig> {
     const res = await fetch(SHELF_API_URL + '/api/app', { signal: AbortSignal.timeout(ASK_MS) })
     const body: unknown = res.ok ? await res.json() : null
     if (body && typeof body === 'object') {
-      storage.set(KEY, JSON.stringify(body))
-      $config.set(readConfig(body))
+      const next = readConfig(body)
+      const { host, version } = (body as { jupiter?: { host?: string; version?: number } }).jupiter ?? {}
+      $config.set(next)
+      if (next.jupiter === BUILT_IN.jupiter) storage.remove(KEY)
+      else storage.set(KEY, JSON.stringify({ host, version }))
     }
   } catch {
     // The last answer stands.

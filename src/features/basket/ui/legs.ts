@@ -25,3 +25,9 @@ export function solscanUrl(l: Pick<OrderLeg, 'status' | 'signature' | 'seen'>): 
 export function sharesText(n: number | null) {
   return n === null ? null : `${n.toLocaleString(undefined, { maximumFractionDigits: n < 1 ? 5 : 3 })} × share price`
 }
+
+// The least a swap may pay. Rounded down, so the screen never promises more than the signed bytes do.
+export function leastText(n: number) {
+  const unit = n < 1 ? 1e5 : 1e3
+  return sharesText(Math.floor(n * unit) / unit)
+}

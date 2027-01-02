@@ -77,11 +77,6 @@ export function judgeQuote(status: number, body: unknown): QuoteVerdict {
   return status >= 500 || status === 0 ? 'unavailable' : 'refused'
 }
 
-// A strictly positive whole number of units, or null.
-export function parseUnits(v: unknown): bigint | null {
-  return typeof v === 'string' && /^\d+$/.test(v) && BigInt(v) > 0n ? BigInt(v) : null
-}
-
 // A sale of this mint still in flight. Same two states as the order engine's pending.
 // With an owner, only that wallet's sales count: another wallet on the phone is not locked by it.
 export function hasPendingSale(orders: { owner?: string; legs: { mint: string; status: string }[] }[], mint: string, owner?: string): boolean {

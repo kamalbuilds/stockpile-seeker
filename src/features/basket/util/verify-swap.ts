@@ -482,7 +482,8 @@ export function parseRoute(d: ArrayLike<number>) {
     // The share of the step in basis points, then the input and output index.
     skip(4)
   }
-  if (at !== d.length) bad('its route data has bytes nobody asked for')
+  // Jupiter may end a route with a slippage limit per step: a count, then ten bytes each. It can only make the swap stricter, and anything else after the route is refused.
+  if (at !== d.length && !(d.length === at + 4 + 10 * steps && Number(u(d, at, 4)) === steps)) bad('its route data has bytes nobody asked for')
   return { inAmount, outAmount, slippageBps, feeBps, positiveSlippageBps }
 }
 
@@ -551,12 +552,11 @@ export async function verifyBuySwap(x: SwapExpectation): Promise<VerifiedSwap> {
         if (account !== wsolAta || ++synced > 1) bad('it syncs an account that is not your wrapped SOL account')
         continue
       }
-      // Jupiter closes the owner's wrapped SOL account back to the owner: one it created, or the owner's own wSOL account when a route passes through SOL. Closing pays every lamport to the owner, and the simulation still counts them.
+      // Jupiter closes the owner's wrapped SOL account back to the owner when a route passes through SOL. Closing pays every lamport to the owner, and the simulation still counts them. No other account is ever closed.
       if (data.length !== 1 || data[0] !== 9 || accounts.length < 3)
         bad('it has a token instruction it should not have')
-      const own = ataCreates.includes(account) || account === wsolAta
-      if (!own || destination !== x.owner || authority !== x.owner)
-        bad('it closes an account it did not create or pays out to someone else')
+      if (account !== wsolAta || destination !== x.owner || authority !== x.owner)
+        bad('it closes an account other than your wrapped SOL or pays out to someone else')
     } else if (ix.programAddress === JUPITER) {
       route++
       if (data.length < 34 || ROUTE.some((b, i) => data[i] !== b)) bad('it is not a plain Jupiter route')
@@ -851,6 +851,7 @@ export async function checkGroundTruth(
 
 // Swaps the blockhash in the message and leaves the rest alone. Run the static check again on what this returns.
 export function withBlockhash(txBase64: string, blockhash: string): string {
+  assertVersion0(getBase64Encoder().encode(txBase64))
   const tx = getTransactionDecoder().decode(getBase64Encoder().encode(txBase64))
   const compiled = getCompiledTransactionMessageDecoder().decode(tx.messageBytes)
   const messageBytes = getCompiledTransactionMessageEncoder().encode({ ...compiled, lifetimeToken: blockhash } as never)

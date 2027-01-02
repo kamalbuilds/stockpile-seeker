@@ -16,7 +16,8 @@ import { checkLabel } from '@/features/basket/ui/check-words'
 import { useCatalog } from '@/features/basket/ui/company-picker'
 import { CountryPicker } from '@/features/basket/ui/country-picker'
 import { DamagedNotice } from '@/features/basket/ui/damaged-notice'
-import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
+import { FEES_NOTE, inDollars, solText } from '@/features/basket/ui/fees'
+import { leastText, sharesText } from '@/features/basket/ui/legs'
 import { leftOutView, planToQuote } from '@/features/basket/ui/left-out'
 import { dayLabel, reasonFor, spendMoney, usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
@@ -72,8 +73,6 @@ async function previewPlan(plan: BasketPlan, country: string | null) {
   })
   return { ...resolved, quotes }
 }
-
-const lamportsUsd = (lamports: number, solUsdMicros: number) => (lamports * solUsdMicros) / 1e9
 
 export function OpenBasket({ week, now, currency, onSigning }: { week: string; now: number; currency: string; onSigning: (on: boolean) => void }) {
   const p = usePaper()
@@ -264,7 +263,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
                 : reasonFor(l.assetId, spend.entries, spend.habits, week, currency)
             const bits = [
               why,
-              shares !== null && shares !== undefined ? (q ? '' : '~') + shares.toLocaleString(undefined, { maximumFractionDigits: shares < 1 ? 4 : 2 }) + ' × share price' : null,
+              q ? `about ${sharesText(q.shares)}, at least ${leastText(q.minShares)}` : typeof shares === 'number' ? '~' + shares.toLocaleString(undefined, { maximumFractionDigits: shares < 1 ? 4 : 2 }) + ' × share price' : null,
               typeof impact === 'number' ? 'price impact ' + impact.toFixed(2) + '%' : null,
               typeof trip === 'number' ? 'round trip ' + (Math.abs(trip) < 0.05 ? 0 : trip).toFixed(1) + '%' : null,
             ].filter(Boolean)
@@ -304,13 +303,13 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
           />
           {quoted ? (
             <>
-              <Leader label="Network fees" sub={solText(quoted.cost.feeLamports)} value={usdc(lamportsUsd(quoted.cost.feeLamports, quoted.cost.solUsdMicros))} />
+              <Leader label="Network fees" sub={inDollars(quoted.cost.feeLamports, quoted.cost.solUsdMicros).sub ?? undefined} value={inDollars(quoted.cost.feeLamports, quoted.cost.solUsdMicros).value} />
               <Leader
                 label="Account rent"
-                sub={`${solText(quoted.cost.rentLamports)}, ${quoted.cost.newAccounts ? `a one-time network cost to open ${quoted.cost.newAccounts} new stock account${quoted.cost.newAccounts > 1 ? 's' : ''} in your wallet. Stockpile does not return it` : 'no new accounts needed'}`}
-                value={usdc(lamportsUsd(quoted.cost.rentLamports, quoted.cost.solUsdMicros))}
+                sub={`${quoted.cost.solUsdMicros === null ? '' : solText(quoted.cost.rentLamports) + ', '}${quoted.cost.newAccounts ? `a one-time network cost to open ${quoted.cost.newAccounts} new stock account${quoted.cost.newAccounts > 1 ? 's' : ''} in your wallet. Stockpile does not return it` : 'no new accounts needed'}`}
+                value={inDollars(quoted.cost.rentLamports, quoted.cost.solUsdMicros).value}
               />
-              <Leader strong label="Cost to buy" sub={quoted.cost.pctOfBasket.toFixed(1) + '% of the basket, paid in SOL'} value={usdc(quoted.cost.totalMicros)} />
+              <Leader strong label="Cost to buy" sub={quoted.cost.pctOfBasket === null ? 'paid in SOL' : quoted.cost.pctOfBasket.toFixed(1) + '% of the basket, paid in SOL'} value={inDollars(quoted.cost.totalLamports, quoted.cost.solUsdMicros).value} />
             </>
           ) : null}
         </Receipt>

@@ -17,21 +17,24 @@ import {
 } from '@solana/kit'
 import { atom } from 'nanostores'
 
-import { loadConfig } from '@/features/shelf/data-access/app-config'
+import { judgeQuote } from '@/features/sell/util/sell-math'
+import { BUILT_IN, loadConfig } from '@/features/shelf/data-access/app-config'
 
 import { MAX_PRIORITY_LAMPORTS, SWAP_SLIPPAGE_BPS, SwapVerifyError } from './verify-swap'
 
 // Every call this app makes to Jupiter goes through this file: one GET /build answers with the price and the instructions of the swap.
 
 const NET_MS = 10_000
-const TRIES = 4
+// How long one question waits for a place, and how far apart phones that were refused together come back. Modelled for up to twenty phones behind one address.
+const PATIENCE_MS = 30_000
+const SPREAD_MS = 3_000
 // Jupiter counts over ten seconds without a key, so a longer wait than this is not believed.
 const MAX_WAIT_MS = 12_000
 
-/** Jupiter could not be reached, or did not answer in time. */
+/** Jupiter gave no usable answer: not reached, too slow, or failing. Like every other stop it says nothing about any token, so no leg may be dropped for it. */
 export class JupiterDown extends Error {}
-/** Jupiter is refusing this connection for now. It says nothing about any token. */
-export class JupiterBusy extends Error {
+/** Jupiter is refusing this connection for now. */
+export class JupiterBusy extends JupiterDown {
   constructor() {
     super('Jupiter is limiting price checks from your connection right now, so nothing was bought or sold. Try again in a minute.')
   }
@@ -43,7 +46,8 @@ let openAt = 0
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 async function turn() {
-  const wait = Math.min(openAt - Date.now(), MAX_WAIT_MS)
+  // A phone clock set back must not turn a short wait into a long one.
+  const wait = Math.min(openAt - Date.now(), PATIENCE_MS)
   if (wait <= 0) return
   $jupiterWait.set(Date.now() + wait)
   await sleep(wait)
@@ -56,22 +60,48 @@ function pace(res: Response, attempt: number) {
   if (res.status !== 429 && !(left !== null && Number(left) <= 0)) return
   const wait = Number(res.headers.get('x-ratelimit-reset') ?? NaN) * 1000 - Date.parse(res.headers.get('date') ?? '')
   const known = Number.isFinite(wait) ? Math.max(wait, 250) : res.status === 429 ? 1000 * 2 ** attempt : 0
-  openAt = Date.now() + Math.min(known, MAX_WAIT_MS)
+  // Phones that share an address are all told the same second. A refused one comes back at a moment of its own, later with every try.
+  const own = res.status === 429 ? Math.random() * SPREAD_MS * (attempt + 1) : 0
+  openAt = Date.now() + Math.min(known, MAX_WAIT_MS) + own
 }
 
-async function get(path: string): Promise<{ status: number; body: unknown }> {
-  const { jupiter } = await loadConfig()
-  for (let i = 0; i < TRIES; i++) {
+async function ask(url: string): Promise<{ status: number; body: unknown }> {
+  const from = Date.now()
+  for (let i = 0; i === 0 || Date.now() - from < PATIENCE_MS; i++) {
     await turn()
-    const res = await fetch(jupiter + path, { signal: AbortSignal.timeout(NET_MS) }).catch((e: unknown) => {
+    // A redirect would hand the wallet address and the amounts to a host that is not on the app's list.
+    const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(NET_MS) }).catch((e: unknown) => {
       throw new JupiterDown(
         e instanceof Error && e.name === 'TimeoutError' ? 'Jupiter did not answer in time. Try again.' : 'Could not reach Jupiter. Check your connection and try again.',
       )
     })
     pace(res, i)
-    if (res.status !== 429) return { body: await res.json().catch(() => null), status: res.status }
+    if (res.status === 429) continue
+    if (res.status >= 500) throw new JupiterDown('Jupiter is not answering right now. Try again in a minute.')
+    return { body: await res.json().catch(() => null), status: res.status }
   }
   throw new JupiterBusy()
+}
+
+// An answer this version can work with: a version 0 swap, or Jupiter saying that there is no route.
+const usable = ({ status, body }: { status: number; body: unknown }) => {
+  const b = body as { swapInstruction?: unknown; transactionVersion?: unknown } | null
+  return status === 200 ? !!b?.swapInstruction && b.transactionVersion === 0 : judgeQuote(status, body) === 'no-route'
+}
+
+// Our service may have moved the app to another API version. If that one gives no usable answer, the address built into the app is asked, so a wrong word from the service never stops a sale.
+let dead: string | null = null
+async function get(path: string): Promise<{ status: number; body: unknown }> {
+  const { jupiter } = await loadConfig()
+  if (jupiter !== BUILT_IN.jupiter && jupiter !== dead) {
+    const moved = await ask(jupiter + path).catch((e: unknown) => {
+      if (e instanceof JupiterBusy) throw e
+      return null
+    })
+    if (moved && usable(moved)) return moved
+    dead = jupiter
+  }
+  return ask(BUILT_IN.jupiter + path)
 }
 
 interface WireInstruction {
@@ -109,7 +139,7 @@ const MAX_BUILD_BYTES = 1_200
 export const askJupiter = (want: { inputMint: string; outputMint: string; amount: bigint; taker?: string }) =>
   get(
     `/build?inputMint=${want.inputMint}&outputMint=${want.outputMint}&amount=${want.amount}&taker=${want.taker ?? NO_WALLET_YET}` +
-      `&slippageBps=${SWAP_SLIPPAGE_BPS}&transactionVersion=0&dynamicSwap=false&computeUnitPricePercentile=medium&maxBytes=${MAX_BUILD_BYTES}`,
+      `&slippageBps=${SWAP_SLIPPAGE_BPS}&transactionVersion=0&dynamicSwap=false&computeUnitPricePercentile=high&maxBytes=${MAX_BUILD_BYTES}`,
   )
 
 const COMPUTE_BUDGET = 'ComputeBudget111111111111111111111111111111'

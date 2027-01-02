@@ -59,6 +59,7 @@ import {
 } from '@/features/basket/util/verify-swap'
 import { judgeQuote, windowSeconds } from '@/features/sell/util/sell-math'
 import { SHELF_API_URL } from '@/features/shelf/data-access/shelf-api'
+import { assertKnownMint } from '@/features/shelf/util/known-mint'
 import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { mainnetRpc } from '@/features/wallet/data-access/mainnet-rpc'
 
@@ -78,6 +79,8 @@ export interface Quote {
   routePlan: { swapInfo: { label: string; inputMint?: string; outputMint?: string } }[]
   // The purchase Jupiter built with this price, for the wallet in owner.
   txBase64?: string
+  // The least those bytes allow it to pay, in raw token units.
+  minOut?: string
   // The dollar amount the person asked to spend, in millionths.
   usdMicros: number
   // The clock when the quote was made: an old one is never signed.
@@ -102,6 +105,8 @@ export interface BuyCost {
 export interface BuyAsset {
   // The token the other fields describe. A quote for any other mint is refused, so one issuer's decimals and share size never value another issuer's token.
   mint: string
+  // The company, as the token list in the app names it.
+  company: string
   issuer: string
   name: string
   symbol: string
@@ -189,28 +194,30 @@ async function proven(owner: string, q: Quote) {
     txBase64: q.txBase64,
     rpc: mainnetRpc,
   }
-  const truth = await checkGroundTruth(expect, await verifyBuySwap(expect))
-  return { expect, cost: { feeLamports: Number(truth.fee), rentLamports: Number(truth.rent), newAccounts: truth.newAccounts, unwrapsLamports: Number(truth.unwrapped) } }
+  const verified = await verifyBuySwap(expect)
+  const truth = await checkGroundTruth(expect, verified)
+  return { expect, minOut: String(verified.minOut), cost: { feeLamports: Number(truth.fee), rentLamports: Number(truth.rent), newAccounts: truth.newAccounts, unwrapsLamports: Number(truth.unwrapped) } }
 }
 
 // USD amount to the input token's base units: USDC is 1:1, SOL is priced off a live Jupiter USDC->SOL quote.
 // With the wallet's owner the swap is built and proven now, and its real fee and rent come back on the quote.
-export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: string, owner?: string, asset?: Pick<BuyAsset, 'mint' | 'solReference' | 'servedAt' | 'heardAt' | 'heardWall'> & Partial<Pick<BuyAsset, 'decimals' | 'multiplier' | 'reference'>>): Promise<Quote> {
+export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: string, owner?: string, asset?: Pick<BuyAsset, 'mint' | 'company' | 'issuer' | 'solReference' | 'servedAt' | 'heardAt' | 'heardWall'> & Partial<Pick<BuyAsset, 'decimals' | 'multiplier' | 'reference'>>): Promise<Quote> {
   if (asset && asset.mint !== outputMint) throw new Error(WRONG_TOKEN)
+  if (asset) assertKnownMint(asset.company, asset.issuer, outputMint)
   const once = async (): Promise<Quote> => {
     const usdMicros = Math.round(usdAmount * 1e6)
-    const at = Date.now()
     const b =
       payWith === 'USDC'
         ? await build(USDC_MINT, outputMint, BigInt(usdMicros), owner)
         : await build(SOL_MINT, outputMint, BigInt((await build(USDC_MINT, SOL_MINT, BigInt(usdMicros), owner)).outAmount), owner)
-    const base: Quote = { at, inAmount: b.inAmount, inputMint: b.inputMint, outAmount: b.outAmount, outputMint: b.outputMint, priceImpactPct: b.priceImpactPct, routePlan: b.routePlan, usdMicros }
+    const base: Quote = { at: Date.now(), inAmount: b.inAmount, inputMint: b.inputMint, outAmount: b.outAmount, outputMint: b.outputMint, priceImpactPct: b.priceImpactPct, routePlan: b.routePlan, usdMicros }
     if (asset) await assertSolPrice(base, asset)
     if (asset?.decimals !== undefined) assertShareValue(base, { decimals: asset.decimals, multiplier: asset.multiplier ?? null, reference: asset.reference ?? null })
     await assertWayBack(base.outputMint, base.outAmount, usdMicros, owner ?? NO_WALLET_YET)
     if (!owner) return base
     const ready = { ...base, owner, txBase64: assemble(b, owner).txBase64 }
-    return { ...ready, cost: (await proven(owner, ready)).cost }
+    const { cost, minOut } = await proven(owner, ready)
+    return { ...ready, cost, minOut }
   }
   // A pool that moved between the quote and the check fails the simulation, about 1 SOL buy in 20. One whole new quote settles most of them. Nothing has been shown or signed yet.
   return once().catch((e) => {
@@ -302,6 +309,7 @@ export async function executeBuy(
   const block = buyBlock(getSpend().country)
   if (block) throw new Error(block)
   if (asset && asset.mint !== q.outputMint) throw new Error(WRONG_TOKEN)
+  if (asset) assertKnownMint(asset.company, asset.issuer, q.outputMint)
   if (q.owner !== owner || wallet.account?.address !== owner)
     throw new Error('This quote was made for another wallet than the one connected, so nothing was sent. Review it again.')
   if (busy) throw new Error('A purchase is already running.')
@@ -326,7 +334,16 @@ export async function executeBuy(
       throw new Error(`Buying this would move the price ${impact.toFixed(2)}%, over the ${MAX_IMPACT_PCT}% limit, so nothing was bought.`)
     await assertSolPrice(q, asset)
     if (asset) assertShareValue(q, asset)
-    const { expect, cost } = await proven(owner, q)
+    if (!q.txBase64) throw new Error('This quote has no purchase to sign, so nothing was sent. Get a new one.')
+    // Jupiter's blockhash runs out before a review does, and a node reports no fee for an old one.
+    const first = await mainnetRpc
+      .getLatestBlockhash({ commitment: 'confirmed' })
+      .send({ abortSignal: net() })
+      .catch(() => {
+        throw new Error('Could not read the network to check this purchase, so nothing was signed. Try again.')
+      })
+    const { expect, cost, minOut } = await proven(owner, { ...q, txBase64: withBlockhash(q.txBase64, first.value.blockhash) })
+    if (minOut !== q.minOut) throw new Error('The least this purchase pays is not what the review showed, so nothing was sent. Get a new quote.')
     assertUnwrapAgreed(cost.unwrapsLamports, q.unwrapOk, q.cost?.unwrapsLamports ?? 0, Error)
     if (feesRoseOver(q.cost ? q.cost.feeLamports + q.cost.rentLamports : NaN, cost.feeLamports + cost.rentLamports))
       throw new FeeRise('Network fees and account rent are now higher than the purchase you approved. Get a new quote.')

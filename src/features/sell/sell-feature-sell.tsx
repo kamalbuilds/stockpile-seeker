@@ -13,7 +13,7 @@ import { Label, Leader, Mono, Receipt, Serif, Stamp, usePaper, type Tone } from 
 import { legShares, sharesText, solscanUrl } from '@/features/basket/ui/legs'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
 import { CheckProgress } from '@/features/basket/ui/check-progress'
-import { UpdateNeeded, useUpdateNeeded } from '@/features/basket/ui/update-needed'
+import { UpdateNote, useUpdateNeeded } from '@/features/basket/ui/update-needed'
 import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
 import { rawUiAmount, sharesFromRaw } from '@/features/shelf/util/shares'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
@@ -168,9 +168,8 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
         </Notice>
       ) : null}
 
-      {update && review.s !== 'signing' ? (
-        <UpdateNeeded place="sale" />
-      ) : !owner ? (
+      {update ? <UpdateNote sale /> : null}
+      {!owner ? (
         <InkButton label="Connect wallet" onPress={() => void wallet.connect().catch((e) => setReview({ message: formatError(e), s: 'error' }))} />
       ) : holding.isError && !h ? (
         <View style={{ gap: 8 }}>
@@ -221,7 +220,7 @@ export function SellFeatureSell({ mint, id }: { mint: string; id: string | null 
                 value={q.shares !== null ? sharesText(q.shares)! : q.all ? 'All' : choice === 'dollars' ? 'By amount' : choice + '%'}
               />
               <Leader label="You receive about" sub="USDC, into your own wallet" value={usdc(Number(q.outAmount))} />
-              <Leader strong label="Minimum you receive" sub="The sale fails rather than pay less than this" value={usdc(Number(q.minOut))} />
+              <Leader strong label="Minimum you receive" sub="The sale fails rather than pay less than this" value={usdc(Math.floor(Number(q.minOut) / 1e4) * 1e4)} />
               <Leader
                 label="Network fee"
                 sub={q.solUsdMicros === null ? undefined : solText(q.feeLamports)}

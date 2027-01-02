@@ -22,6 +22,7 @@ import { Sparkline } from '@/features/shelf/ui/sparkline'
 import { deviceCurrency, localMoney } from '@/features/shelf/util/currency'
 import { Label, Mono, Serif, usePaper } from '@/features/basket/ui/paper'
 import { displayName } from '@/features/basket/ui/names'
+import { useUpdateNeeded } from '@/features/basket/ui/update-needed'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import { formatError } from '@/features/wallet/util/format-error'
 
@@ -145,6 +146,7 @@ function SessionStrip({ asset, best }: { asset: Asset; best: Issuer | null }) {
 function Verdict({ asset, best }: { asset: Asset & { serverBest: string | null }; best: Issuer | null }) {
   const gate = useBuyGate()
   const words = buyWords(gate)
+  const update = useUpdateNeeded()
   const skipped = asset.issuers.filter((i) => i.mint !== asset.best && sharePrice(i))
   const priciest = skipped.reduce<Issuer | null>(
     (m, i) => ((sharePremium(i) ?? -1e9) > (m ? (sharePremium(m) ?? -1e9) : -1e9) ? i : m),
@@ -164,6 +166,8 @@ function Verdict({ asset, best }: { asset: Asset & { serverBest: string | null }
         </Text>
       ) : asset.buyRefusal === 'unknown' ? (
         <Text className="text-base text-foreground">Your country could not be read, so nothing is offered for buying.</Text>
+      ) : update ? (
+        <Text className="text-base text-foreground">This version of Stockpile is too old to buy. Prices stay visible, and you can still sell what you hold.</Text>
       ) : asset.issuers.some((i) => i.routable && i.buy === false) ? (
         <Text className="text-base text-foreground">
           Stockpile does not offer {asset.name} for buying where you are. Prices stay visible, and you can still sell what you hold.

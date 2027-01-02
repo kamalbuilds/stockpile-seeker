@@ -9,7 +9,7 @@ import { WindowNotice } from '@/features/basket/ui/approval-window'
 import { Chip, InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
 import { DamagedNotice } from '@/features/basket/ui/damaged-notice'
 import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
-import { legShares, sharesText } from '@/features/basket/ui/legs'
+import { leastText, legShares, sharesText } from '@/features/basket/ui/legs'
 import { shortDate } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Serif, usePaper } from '@/features/basket/ui/paper'
@@ -114,7 +114,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
       const account = wallet.account ?? (await wallet.connect())
       owner = account.address
       if (!wallet.account) addrRef.current = owner
-      const q = await quoteBuy(amount, pay, i.mint, account.address, { decimals: i.decimals ?? 0, heardAt: a.heardAt, heardWall: a.heardWall, mint: i.mint, multiplier: i.multiplier, reference: a.reference.price, servedAt: a.servedAt, solReference: a.solReference })
+      const q = await quoteBuy(amount, pay, i.mint, account.address, { decimals: i.decimals ?? 0, heardAt: a.heardAt, heardWall: a.heardWall, company: a.id, issuer: i.issuer, mint: i.mint, multiplier: i.multiplier, reference: a.reference.price, servedAt: a.servedAt, solReference: a.solReference })
       if (!q.cost) throw new Error('The network fee and account rent could not be read, so this purchase is not offered.')
       // Asked the same way executeBuy asks, so the warning is on screen before the wallet that needs it opens.
       setMode(await singleBuyWallet(wallet, account.address))
@@ -133,7 +133,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
         wallet,
         account.address,
         agreed ? { ...q, unwrapOk: true } : q,
-        { decimals: i.decimals ?? 0, heardAt: a.heardAt, heardWall: a.heardWall, issuer: i.issuer, mint: i.mint, multiplier: i.multiplier, name: a.name, reference: a.reference.price, servedAt: a.servedAt, solReference: a.solReference, symbol: i.symbol },
+        { decimals: i.decimals ?? 0, heardAt: a.heardAt, heardWall: a.heardWall, company: a.id, issuer: i.issuer, mint: i.mint, multiplier: i.multiplier, name: a.name, reference: a.reference.price, servedAt: a.servedAt, solReference: a.solReference, symbol: i.symbol },
         (until) => setSt((s) => (s.s === 'signing' ? { ...s, until } : s)),
       )
       setSt({ s: 'confirming', snap })
@@ -163,6 +163,15 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
       {inFlight && !damaged && !live && unknown.length === 0 ? <Notice title="A purchase of this stock is being confirmed" tone="ink">It finishes on its own. You can buy again when it is done.</Notice> : null}
     </>
   )
+  // A version too old to buy is told so before anything about issuers: our service offers it none, which is not the company's doing. Where buying is refused that comes first.
+  if (update && !blocked && !live)
+    return (
+      <View style={{ gap: 12 }}>
+        {bought}
+        {alerts}
+        <UpdateNeeded />
+      </View>
+    )
   // No best issuer and nothing under way: no buy controls, but what was bought and what is unconfirmed stays in view.
   // Where buying is refused there are no amounts and no review: only what was bought, and what the last attempt said.
   if (!issuer || (blocked && !live))
@@ -173,19 +182,12 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
         {st.s === 'error' ? <Notice title={st.title} tone="bad">{st.message}</Notice> : null}
       </View>
     )
-  if (update && !live)
-    return (
-      <View style={{ gap: 12 }}>
-        {bought}
-        {alerts}
-        <UpdateNeeded place="stock" />
-      </View>
-    )
   const shares = (outAmount: string) => sharesFromRaw(rawUiAmount(outAmount, issuer.decimals ?? 0), issuer.multiplier)
 
   const q = quote
   const cost = q?.cost ?? null
   const got = q ? shares(q.outAmount) : null
+  const least = q?.minOut ? shares(q.minOut) : null
   const unwraps = cost?.unwrapsLamports ?? 0
   const paidSub = q && solReference && q.inputMint === SOL_MINT ? `about $${((Number(q.inAmount) / 1e9) * solReference.price).toFixed(2)}, never more than this` : 'never more than this'
 
@@ -214,6 +216,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
           <Leader label="Token" sub={`issued by ${issuer.issuer}`} value={issuer.symbol} />
           <Leader strong label="You pay" sub={paidSub} value={amountPaid(q)} />
           <Leader label="You get about" sub={q.routePlan.map((r) => r.swapInfo.label).join(', ')} value={got === null ? 'unknown' : (sharesText(got) as string)} />
+          <Leader strong label="Minimum you get" sub="The purchase fails rather than pay less than this" value={least === null ? 'unknown' : (leastText(least) as string)} />
           <Leader label="Network fee" value={solText(cost.feeLamports)} />
           <Leader
             label="Account rent"

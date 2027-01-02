@@ -185,7 +185,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
         <Notice title={gate.state === 'refused' ? 'Buying is off' : 'Not checked yet'} tone="warn">{gate.state === 'refused' ? gate.reason : 'A retry is offered once your country has been checked.'}</Notice>
       ) : null}
 
-      {waiting.length > 0 && update ? <UpdateNeeded place="basket" /> : null}
+      {waiting.length > 0 && update && gate.state === 'allowed' ? <UpdateNeeded /> : null}
 
       {retryOrders.map((o) => {
         const n = legsToRetry(o).length
