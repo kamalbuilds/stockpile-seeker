@@ -1,11 +1,11 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { useBuyRefusal } from '@/features/basket/ui/use-buy-refusal'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { useEffect, useRef, useState } from 'react'
 import { Linking, View } from 'react-native'
 
 import { WindowNotice } from '@/features/basket/ui/approval-window'
 import { Chip, InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
-import { buyBlock } from '@/features/basket/util/basket'
-import { useSpend } from '@/features/basket/data-access/spend-store'
 import { DamagedNotice } from '@/features/basket/ui/damaged-notice'
 import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
 import { legShares, sharesText } from '@/features/basket/ui/legs'
@@ -68,7 +68,10 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
   useWalletChange(wallet.account?.address, (from) => setSt((s) => afterWalletChange(s, from)))
   // undefined while the SOL price is being checked, a reason when SOL is off, null when SOL can be offered.
   const [solOff, setSolOff] = useState<string | null | undefined>(undefined)
-  const blocked = buyBlock(useSpend().country)
+  const refused = useBuyRefusal()
+  const queryClient = useQueryClient()
+  // The phone's setting, the service's answer for this connection, and the answer that came with these prices.
+  const blocked = refused ?? (liveAsset.buyRefusal ? 'Buying is not available in your country. You can still view and sell holdings.' : null)
   useEffect(() => void resumeShelfBuys().catch(() => undefined), [])
   const { solReference, servedAt, heardAt, heardWall } = asset
   useEffect(() => {
@@ -92,7 +95,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
   const unknown = live ? [] : mine.filter((x) => isUnknown(x.l))
   const inFlight = mine.some((x) => isPending(x.l))
   const damaged = shelfStore.damaged?.() ?? false
-  const off = damaged || inFlight || blocked !== null
+  const off = damaged || inFlight
 
   async function review(note?: string) {
     const snap = liveRef.current
@@ -130,6 +133,8 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
     } catch (e) {
       if (isFeeRise(e)) return void review(FEES_NOTE)
       if (needsNewQuote(e)) return void review('That quote was out of date. This is a new one. Check it, then approve.')
+      // A refusal at the wallet step changes what the screens may offer: ask again now.
+      void queryClient.invalidateQueries({ queryKey: ['buy-refusal'] })
       setSt((s) => afterFail(s, e, failed(e)))
     }
   }
@@ -153,7 +158,15 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
     </>
   )
   // No best issuer and nothing under way: no buy controls, but what was bought and what is unconfirmed stays in view.
-  if (!issuer) return <View style={{ gap: 12 }}>{bought}{alerts}</View>
+  // Where buying is refused there are no amounts and no review: only what was bought, and what the last attempt said.
+  if (!issuer || (blocked && !live))
+    return (
+      <View style={{ gap: 12 }}>
+        {bought}
+        {alerts}
+        {st.s === 'error' ? <Notice title={st.title} tone="bad">{st.message}</Notice> : null}
+      </View>
+    )
   const shares = (outAmount: string) => sharesFromRaw(rawUiAmount(outAmount, issuer.decimals ?? 0), issuer.multiplier)
 
   const q = quote
@@ -179,7 +192,6 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
       {typeof solOff === 'string' ? <Mono style={{ color: p.mute, fontSize: 13 }}>{solOff}</Mono> : null}
       {fx ? <Mono style={{ color: p.mute, fontSize: 13 }}>{`$${amount} is about ${localMoney(amount, fx)} at the USDC rate today.`}</Mono> : null}
 
-      {blocked ? <Notice title="Buying is off" tone="warn">{blocked}</Notice> : null}
       {alerts}
 
       {q && cost ? (

@@ -6,10 +6,12 @@ import { useOrders } from '@/features/basket/data-access/basket-orders'
 import { InkButton, LineButton, Notice, TextAction } from '@/features/basket/ui/buttons'
 import { $reminder, disableFridayReminder, enableFridayReminder, openNotificationSettings, reminderState, scheduleFridayReminders } from '@/features/basket/ui/friday-reminder'
 import { Label, Mono, Receipt } from '@/features/basket/ui/paper'
+import { useBuyRefusal } from '@/features/basket/ui/use-buy-refusal'
 
 // Shown only once a first basket exists, and the permission prompt only appears when the user taps.
 export function ReminderCard() {
   const state = useStore($reminder)
+  const refused = useBuyRefusal()
   const [failed, setFailed] = useState(false)
   const made = useOrders()
     .filter((o) => o.legs.length > 0)
@@ -17,15 +19,15 @@ export function ReminderCard() {
     .sort()
     .join()
   useEffect(() => {
-    if (state === 'on') void scheduleFridayReminders(new Set(made ? made.split(',') : [])).catch(() => setFailed(true))
-  }, [state, made])
+    if (state === 'on' && !refused) void scheduleFridayReminders(new Set(made ? made.split(',') : [])).catch(() => setFailed(true))
+  }, [state, made, refused])
   useEffect(() => {
     const load = () => void reminderState().catch(() => setFailed(true))
     load()
     const sub = AppState.addEventListener('change', (s) => s === 'active' && load())
     return () => sub.remove()
   }, [])
-  if (state === null || failed) return null
+  if (state === null || failed || refused) return null
 
   async function turnOn() {
     try {

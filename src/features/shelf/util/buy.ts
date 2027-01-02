@@ -269,15 +269,26 @@ trackStore(shelfStore)
 export const resumeShelfBuys = () => resume(shelfStore, chain)
 
 const UNCHECKED = 'Could not check that buying is available in your country, so nothing was signed. Try again.'
+const NOT_HERE = 'Buying is not available in your country. You can still view and sell holdings.'
+
+// The country picked on the phone is only a setting, so it goes along and can only tighten the answer.
+const askCountry = (country: string | null) =>
+  fetch(SHELF_API_URL + '/api/country' + (country ? `?country=${country}` : ''), { cache: 'no-store', signal: net() }).catch(() => null)
+
+// What the screens show: why nothing is offered for buying here, or null. The buy paths ask again before the wallet,
+// so a question nobody answers leaves the screens as they are.
+export async function countryRefusal(country: string | null): Promise<string | null> {
+  const status = (await askCountry(country))?.status
+  if (status === 451) return NOT_HERE
+  return status === 503 ? 'Your country could not be read, so buying is off. You can still view and sell holdings.' : null
+}
 
 // Asked of our service, which reads the country from the request's IP: the country picked on the phone is only a setting the user can edit,
 // so it can only tighten the answer. Never remembered. A service that cannot be reached or does not answer clearly refuses the buy, so nothing
 // is signed on a guess. issuers are those of the tokens about to be signed: each must be one the service offers here.
 export async function assertCountryAllowed(issuers: readonly (string | null | undefined)[]) {
-  const { country } = getSpend()
-  const url = SHELF_API_URL + '/api/country' + (country ? `?country=${country}` : '')
-  const res = await fetch(url, { cache: 'no-store', signal: net() }).catch(() => null)
-  if (res?.status === 451) throw new Error('Buying is not available in your country. You can still view and sell holdings.')
+  const res = await askCountry(getSpend().country)
+  if (res?.status === 451) throw new Error(NOT_HERE)
   const allowed: unknown = res?.ok ? (await res.json().catch(() => null))?.issuers : null
   if (!Array.isArray(allowed)) throw new Error(UNCHECKED)
   if (issuers.some((i) => !i || !allowed.includes(i)))
@@ -340,6 +351,8 @@ export async function executeBuy(
     expect.txBase64 = withBlockhash(expect.txBase64, latest.blockhash)
     await verifyBuySwap(expect)
     const tx = getTransactionDecoder().decode(getBase64Encoder().encode(expect.txBase64))
+    // Asked again here: waiting for a busy node can outlast the limit checked at the start.
+    if (quoteStale(q.at)) throw new Error('This quote is out of date. Get a new one.')
     const id = `shelf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     const now = Date.now()
     const announce = () => {

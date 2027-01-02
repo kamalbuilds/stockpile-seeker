@@ -118,12 +118,13 @@ test('exchange prices are only those of the token with this mint, never another 
   })
   stub = stubFetch([
     [/\/rwas\/ko\/tickers/, () => ({ tickers: [venue('ko-ondo', 'KOON', 10), venue('ko-xstock', 'KOX', 94)] })],
-    [/\/rwas\/ko\?/, () => ({ tokens: [{ id: 'ko-xstock', platforms: { solana: 'KoxMint' } }, { id: 'ko-ondo', platforms: { solana: 'KoonMint' } }] })],
+    [/\/rwas\/ko\?/, () => ({ tokens: [{ id: 'ko-ondo', platforms: { solana: 'KoonMint' } }, { id: 'ko-xstock', platforms: { solana: 'KoxMint' } }] })],
     [/\/rwas\/solo\/tickers/, () => ({ tickers: [venue('ko-ondo', 'KOON', 10)] })],
     [/\/rwas\/solo\?/, () => ({ tokens: [{ id: 'ko-xstock', platforms: { solana: 'KoxMint' } }] })],
   ])
   const ins = await getInsights({ id: 'ko', mint: 'KoxMint', pool: POOL, cur: '' })
   assert.deepEqual([ins.exchanges.data.best.pair, ins.exchanges.data.best.price, ins.exchanges.data.venues], ['KOX/USDT', 94, 1])
+  assert.equal((await getInsights({ id: 'ko', mint: 'KoonMint', pool: POOL, cur: '' })).exchanges.data.best.pair, 'KOON/USDT')
   // No exchange lists this very token: no comparison at all.
   assert.equal((await getInsights({ id: 'solo', mint: 'KoxMint', pool: POOL, cur: '' })).exchanges.ok, false)
 })

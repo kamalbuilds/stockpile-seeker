@@ -12,12 +12,13 @@ import { useCatalog } from '@/features/basket/ui/company-picker'
 import { CountryPicker } from '@/features/basket/ui/country-picker'
 import { DamagedNotice } from '@/features/basket/ui/damaged-notice'
 import { FEES_NOTE, solText } from '@/features/basket/ui/fees'
-import { leftOutLines } from '@/features/basket/ui/left-out'
+import { leftOutView, planToQuote } from '@/features/basket/ui/left-out'
 import { dayLabel, reasonFor, spendMoney, usdc } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, usePaper } from '@/features/basket/ui/paper'
 import { buyProblem, needsNewQuote } from '@/features/basket/ui/problems'
 import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
+import { useBuyRefusal } from '@/features/basket/ui/use-buy-refusal'
 import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { BasketError, buyBasket, isFeeRise, quoteBasket, type QuotedBasket } from '@/features/basket/util/buy-basket'
 import {
@@ -83,7 +84,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   const last = useMemo(() => lastBasket(orders, wallet.account?.address), [orders, wallet.account?.address])
   const quoted = review.s === 'quoted' || review.s === 'signing' ? review.q : null
   const [agreed, setAgreed] = useUnwrapAgreed(quoted)
-  const blocked = buyBlock(spend.country)
+  const blocked = useBuyRefusal()
   const damaged = orderStore.damaged?.() ?? false
   const skipped = spend.skippedWeeks.includes(week)
   // A refusal or a review was about the old wallet. A sale already with the wallet is left alone.
@@ -148,7 +149,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
       setReview({ s: 'quoting' })
       const account = await connect()
       // The preview plan carries what it already left out, so the review lists it.
-      const q = await quoteBasket(preview.data?.plan ?? plan, account.address, wallet)
+      const q = await quoteBasket(planToQuote(preview.data, plan), account.address, wallet)
       setReview({ note, q, s: 'quoted' })
     } catch (e) {
       fail(e)
@@ -183,25 +184,30 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   }
 
   const reviewing = review.s === 'quoted' || review.s === 'signing'
-  const offline = preview.isError && !preview.data
-  const finalPlan = quoted ? quoted.plan : preview.data?.plan
-  const leftOut = (quoted ? quoted.dropped : (preview.data?.dropped ?? [])).map((d) => ({ ...d, name: nameOf(d.assetId) }))
-  const went = finalPlan ? whereItWent(finalPlan) : { toCompanies: 0, toIndex: 0 }
-  // Companies that never made it into the plan: too small a share, or past the five-stock limit.
-  const squeezed = again ? [] : leftOutLines({ budgetMicros: spend.budgetMicros, currency, entries: spend.entries, excluded: spend.never, habits: spend.habits, week }, plan, nameOf)
+  const refusedPrices = preview.isError && /not available in your country/.test(formatError(preview.error))
+  const offline = preview.isError && !preview.data && !refusedPrices
+  const leftOut = leftOutView({
+    dropped: quoted ? quoted.dropped : (preview.data?.dropped ?? []),
+    finalPlan: quoted ? quoted.plan : preview.data?.plan,
+    input: { budgetMicros: spend.budgetMicros, currency, entries: spend.entries, excluded: spend.never, habits: spend.habits, week },
+    nameOf,
+    plan,
+    previous: again ? last : null,
+  })
+  const toIndex = preview.data ? whereItWent(quoted ? quoted.plan : preview.data.plan).toIndex : 0
 
   return (
     <View style={{ gap: 14 }}>
       {damaged ? <DamagedNotice /> : null}
 
-      {blocked && !spend.country ? (
+      {blocked && !spend.country && blocked === buyBlock(null) ? (
         <Receipt>
           <Label>Before your first buy</Label>
           <Mono style={{ fontSize: 14, lineHeight: 20 }}>Where do you live? Baskets are not offered in every country.</Mono>
           <CountryPicker onPick={setCountry} value={spend.country} />
         </Receipt>
-      ) : blocked ? (
-        <Notice title="Buying is off" tone="warn">{blocked}</Notice>
+      ) : blocked || refusedPrices ? (
+        <Notice title="Buying is off" tone="warn">{blocked ?? formatError(preview.error)}</Notice>
       ) : null}
 
       {!blocked && last.length > 0 ? (
@@ -211,7 +217,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
         </View>
       ) : null}
 
-      {blocked ? null : (
+      {blocked || refusedPrices ? null : (
         <Receipt>
           <Label>This Friday&apos;s basket</Label>
           {preview.isPending && !offline ? <Mono style={{ color: p.mute, fontSize: 14 }}>Pricing every company...</Mono> : null}
@@ -232,8 +238,8 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
             const trip = q ? q.roundTripPct : s?.roundTripPct
             const why =
               l.assetId === INDEX_LEG
-                ? went.toIndex
-                  ? `includes ${usdc(went.toIndex)} from what was left out`
+                ? toIndex
+                  ? `includes ${usdc(toIndex)} from what was left out`
                   : 'spending with no company on Solana'
                 : reasonFor(l.assetId, spend.entries, spend.habits, week, currency)
             const bits = [
@@ -253,25 +259,21 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
             <View style={{ gap: 2 }}>
               <Leader
                 label={INDEX_NAME}
-                sub={[went.toIndex ? `includes ${usdc(went.toIndex)} from what was left out` : 'spending with no company on Solana', preview.data.quotes.get(INDEX_LEG)?.priceImpactPct != null ? 'price impact ' + preview.data.quotes.get(INDEX_LEG)!.priceImpactPct!.toFixed(2) + '%' : null].filter(Boolean).join('. ')}
+                sub={[toIndex ? `includes ${usdc(toIndex)} from what was left out` : 'spending with no company on Solana', preview.data.quotes.get(INDEX_LEG)?.priceImpactPct != null ? 'price impact ' + preview.data.quotes.get(INDEX_LEG)!.priceImpactPct!.toFixed(2) + '%' : null].filter(Boolean).join('. ')}
                 value={usdc(preview.data.plan.indexMicros)}
               />
             </View>
           ) : null}
-          {leftOut.length > 0 || squeezed.length > 0 ? (
+          {leftOut.rows.length > 0 || leftOut.squeezed.length > 0 ? (
             <View style={{ gap: 6 }}>
               <Rule />
               <Label>Left out</Label>
-              {leftOut.map((d) => (
+              {leftOut.rows.map((d) => (
                 <Leader key={d.assetId} label={d.name} sub={[d.micros ? `${usdc(d.micros)} planned` : null, d.reason].filter(Boolean).join('. ')} tone="warn" value="not bought" />
               ))}
-              {went.toIndex > 0 || went.toCompanies > 0 ? (
-                <Mono style={{ fontSize: 13, lineHeight: 19 }}>
-                  {`Where that money goes: ${[went.toIndex > 0 ? `${usdc(went.toIndex)} to the ${INDEX_NAME}` : null, went.toCompanies > 0 ? `${usdc(went.toCompanies)} spread over the companies above` : null].filter(Boolean).join(', ')}.`}
-                </Mono>
-              ) : null}
-              {squeezed.length > 0 ? (
-                <Mono style={{ color: p.mute, fontSize: 13, lineHeight: 19 }}>{`${squeezed.join('\n')}\nTheir share is split over what is bought above.`}</Mono>
+              {leftOut.where ? <Mono style={{ fontSize: 13, lineHeight: 19 }}>{leftOut.where}</Mono> : null}
+              {leftOut.squeezed.length > 0 ? (
+                <Mono style={{ color: p.mute, fontSize: 13, lineHeight: 19 }}>{`${leftOut.squeezed.join('\n')}\nTheir share is split over what is bought above.`}</Mono>
               ) : null}
             </View>
           ) : null}
@@ -318,7 +320,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
 
       {reviewing ? <Notice title="A tokenized stock follows a company's share price. Its value can fall, and it may not carry voting rights." tone="ink" /> : null}
 
-      {blocked ? null : reviewing && quoted ? (
+      {blocked || refusedPrices ? null : reviewing && quoted ? (
         <InkButton
           busy={review.s === 'signing'}
           disabled={damaged || quoted.balances.usdcMicros < quoted.budgetMicros || quoted.balances.lamports < quoted.cost.totalLamports || (quoted.cost.unwrapsLamports > 0 && !agreed)}
@@ -341,7 +343,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
           {`Recorded for the next basket: ${spendMoney(spend.entries.filter((e) => weekKey(e.at) === weekKey(now)).reduce((s, e) => s + e.amountCents, 0), currency)}, plus your habits. It opens ${dayLabel(basketOpensAt(now))}.`}
         </Mono>
       )}
-      <Serif style={{ color: p.mute, fontSize: 12 }}>You hold what you buy in your own wallet. Stockpile never holds it.</Serif>
+      {blocked || refusedPrices ? null : <Serif style={{ color: p.mute, fontSize: 12 }}>You hold what you buy in your own wallet. Stockpile never holds it.</Serif>}
     </View>
   )
 }

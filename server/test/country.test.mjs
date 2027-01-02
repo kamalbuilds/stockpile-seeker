@@ -18,7 +18,7 @@ const from = (c, region) => ({ 'x-vercel-ip-country': c, ...(region ? { 'x-verce
 
 // Written out here on purpose, from the two issuer pages read on 2027-01-02 plus the product decision: dropping a
 // country from countries.js has to fail this file.
-const BLOCKED = 'AF AS AU BY CA CD CF CU ET GB GU HT IN IQ IR KP LB LY ML MM MP MZ NG NI PH PR RU SD SO SS SY UM US VE VI YE ZW'.split(' ')
+const BLOCKED = 'AF AS AU BY CA CC CD CF CU CX ET GB GU HM HT IN IQ IR KP LB LY ML MM MP MZ NF NG NI PH PR RU SD SO SS SY UM US VE VI YE ZW'.split(' ')
 const EEA = 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IS IE IT LV LI LT LU MT NL NO PL PT RO SK SI ES SE'.split(' ')
 const LIMITED = [...EEA, 'AX', 'GF', 'GP', 'MQ', 'RE', 'YT', 'MF', 'SJ', 'BR', 'HK', 'MY', 'SG', 'CH', 'GB']
 const ONDO_OUT = 'AF BY CA CU KP IR LY MM RU SO SS SD SY US PR GU VI AS MP UM VE'.split(' ')
@@ -48,6 +48,14 @@ test('an unknown country is refused: no header, a blank, a placeholder, Ukraine 
     assert.equal((await call(basket, h, { ids: 'netflix', micros: '2000000' })).status, 503, JSON.stringify(h))
     assert.deepEqual(buyer({ headers: h, query: {} }).issuers, [])
   }
+})
+
+test('a region that is not an ISO code is unknown, and choosing Ukraine from elsewhere is unknown', async () => {
+  for (const r of ['Kyiv', '99', 'none', '4'])  assert.equal((await call(country, from('UA', r))).status, 503, r)
+  assert.equal((await call(country, from('KE'), { country: 'UA' })).status, 503)
+  assert.equal((await call(country, from('UA', '30'), { country: 'UA' })).status, 200)
+  assert.equal((await call(country, from('UA', '43'), { country: 'UA' })).status, 451)
+  for (const c of ['JE', 'GG', 'IM', 'GI', 'KY']) assert.equal((await call(country, from(c))).status, 200, c)
 })
 
 test('the occupied regions of Ukraine are blocked, the rest of Ukraine is not', async () => {

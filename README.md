@@ -1,14 +1,20 @@
 # Stockpile
 
-**Your groceries, now in stocks.**
+**Your weekly spending, now in stocks.**
 
-[Demo video](https://github.com/kamalbuilds/stockpile-seeker/releases/download/v0.2.0/stockpile-demo.mp4) · [Android APK](https://github.com/kamalbuilds/stockpile-seeker/releases/download/v0.3.0/stockpile-v0.3.0.apk)
+[Demo video](https://github.com/kamalbuilds/stockpile-seeker/releases/download/v0.2.0/stockpile-demo.mp4) · [Android APK](https://github.com/kamalbuilds/stockpile-seeker/releases/download/v0.4.0/stockpile-v0.4.0.apk)
 
 **Scan what you buy. Own the company that makes it.**
 
 Stockpile is a native Android app for Solana Seeker. Point the camera at the barcode on a Coke can, a bag of Doritos or a box of Tide. Stockpile reads the barcode, works out which listed company makes that product, and opens that company's tokenized stock on Solana. Then you can buy $5 of it, signed in your own wallet.
 
 Every Solana version of the stock gets compared side by side. Stockpile picks the one with real liquidity, a live Jupiter route and the lowest price.
+
+## The Friday basket
+
+Tell Stockpile what you pay for each week. On Friday it splits a small budget across those companies, puts spending with no listed token into an S&P 500 token, and shows every fee before you approve the purchase once in your own wallet. Anything it leaves out is listed with the reason and where the money went.
+
+Buying is offered only where the token issuer's published country rules allow it. The rules, their source links and the date they were read are in [`server/lib/countries.js`](server/lib/countries.js). Holdings can be viewed and sold everywhere.
 
 ## What happens when you scan
 
@@ -53,12 +59,12 @@ Every screen that shows CoinGecko data credits CoinGecko with a link.
 ## How Solana Mobile is used
 
 - Built from the official `expo-kit-wallet` template (`npx solana-mobile@latest create`).
-- Mobile Wallet Adapter handles connect and `signAndSendTransaction` for Jupiter swaps on mainnet.
+- Mobile Wallet Adapter handles connect, `signTransactions` for the basket and `signAndSendTransaction` for wallets that only send.
 - The wallet tab shows the user's .skr domain and a Seeker Genesis Token badge.
 
 ## API key handling
 
-The APK holds no API key. All CoinGecko calls go through `server/`, a set of Vercel functions at `https://shelf-api-rose.vercel.app`. The key lives only in the Vercel environment. The proxy only answers fixed routes (`/api/asset`, `/api/insights`, `/api/wallet`, `/api/discover`, `/api/lookup`, `/api/search`, `/api/prices`, `/api/catalog`), validates every parameter, isolates each CoinGecko call so one slow endpoint never blanks a screen, so it cannot be used as an open CoinGecko relay.
+The APK holds no API key. All CoinGecko calls go through `server/`, a set of Vercel functions at `https://shelf-api-rose.vercel.app`. The key lives only in the Vercel environment. The proxy only answers fixed routes (`/api/asset`, `/api/insights`, `/api/wallet`, `/api/discover`, `/api/lookup`, `/api/search`, `/api/prices`, `/api/catalog`, `/api/basket`, `/api/country`), validates every parameter, isolates each CoinGecko call so one slow endpoint never blanks a screen, so it cannot be used as an open CoinGecko relay.
 
 ## Run it
 
@@ -67,6 +73,8 @@ npm install
 npx expo prebuild -p android
 cd android && ./gradlew assembleRelease   # needs JDK 17
 ```
+
+A local build is signed with your own debug key. The published APK is signed with the Stockpile release key.
 
 Server:
 

@@ -12,8 +12,9 @@ import { Mono, Serif, usePaper } from '@/features/basket/ui/paper'
 import { OpenBasket } from '@/features/basket/ui/open-basket'
 import { OrderReceipt } from '@/features/basket/ui/order-receipt'
 import { ReminderCard } from '@/features/basket/ui/reminder-card'
+import { useBuyRefusal } from '@/features/basket/ui/use-buy-refusal'
 import { useSetupDone } from '@/features/basket/ui/setup-flag'
-import { basketOpensAt, buyBlock, openWeek } from '@/features/basket/util/basket'
+import { basketOpensAt, openWeek } from '@/features/basket/util/basket'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 
 // The tab people open every Friday: this period's basket, then the receipt of what it turned into.
@@ -31,7 +32,7 @@ function Basket({ currency }: { currency: string }) {
   const [signing, setSigning] = useState(false)
   const [dropped, setDropped] = useState(false)
   const week = openWeek(now)
-  const blocked = buyBlock(useSpend().country)
+  const blocked = useBuyRefusal()
   const mine = orders.filter((o) => o.week === week && o.legs.length > 0)
 
   useEffect(() => {
@@ -44,10 +45,10 @@ function Basket({ currency }: { currency: string }) {
     <ShellUiPage>
       <View style={{ gap: 4 }}>
         <Mono style={{ color: p.mute, fontSize: 12, letterSpacing: 1.6, textTransform: 'uppercase' }}>{dayLabel(now)}</Mono>
-        <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700' }}>Buy a little of what you spend on</Serif>
+        <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700' }}>{blocked ? 'What you spend on' : 'Buy a little of what you spend on'}</Serif>
       </View>
 
-      {marketClosed(now) ? (
+      {marketClosed(now) && !blocked ? (
         <Notice title="Wall Street is closed. Solana is open." tone="warn">
           Tokenized shares can price differently from the real share until the market opens.
         </Notice>

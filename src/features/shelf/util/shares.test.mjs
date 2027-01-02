@@ -27,3 +27,10 @@ test('price and premium are withheld when the multiplier is null', () => {
   assert.equal(sharePremium(unread), null)
   assert.equal(sharePremium({ ...known, premiumPct: null }), null)
 })
+
+test('an exchange is compared only while one token is one share', async () => {
+  const { oneTokenIsOneShare } = await import('./shares.ts')
+  assert.deepEqual([1, 1.0004, 1.0261, 1.0421, 10, null].map(oneTokenIsOneShare), [true, true, false, false, false, false])
+  const card = (await import('node:fs')).readFileSync(new URL('../ui/insights.tsx', import.meta.url), 'utf8')
+  assert.match(card, /!oneTokenIsOneShare\(issuer\.multiplier\)\) return null/)
+})

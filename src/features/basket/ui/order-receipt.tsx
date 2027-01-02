@@ -1,3 +1,4 @@
+import { useBuyRefusal } from '@/features/basket/ui/use-buy-refusal'
 import { useState } from 'react'
 import { Linking, View } from 'react-native'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
@@ -48,6 +49,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
   const bought = rows.filter((r) => r.l.status === 'confirmed')
   const pending = rows.filter((r) => isPending(r.l))
   const unknown = rows.filter((r) => isUnknown(r.l))
+  const refused = useBuyRefusal()
   const retryable = rows.filter((r) => canRetry(r.l) && !inFlight(r.l))
   const total = rows.reduce((s, r) => s + r.l.micros, 0)
   const paid = bought.reduce((s, r) => s + r.l.micros, 0)
@@ -117,7 +119,8 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
     setBusy(null)
   }
 
-  const retryOrders = orders.filter((o) => legsToRetry(o).length > 0)
+  // No retry is offered where buying is refused: the legs stay on the receipt.
+  const retryOrders = refused ? [] : orders.filter((o) => legsToRetry(o).length > 0)
 
   return (
     <View style={{ gap: 14 }}>

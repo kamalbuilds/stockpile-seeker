@@ -1,3 +1,4 @@
+import { useBuyRefusal } from '@/features/basket/ui/use-buy-refusal'
 import { getLocales } from 'expo-localization'
 import { useState } from 'react'
 import { View } from 'react-native'
@@ -34,7 +35,7 @@ export function BasketFeatureSetup() {
   const p = usePaper()
   const [adding, setAdding] = useState(false)
   const [today] = useState(() => Date.now())
-  const [step, setStep] = useState(spend.currency && spend.country ? (spend.habits.length ? 2 : 1) : 0)
+  const [at, setStep] = useState(spend.currency && spend.country ? (spend.habits.length ? 2 : 1) : 0)
   const [custom, setCustom] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [cur, setCur] = useState(spend.currency ?? deviceCurrency())
@@ -43,7 +44,10 @@ export function BasketFeatureSetup() {
   const [changingCountry, setChangingCountry] = useState(false)
   const currency = spend.currency
   const dollars = spend.budgetMicros / MICROS
-  const blocked = buyBlock(country)
+  const refused = useBuyRefusal()
+  const blocked = refused ?? buyBlock(country)
+  // The weekly amount is only about buying, so a refused country never reaches it.
+  const step = at === 2 && refused ? 1 : at
 
   function save(write: () => void) {
     try {
@@ -83,7 +87,7 @@ export function BasketFeatureSetup() {
   return (
     <ShellUiPage>
       <View style={{ gap: 6 }}>
-        <Label>Step {step + 1} of 3</Label>
+        <Label>Step {step + 1} of {blocked ? 2 : 3}</Label>
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700', lineHeight: 36 }}>
           {step === 0 ? 'Your money, your country' : step === 1 ? 'What do you already pay for?' : 'How much each Friday?'}
         </Serif>
@@ -91,7 +95,9 @@ export function BasketFeatureSetup() {
           {step === 0
             ? 'Every amount you record uses this one currency. It stays on your phone.'
             : step === 1
-              ? 'Tap the brands in your week. Each Friday you buy a little of their stock.'
+              ? blocked
+                ? 'Tap the brands in your week. You can follow their stock prices.'
+                : 'Tap the brands in your week. Each Friday you buy a little of their stock.'
               : 'Your Friday basket splits this amount across what you spent on.'}
         </Mono>
       </View>
@@ -161,7 +167,11 @@ export function BasketFeatureSetup() {
             <LineButton label="Search another brand" onPress={() => setAdding(true)} />
           )}
           <Mono style={{ color: p.mute, fontSize: 13 }}>Change any amount later in What you spend on.</Mono>
-          <InkButton disabled={spend.habits.length === 0} label="Next: weekly amount" onPress={() => setStep(2)} />
+          {blocked ? (
+            <InkButton label="Done" onPress={finishSetup} />
+          ) : (
+            <InkButton disabled={spend.habits.length === 0} label="Next: weekly amount" onPress={() => setStep(2)} />
+          )}
           <LineButton label="Back" onPress={() => setStep(0)} />
         </View>
       ) : null}

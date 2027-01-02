@@ -115,3 +115,18 @@ test('a basket is asked about again right before the wallet: blocked, unreadable
     assert.equal(ctx.app.orders.getOrders().length, 0)
   }
 })
+
+test('the screens are told buying is off for a blocked or unread country, and nothing when nobody answers', async () => {
+  const { ctx } = await buyCtx()
+  const { countryRefusal } = await load(ctx, 'features/shelf/util/buy.ts')
+  for (const [answer, said] of [
+    [() => json(451, { error: 'blocked', country: 'IN' }), /not available in your country/],
+    [() => json(503, { error: 'Your country could not be read' }), /could not be read/],
+    [() => json(200, { country: 'DE', issuers: ['xStocks'] }), null],
+    [() => { throw new TypeError('Network request failed') }, null],
+  ]) {
+    service(answer)
+    const got = await countryRefusal('AE')
+    said ? assert.match(got, said) : assert.equal(got, null)
+  }
+})

@@ -64,7 +64,7 @@ export function WalletHoldings() {
       {q.isError ? <Text className="text-sm text-danger">Could not read this wallet right now.</Text> : null}
       {q.data && held.length === 0 ? (
         <Text className="text-muted">
-          No tokenized stocks in this wallet yet. Buy a little of a company from its page.
+          No tokenized stocks in this wallet.
         </Text>
       ) : null}
       {held.length > 0 && total != null ? (

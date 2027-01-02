@@ -401,6 +401,11 @@ export async function sellToken(quoted: SaleQuote, wallet: Wallet, onWindow?: (u
           await signAndRecord(wallet, support, id, [built], (legs) =>
             sellStore.save({ ...record, legs: legs.map((l) => ({ ...l, side: 'sell' as const, multiplier: quoted.multiplier })) }),
             sellStore,
+            {
+              beforeWallet: () => {
+                if (quoteStale(quoted.at, MAX_QUOTE_AGE_MS)) throw new SellError('This quote is out of date. Review the sale again.')
+              },
+            },
           )
         } catch (e) {
           releaseIntents(sellStore, id, [quoted.mint], e instanceof Error ? e.message : 'The wallet did not sign.')

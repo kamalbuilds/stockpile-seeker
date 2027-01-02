@@ -7,15 +7,16 @@ const ONDO = 'https://docs.ondo.finance/ondo-stocks/eligibility'
 const list = (source, read, codes) => ({ source, read, codes: codes.split(' ') })
 
 export const LISTS = {
-  // Stockpile's own choice, on top of the issuers' lists. PR GU VI AS MP UM are US territories.
-  stockpile: list('Stockpile product decision', '2027-01-02', 'US GB CA AU IN PR GU VI AS MP UM'),
+  // Stockpile's own choice, on top of the issuers' lists. PR GU VI AS MP UM are US territories, CX CC NF HM Australian ones.
+  // UK Crown Dependencies and Overseas Territories are left open on purpose, pending legal advice.
+  stockpile: list('Stockpile product decision', '2027-01-02', 'US GB CA AU IN PR GU VI AS MP UM CX CC NF HM'),
   // xStocks: "Prohibited Countries" on the Backed page.
   backedProhibited: list(BACKED, '2027-01-02', 'IR KP SY US'),
   // xStocks: "Non-Serviceable Countries" on the Backed page. Its "Occupied regions of Ukraine" are UKRAINE below.
   backedNotServiced: list(BACKED, '2027-01-02', 'AF BY CF CD CU ET HT IQ LB LY ML MZ MM NI NG PH RU SO SS SD VE YE ZW'),
   // Ondo: "Jurisdiction-Based Prohibitions". Its Ukraine regions are UKRAINE below.
   ondoProhibited: list(ONDO, '2027-01-02', 'AF BY CA CU KP IR LY MM RU SO SS SD SY US PR GU VI AS MP UM VE'),
-  // Ondo: "Jurisdiction-Based Restrictions". Buyers must prove they qualify, which the app cannot check:
+  // Ondo: "Jurisdiction-Based Restrictions". Ondo tokens are not offered in these countries:
   // Brazil, the European Economic Area (with the codes of its overseas parts), Hong Kong, Malaysia, Singapore,
   // Switzerland and the United Kingdom.
   ondoLimited: list(
@@ -25,12 +26,12 @@ export const LISTS = {
   ),
 }
 
-// Both issuers bar parts of Ukraine: Crimea, Sevastopol, Donetsk, Luhansk, Kherson, Zaporizhzhia (ISO 3166-2:UA).
+// Both issuers bar occupied parts of Ukraine. Ondo names them, and Stockpile applies those names to every issuer:
+// Crimea, Sevastopol, Donetsk, Luhansk, Kherson, Zaporizhzhia (ISO 3166-2:UA).
 export const UKRAINE = { source: ONDO, read: '2027-01-02', regions: ['43', '40', '14', '09', '65', '23'] }
 
 // Only these issuers can be bought, each with the lists that bar it beyond BLOCKED_COUNTRIES. Any other issuer the
-// price data names (Backpack Securities, Securitize, PreStocks, Tessera, Republic, gold tokens) is shown, never bought:
-// no complete published country list was found for it, or it needs an account check the app cannot do.
+// price data names is shown with its price and never bought.
 export const ISSUERS = {
   xStocks: [],
   'Ondo Finance': ['ondoProhibited', 'ondoLimited'],
@@ -39,6 +40,9 @@ export const ISSUERS = {
 export const BLOCKED_COUNTRIES = [
   ...new Set([...LISTS.stockpile.codes, ...LISTS.backedProhibited.codes, ...LISTS.backedNotServiced.codes]),
 ]
+
+// Every ISO 3166-2:UA region. A value outside this list says nothing about where the request is.
+const UA_REGIONS = '05 07 09 12 14 18 21 23 26 30 32 35 40 43 46 48 51 53 56 59 61 63 65 68 71 74 77'.split(' ')
 
 const code = (v) =>
   String(v ?? '')
@@ -52,7 +56,7 @@ export function buyRefusal(country, region) {
   if (BLOCKED_COUNTRIES.includes(c)) return 'blocked'
   if (c !== 'UA') return null
   const r = code(region)
-  if (!r) return 'unknown'
+  if (!UA_REGIONS.includes(r)) return 'unknown'
   return UKRAINE.regions.includes(r) ? 'blocked' : null
 }
 
@@ -69,8 +73,8 @@ export function buyer(req) {
   const places = chosen ? [ip, chosen] : [ip]
   const refusals = [
     buyRefusal(ip, header('x-vercel-ip-country-region')),
-    // The chosen country carries no region: the request's own region is what decides inside Ukraine.
-    ...(chosen ? [buyRefusal(chosen, chosen === 'UA' ? 'none' : null)] : []),
+    // The chosen country carries no region: only the request's own region can clear Ukraine, and only for a request from Ukraine.
+    ...(chosen ? [buyRefusal(chosen, chosen === 'UA' && ip === 'UA' ? header('x-vercel-ip-country-region') : null)] : []),
   ]
   const refusal = refusals.includes('blocked') ? 'blocked' : refusals.includes('unknown') ? 'unknown' : null
   const allows = (issuer) => refusal === null && places.every((c) => issuerAllowed(issuer, c))

@@ -643,6 +643,8 @@ export interface SignOptions {
   onWindow?: (window: ApprovalWindow) => void
   // Sign mode only: runs after each approval is saved, to send what was signed.
   afterGroup?: () => Promise<void>
+  // Runs right before the first wallet request, after everything that can wait on the network. Throwing stops it.
+  beforeWallet?: () => void
 }
 
 // MWA answers in which the wallet itself says it signed nothing: declined, not authorized, bad payloads, too many payloads, method missing, no wallet.
@@ -820,6 +822,7 @@ export async function signAndRecord(
     for (const [gi, group0] of groups.entries()) {
       try {
         const group = opts.refresh ? await opts.refresh(group0) : group0
+        if (first) opts.beforeWallet?.()
         announce(opts.onWindow, group)
         const txs = group.map((b) => txFrom(b.txBase64))
         const signed = await withinApproval(wallet.signTransactions(txs))
@@ -866,6 +869,7 @@ export async function signAndRecord(
     const ids = group0.map((b) => b.spec.assetId)
     try {
       const group = opts.refresh ? await opts.refresh(group0) : group0
+      if (gi === 0) opts.beforeWallet?.()
       announce(opts.onWindow, group)
       const sigs = await withinApproval(
         wallet.signAndSendTransactions(
@@ -1060,7 +1064,14 @@ export async function buyBasket(
         built,
         (legs) => void fillLegs(orderStore, order.id, legs),
         orderStore,
-        { refresh: (group) => freshen(group, expects), onWindow: opts.onWindow, afterGroup: () => sendSigned(order.id) },
+        {
+          refresh: (group) => freshen(group, expects),
+          beforeWallet: () => {
+            if (quoteStale(quoted.at)) throw new BasketError('This quote is out of date. Get a new one.')
+          },
+          onWindow: opts.onWindow,
+          afterGroup: () => sendSigned(order.id),
+        },
       )
     } catch (e) {
       // signAndRecord throws only when no leg reached the wallet: the unsent order goes and the week is open again.
@@ -1242,7 +1253,14 @@ export async function retryLegs(
       built,
       (legs) => void restartLegs(orderStore, orderId, legs),
       orderStore,
-      { refresh: (group) => freshen(group, expects), onWindow: opts.onWindow, afterGroup: () => sendSigned(orderId) },
+      {
+        refresh: (group) => freshen(group, expects),
+        beforeWallet: () => {
+          if (quoteStale(quoted.at)) throw new BasketError('This review is out of date. Review the retry again.')
+        },
+        onWindow: opts.onWindow,
+        afterGroup: () => sendSigned(orderId),
+      },
     )
     return await afterSigning(
       orderId,
@@ -1266,8 +1284,8 @@ async function referencesFor(specs: LegSpec[]): Promise<{ refs: Map<string, numb
       index?.micros,
       getSpend().country,
     )
-    .catch(() => {
-      throw new BasketError('Could not check current prices, so nothing was bought.')
+    .catch((e: unknown) => {
+      throw new BasketError(/not available in your country/.test(message(e)) ? message(e) : 'Could not check current prices, so nothing was bought.')
     })
   const refs = new Map<string, number | null>()
   const served = new Map<string, BasketLeg>(res.legs.map((l) => [l.id, l]))

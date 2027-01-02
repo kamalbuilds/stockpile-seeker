@@ -77,6 +77,9 @@ export function scheduleFridayReminders(madeWeeks: ReadonlySet<string>): Promise
   })
 }
 
+// Buying is refused here: nothing booked may fire. The person's choice is kept, so the reminder returns with an allowed country.
+export const cancelFridayReminders = () => serial(cancelScheduled)
+
 export async function disableFridayReminder() {
   await serial(async () => {
     await cancelScheduled()

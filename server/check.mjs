@@ -33,10 +33,10 @@ const call = async (route, query, country) => {
   )
   return out
 }
-assert.equal((await call(basketRoute, { ids: 'not-a-company', micros: '1000000' })).status, 400)
-assert.equal((await call(basketRoute, { ids: 'netflix', micros: '1.5' })).status, 400)
-for (const c of ['US', 'GB', 'CA', 'AU']) assert.equal((await call(basketRoute, { ids: 'netflix', micros: '5000000' }, c)).status, 451, c)
-assert.equal((await call(basketRoute, { ids: 'netflix', micros: '1.5' }, 'IN')).status, 400, 'other countries reach validation')
+assert.equal((await call(basketRoute, { ids: 'not-a-company', micros: '1000000' }, 'DE')).status, 400)
+assert.equal((await call(basketRoute, { ids: 'netflix', micros: '1.5' }, 'DE')).status, 400)
+assert.equal((await call(basketRoute, { ids: 'netflix', micros: '5000000' })).status, 503, 'an unread country is refused')
+for (const c of ['US', 'GB', 'CA', 'AU', 'IN']) assert.equal((await call(basketRoute, { ids: 'netflix', micros: '5000000' }, c)).status, 451, c)
 
 // Live, no CoinGecko key: multipliers read from mainnet, share prices from Jupiter quotes, references from CoinGecko's public RWA API.
 const NFLXX = 'XsEH7wWfJJu2ZT3UCFeVfALnVA6CP5ur7Ee11KmzVpL' // 10x split, multiplier 1 then 10 from 1763337300
@@ -57,16 +57,18 @@ const pub = async (path) => {
 }
 const cfgs = await getMintConfigs([NFLXX, SPYX, USDC_MINT, '11111111111111111111111111111111'])
 const now = Date.now() / 1000
-assert.deepEqual(cfgs.get(NFLXX), { decimals: 8, current: 1, next: 10, effectiveAt: 1763337300 })
+const scaling = ({ decimals, current, next, effectiveAt }) => ({ decimals, current, next, effectiveAt })
+assert.deepEqual(scaling(cfgs.get(NFLXX)), { decimals: 8, current: 1, next: 10, effectiveAt: 1763337300 })
 assert.equal(multiplierAt(cfgs.get(NFLXX), now), 10)
 assert.ok(cfgs.get(SPYX).decimals === 8 && multiplierAt(cfgs.get(SPYX), now) > 1 && multiplierAt(cfgs.get(SPYX), now) < 1.2, 'SPYx accrues a multiplier just over 1')
-assert.deepEqual(cfgs.get(USDC_MINT), { decimals: 6, current: 1, next: 1, effectiveAt: 0 })
+assert.deepEqual(scaling(cfgs.get(USDC_MINT)), { decimals: 6, current: 1, next: 1, effectiveAt: 0 })
 assert.equal(cfgs.get('11111111111111111111111111111111'), null, 'a non-mint account has no multiplier')
 
 const sharePrice = async (mint, micros) => {
   const cfg = cfgs.get(mint)
   const q = await quote(mint, micros)
-  assert.ok(q.routable && q.priceImpactPct <= 1, 'Jupiter routes ' + mint + ' under 1% impact at $' + micros / 1e6)
+  // How thin the pool is belongs to the market: the limit itself is asserted on /api/basket below.
+  assert.ok(q.routable, 'Jupiter routes ' + mint + ' at $' + micros / 1e6)
   return micros / 1e6 / ((Number(q.outAmount) / 10 ** cfg.decimals) * multiplierAt(cfg, now))
 }
 // What selling the bought shares straight back to USDC on Jupiter costs. The market sets it, so only a nonsense value fails here: the 2% limit itself is asserted on /api/basket below.
@@ -208,10 +210,10 @@ const nfIns = await getInsights({ id: 'netflix', mint: NFLXX, pool: nfx.pool })
 assert.ok(nfIns.candles.ok && near(nfIns.candles.data.at(-1)[4], nf.reference.price, 10), 'candles are per share')
 assert.ok(nfIns.tape.ok && nfIns.tape.data.last.every((t) => near(t.price, nf.reference.price, 10)), 'tape prices are per share, buys and sells')
 if (nfIns.exchanges.ok) assert.ok(near(nfIns.exchanges.data.best.price, nf.reference.price, 10), '/rwas/{id}/tickers prices are per share')
-const bsk = await call(basketRoute, { ids: 'netflix,nvidia', micros: '3000000,2000000', index: '1000000' })
+const bsk = await call(basketRoute, { ids: 'netflix,nvidia', micros: '3000000,2000000', index: '1000000' }, 'DE')
 assert.equal(bsk.status, 200)
 const [bn, bv] = bsk.body.legs
-assert.ok(bn.buyable && bn.multiplier === 10 && near(bn.price, nf.reference.price, 5), 'basket leg is priced per share from a live quote')
+assert.ok((bn.buyable || /over \d%/.test(bn.reason)) && bn.multiplier === 10 && near(bn.price, nf.reference.price, 5), 'basket leg is priced per share from a live quote, and a thin pool says so')
 assert.ok(bv.mint && near(bv.price, nv.reference.price, 5), 'second basket leg is near its reference')
 assert.ok(bsk.body.index.buyable && near(bsk.body.index.price, spyRef, 5), 'S&P 500 index leg is buyable and near the SPY reference')
 assert.ok(spyMints.includes(bsk.body.index.mint), 'index mint is one of CoinGecko\'s SPY Solana tokens')

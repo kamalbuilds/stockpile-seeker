@@ -5,7 +5,7 @@ import { Label, Mono, usePaper } from '@/features/basket/ui/paper'
 import type { Insights, Issuer, Part } from '@/features/shelf/data-access/shelf-api'
 import { Candles } from '@/features/shelf/ui/candles'
 import { compactUsd, pct, timeAgo, usd } from '@/features/shelf/util/format'
-import { sharePrice } from '@/features/shelf/util/shares'
+import { sharePrice, oneTokenIsOneShare } from '@/features/shelf/util/shares'
 
 const ok = <T,>(p: Part<T> | undefined): T | null => (p?.ok ? p.data : null)
 
@@ -43,7 +43,7 @@ export function SolanaChart({
 export function ExchangeCompare({ insights, issuer }: { insights: Insights | undefined; issuer: Issuer }) {
   const e = ok(insights?.exchanges)
   const price = sharePrice(issuer)
-  if (!e || !price) return null
+  if (!e || !price || !oneTokenIsOneShare(issuer.multiplier)) return null
   const b = e.best
   const diff = ((price - b.price) / b.price) * 100
   const verdict = Math.abs(diff) < 0.1 ? 'level with' : diff < 0 ? 'cheaper than' : 'dearer than'

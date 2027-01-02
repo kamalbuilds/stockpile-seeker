@@ -7,6 +7,7 @@ import { Chip } from 'heroui-native/chip'
 import { ActivityIndicator, Image, Text, useWindowDimensions, View } from 'react-native'
 
 import { useSpend } from '@/features/basket/data-access/spend-store'
+import { useBuyRefusal } from '@/features/basket/ui/use-buy-refusal'
 import { shelfApi, type Asset, type Issuer } from '@/features/shelf/data-access/shelf-api'
 import { addToShelf, useShelf } from '@/features/shelf/data-access/shelf-store'
 import { closeLabel, compactUsd, pct, usd } from '@/features/shelf/util/format'
@@ -115,6 +116,7 @@ export function ShelfFeatureAsset({ id }: { id: string }) {
 }
 
 function SessionStrip({ asset, best }: { asset: Asset; best: Issuer | null }) {
+  const refused = useBuyRefusal()
   if (!asset.session) return null
   if (asset.session === 'OPEN') {
     return (
@@ -132,7 +134,7 @@ function SessionStrip({ asset, best }: { asset: Asset; best: Issuer | null }) {
       {asset.close ? (
         <Text className="text-sm text-muted">
           Tokenized {asset.symbol} has moved {pct(asset.close.movePct)} since the {closeLabel(asset.close.at)} close (
-          {usd(asset.close.price)}). You can buy it right now, hours before any broker opens.
+          {usd(asset.close.price)}).{best && !refused ? ' You can buy it right now, hours before any broker opens.' : ''}
         </Text>
       ) : null}
     </Card>
@@ -140,6 +142,7 @@ function SessionStrip({ asset, best }: { asset: Asset; best: Issuer | null }) {
 }
 
 function Verdict({ asset, best }: { asset: Asset; best: Issuer | null }) {
+  const refused = useBuyRefusal()
   const skipped = asset.issuers.filter((i) => i.mint !== asset.best && sharePrice(i))
   const priciest = skipped.reduce<Issuer | null>(
     (m, i) => ((sharePremium(i) ?? -1e9) > (m ? (sharePremium(m) ?? -1e9) : -1e9) ? i : m),
@@ -148,7 +151,9 @@ function Verdict({ asset, best }: { asset: Asset; best: Issuer | null }) {
   return (
     <Card className="gap-2 border border-success/40 p-4">
       <Label>Stockpile verdict</Label>
-      {best ? (
+      {refused && (best || asset.issuers.some((i) => i.routable)) ? (
+        <Text className="text-base text-foreground">{refused}</Text>
+      ) : best ? (
         <Text className="text-base text-foreground">
           Buy <Text className="font-bold">{best.symbol}</Text> from {best.issuer}:{' '}
           {sharePrice(best) != null ? `${usd(sharePrice(best))} a share, ` : ''}

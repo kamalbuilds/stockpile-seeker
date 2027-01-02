@@ -1,3 +1,4 @@
+import { useBuyRefusal } from '@/features/basket/ui/use-buy-refusal'
 import { useState } from 'react'
 import { Alert } from 'react-native'
 
@@ -8,7 +9,7 @@ import { countryName } from '@/features/basket/ui/countries'
 import { CountryPicker } from '@/features/basket/ui/country-picker'
 import { CurrencyPicker } from '@/features/basket/ui/currency-picker'
 import { Label, Mono, Receipt, Rule, usePaper } from '@/features/basket/ui/paper'
-import { buyBlock, MAX_BUDGET_MICROS, MICROS, MIN_BUDGET_MICROS } from '@/features/basket/util/basket'
+import { MAX_BUDGET_MICROS, MICROS, MIN_BUDGET_MICROS } from '@/features/basket/util/basket'
 
 // Weekly amount, spending currency and country: what every basket is built from.
 export function Preferences() {
@@ -18,7 +19,7 @@ export function Preferences() {
   const [changingCountry, setChangingCountry] = useState(false)
   const { currency } = spend
   const dollars = spend.budgetMicros / MICROS
-  const blocked = buyBlock(spend.country)
+  const blocked = useBuyRefusal()
 
   function changeCurrency(code: string) {
     if (code === currency) return setChangingCurrency(false)
