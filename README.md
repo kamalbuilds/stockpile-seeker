@@ -64,7 +64,7 @@ Every screen that shows CoinGecko data credits CoinGecko with a link.
 
 ## API key handling
 
-The APK holds no API key. All CoinGecko calls go through `server/`, a set of Vercel functions at `https://shelf-api-rose.vercel.app`. The key lives only in the Vercel environment. The proxy only answers fixed routes (`/api/asset`, `/api/insights`, `/api/wallet`, `/api/discover`, `/api/lookup`, `/api/search`, `/api/prices`, `/api/catalog`, `/api/basket`, `/api/country`), validates every parameter, isolates each CoinGecko call so one slow endpoint never blanks a screen, so it cannot be used as an open CoinGecko relay.
+The APK holds no API key. All CoinGecko calls go through `server/`, a set of Vercel functions at `https://shelf-api-rose.vercel.app`. The key lives only in the Vercel environment. The proxy only answers fixed routes (`/api/asset`, `/api/insights`, `/api/wallet`, `/api/discover`, `/api/lookup`, `/api/search`, `/api/prices`, `/api/catalog`, `/api/basket`, `/api/country`, `/api/mints`), validates every parameter, isolates each CoinGecko call so one slow endpoint never blanks a screen, so it cannot be used as an open CoinGecko relay.
 
 ## Run it
 

@@ -45,7 +45,7 @@ export function RetryReview({ quote, note }: { quote: QuotedRetry; note?: string
         <Leader label="Network fees" sub={solText(c.feeLamports)} value={usdc(lamportsUsd(c.feeLamports, c.solUsdMicros))} />
         <Leader
           label="Account rent"
-          sub={`${solText(c.rentLamports)}, ${c.newAccounts ? `held by the network for ${c.newAccounts} new stock account${c.newAccounts > 1 ? 's' : ''} in your wallet` : 'no new accounts needed'}`}
+          sub={`${solText(c.rentLamports)}, ${c.newAccounts ? `a one-time network cost to open ${c.newAccounts} new stock account${c.newAccounts > 1 ? 's' : ''} in your wallet. Stockpile does not return it` : 'no new accounts needed'}`}
           value={usdc(lamportsUsd(c.rentLamports, c.solUsdMicros))}
         />
         <Leader strong label="Cost to retry" sub={c.pctOfBasket.toFixed(1) + '% of the retry, paid in SOL'} value={usdc(c.totalMicros)} />

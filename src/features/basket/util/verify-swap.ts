@@ -852,13 +852,14 @@ export function withBlockhash(txBase64: string, blockhash: string): string {
   )
 }
 
-// The price paid per share against the independent reference. No reference, or more than 5% above it, refuses.
+// The price paid per share against the independent reference. No reference, or more than 5% away either way, refuses:
+// a price far below it is a stale or pushed pool, as on the basket's server check.
 export function assertNearReference(pricePerShare: number, reference: number | null | undefined) {
   if (!(reference! > 0) || !Number.isFinite(reference))
     throw new SwapVerifyError('There is no reference price to check this against, so nothing was sent.')
   if (!(pricePerShare > 0) || !Number.isFinite(pricePerShare))
     throw new SwapVerifyError('The price of this swap could not be worked out, so nothing was sent.')
   const gap = (pricePerShare / reference! - 1) * 100
-  if (pricePerShare * 100 > reference! * (100 + MAX_REFERENCE_GAP_PCT))
-    throw new SwapVerifyError('The quote is ' + gap.toFixed(1) + '% above the reference price ($' + pricePerShare.toFixed(2) + ' a share against $' + reference!.toFixed(2) + '), so nothing was sent.')
+  if (Math.abs(pricePerShare - reference!) * 100 > reference! * MAX_REFERENCE_GAP_PCT)
+    throw new SwapVerifyError('The quote is ' + Math.abs(gap).toFixed(1) + '% ' + (gap > 0 ? 'above' : 'below') + ' the reference price ($' + pricePerShare.toFixed(2) + ' a share against $' + reference!.toFixed(2) + '), so nothing was sent.')
 }

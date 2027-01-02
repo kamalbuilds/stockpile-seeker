@@ -93,7 +93,7 @@ export function ShelfFeatureAsset({ id }: { id: string }) {
       <Sparkline color={up ? p.good : p.bad} height={72} markAt={a.close?.at} points={a.chart} width={width - 32} />
 
       <SessionStrip asset={a} best={best} />
-      <Verdict asset={a} best={best} />
+      <Verdict asset={{ ...a, serverBest: asset.data?.best ?? null }} best={best} />
       {target ? <SolanaChart insights={insights.data} issuer={target} width={width - 32} /> : null}
       {target ? <ExchangeCompare insights={insights.data} issuer={target} /> : null}
       {target ? <LiveTape insights={insights.data} symbol={target.symbol} /> : null}
@@ -141,7 +141,7 @@ function SessionStrip({ asset, best }: { asset: Asset; best: Issuer | null }) {
   )
 }
 
-function Verdict({ asset, best }: { asset: Asset; best: Issuer | null }) {
+function Verdict({ asset, best }: { asset: Asset & { serverBest: string | null }; best: Issuer | null }) {
   const refused = useBuyRefusal()
   const skipped = asset.issuers.filter((i) => i.mint !== asset.best && sharePrice(i))
   const priciest = skipped.reduce<Issuer | null>(
@@ -150,12 +150,12 @@ function Verdict({ asset, best }: { asset: Asset; best: Issuer | null }) {
   )
   return (
     <Card className="gap-2 border border-success/40 p-4">
-      <Label>Stockpile verdict</Label>
+      <Label>{best && best.mint === asset.serverBest ? 'Cheapest to buy here' : 'Token offered here'}</Label>
       {refused && (best || asset.issuers.some((i) => i.routable)) ? (
         <Text className="text-base text-foreground">{refused}</Text>
       ) : best ? (
         <Text className="text-base text-foreground">
-          Buy <Text className="font-bold">{best.symbol}</Text> from {best.issuer}:{' '}
+          <Text className="font-bold">{best.symbol}</Text> from {best.issuer}:{' '}
           {sharePrice(best) != null ? `${usd(sharePrice(best))} a share, ` : ''}
           {sharePremium(best) != null ? `${pct(sharePremium(best))} vs the all-issuer price, ` : ''}
           {compactUsd(best.liquidityUsd)} in pools
@@ -170,12 +170,12 @@ function Verdict({ asset, best }: { asset: Asset; best: Issuer | null }) {
       ) : (
         <Text className="text-base text-foreground">
           No Solana version of {asset.name} has {compactUsd(asset.minLiquidityUsd)} of liquidity and a live Jupiter
-          route. Holding off is the call.
+          route right now.
         </Text>
       )}
       {priciest && (sharePremium(priciest) ?? 0) > 0.5 ? (
         <Text className="text-sm text-muted">
-          Skip {priciest.issuer}: {pct(sharePremium(priciest))} above the all-issuer price with{' '}
+          {priciest.issuer} is {pct(sharePremium(priciest))} above the all-issuer price with{' '}
           {compactUsd(priciest.liquidityUsd)} of liquidity.
         </Text>
       ) : null}

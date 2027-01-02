@@ -13,6 +13,7 @@ import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, Stamp, usePaper } from '@/features/basket/ui/paper'
 import { buyProblem, declined, legWords, needsNewQuote } from '@/features/basket/ui/problems'
 import { RetryReview, shortOf } from '@/features/basket/ui/retry-review'
+import { SellConsent } from '@/features/basket/ui/sell-consent'
 import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
 import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
@@ -38,6 +39,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
   const [look, setLook] = useState<Look | null>(null)
   const never = useSpend().never
   const [agreed, setAgreed] = useUnwrapAgreed(look?.quote ?? null)
+  const [sellAgreed, setSellAgreed] = useUnwrapAgreed(look?.quote ?? null)
   const [until, setUntil] = useState<number | null>(null)
   const [signing, setSigning] = useState(false)
   // "Not the wallet this basket was made for" and a retry priced for the old wallet must go when the wallet does.
@@ -165,6 +167,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
       {signing ? <WindowNotice noun="purchase" until={until} /> : null}
       {look ? <RetryReview note={look.note} quote={look.quote} /> : null}
       {look ? <UnwrapConsent agreed={agreed} lamports={look.quote.cost.unwrapsLamports} onChange={setAgreed} /> : null}
+      <SellConsent agreed={sellAgreed} needed={look?.quote.mode === 'signAndSend'} onChange={setSellAgreed} />
 
       {retryOrders.map((o) => {
         const n = legsToRetry(o).length
@@ -174,7 +177,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
             <View key={o.id} style={{ gap: 10 }}>
               <InkButton
                 busy={busy === o.id}
-                disabled={busy !== null || shortOf(reviewed) !== null || (reviewed.cost.unwrapsLamports > 0 && !agreed)}
+                disabled={busy !== null || shortOf(reviewed) !== null || (reviewed.cost.unwrapsLamports > 0 && !agreed) || (reviewed.mode === 'signAndSend' && !sellAgreed)}
                 hint="Opens your wallet to approve the retry"
                 label={reviewed.approvals > 1 ? `Approve in ${reviewed.approvals} steps` : 'Approve and retry'}
                 onPress={() => void retry(o, reviewed)}

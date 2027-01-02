@@ -706,6 +706,9 @@ async function solMarket(ctx, opts = {}) {
         return answer(Number(amount) * (opts.lamportsPerMicro ?? LAMPORTS_PER_MICRO) * (opts.solTimes ?? 1))
       if (inputMint === WSOL && outputMint === mint)
         return answer((Number(amount) * (opts.rawPerLamport ?? 1 / LAMPORTS_PER_MICRO)) / (opts.payTimes ?? 1))
+      // The way back: the same pool, the other way round.
+      if (inputMint === mint && outputMint === 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')
+        return answer((Number(amount) * (opts.payTimes ?? 1)) / (opts.rawPerLamport ?? 1 / LAMPORTS_PER_MICRO) / (opts.lamportsPerMicro ?? LAMPORTS_PER_MICRO))
     }
     if (u.pathname.endsWith('/swap')) {
       const { quoteResponse } = JSON.parse(init.body)

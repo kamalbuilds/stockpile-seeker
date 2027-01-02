@@ -10,6 +10,7 @@ import { shelfApi } from '@/features/shelf/data-access/shelf-api'
 import { tokenBalances } from '@/features/shelf/data-access/wallet-balances'
 import { pct, usd } from '@/features/shelf/util/format'
 import { sharesFromRaw } from '@/features/shelf/util/shares'
+import { heldStocks } from '@/features/shelf/util/stock-mints'
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
 
 export function WalletHoldings() {
@@ -19,7 +20,9 @@ export function WalletHoldings() {
     enabled: !!owner,
     queryFn: async () => {
       const bal = await tokenBalances(owner!).catch(() => null)
-      const pnl = await shelfApi.wallet(owner!, bal ? Object.keys(bal).filter((m) => bal[m] > 0) : [])
+      // Only stock tokens are named to the service: with no list, none are, and swap history still finds holdings.
+      const stocks = await shelfApi.mints().catch(() => null)
+      const pnl = await shelfApi.wallet(owner!, heldStocks(bal, stocks?.mints ?? null))
       return { pnl, bal }
     },
     queryKey: ['wallet-pnl', owner],

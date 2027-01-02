@@ -210,6 +210,7 @@ export const shelfApi = {
     ),
   wallet: (address: string, held: string[]) => get<WalletPnl>(`/api/wallet?address=${address}&held=${held.join(',')}`),
   discover: () => get<{ assets: DiscoverAsset[] }>('/api/discover'),
+  mints: () => get<{ mints: string[] }>('/api/mints'),
   basket: (ids: string[], micros: number[], index?: number, country?: string | null) =>
     get<BasketQuote>(`/api/basket?ids=${ids.join(',')}&micros=${micros.join(',')}${index ? `&index=${index}` : ''}${chosen(country)}`),
   prices: (ids: string[]) => get<{ prices: Record<string, number | null> }>(`/api/prices?ids=${ids.join(',')}`),

@@ -13,10 +13,11 @@ import { shortDate } from '@/features/basket/ui/money'
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Serif, usePaper } from '@/features/basket/ui/paper'
 import { buyProblem, needsNewQuote } from '@/features/basket/ui/problems'
+import { SellConsent } from '@/features/basket/ui/sell-consent'
 import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
 import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
 import { isUnknown, UnknownLeg } from '@/features/basket/ui/unknown-leg'
-import { isFeeRise } from '@/features/basket/util/buy-basket'
+import { isFeeRise, walletSupport } from '@/features/basket/util/buy-basket'
 import { isPending } from '@/features/basket/util/order'
 import type { Asset, Issuer } from '@/features/shelf/data-access/shelf-api'
 import { amountPaid, assertSolPrice, confirmSignature, executeBuy, quoteBuy, resumeShelfBuys, SOL_MINT, shelfStore, type PayWith, type Quote } from '@/features/shelf/util/buy'
@@ -49,6 +50,8 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
   const [st, setSt] = useState<BuyState>({ s: 'idle' })
   const quote = st.s === 'quoted' || st.s === 'signing' ? st.q : null
   const [agreed, setAgreed] = useUnwrapAgreed(quote)
+  const [sellAgreed, setSellAgreed] = useUnwrapAgreed(quote)
+  const [sendsItself, setSendsItself] = useState(false)
   const liveSnap: Snap | null = liveIssuer ? { asset: liveAsset, issuer: liveIssuer } : null
   // The last best issuer the shelf named: what a result or a purchase keeps when a refresh names none.
   const [last, setLast] = useState(liveSnap)
@@ -110,6 +113,8 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
       if (!wallet.account) addrRef.current = owner
       const q = await quoteBuy(amount, pay, i.mint, account.address, { decimals: i.decimals ?? 0, heardAt: a.heardAt, heardWall: a.heardWall, mint: i.mint, multiplier: i.multiplier, reference: a.reference.price, servedAt: a.servedAt, solReference: a.solReference })
       if (!q.cost) throw new Error('The network fee and account rent could not be read, so this purchase is not offered.')
+      // Asked the same way executeBuy asks, so the warning is on screen before the wallet that needs it opens.
+      setSendsItself(!(typeof wallet.signTransactions === 'function' && (await walletSupport(wallet, account.address)).mode === 'sign'))
       setSt((s) => landed(s, owner, addrRef.current, { note, q, s: 'quoted', snap }, asked, askedRef.current))
     } catch (e) {
       setSt((s) => landed(s, owner, addrRef.current, failed(e), asked, askedRef.current))
@@ -203,7 +208,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
           <Leader label="Network fee" value={solText(cost.feeLamports)} />
           <Leader
             label="Account rent"
-            sub={cost.newAccounts ? `held by the network for ${cost.newAccounts} new account${cost.newAccounts > 1 ? 's' : ''} in your wallet` : 'no new accounts needed'}
+            sub={cost.newAccounts ? `a one-time network cost to open ${cost.newAccounts} new account${cost.newAccounts > 1 ? 's' : ''} in your wallet. Stockpile does not return it` : 'no new accounts needed'}
             value={solText(cost.rentLamports)}
           />
           <Leader label="Price impact" value={(Number(q.priceImpactPct) * 100).toFixed(2) + '%'} />
@@ -211,6 +216,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
       ) : null}
 
       <UnwrapConsent agreed={agreed} lamports={unwraps} onChange={setAgreed} />
+      <SellConsent agreed={sellAgreed} needed={st.s === 'quoted' && sendsItself} onChange={setSellAgreed} />
       {st.s === 'quoted' && st.note ? <Notice title={st.note} tone="ink" /> : null}
       {st.s === 'signing' ? <WindowNotice noun="purchase" until={st.until} /> : null}
       {st.s === 'confirming' ? <Notice title="Sent" tone="ink">Waiting for Solana to confirm it. It is not bought until then.</Notice> : null}
@@ -229,7 +235,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
       {wallet.account ? <Mono selectable style={{ color: p.mute, fontSize: 12 }}>{`Paying from ${wallet.account.address}`}</Mono> : null}
 
       {st.s === 'quoted' ? (
-        <InkButton disabled={off || !st.q.cost || (unwraps > 0 && !agreed)} hint="Opens your wallet to approve the purchase" label="Approve and buy" onPress={() => void buy(st.q, st.snap)} />
+        <InkButton disabled={off || !st.q.cost || (unwraps > 0 && !agreed) || (sendsItself && !sellAgreed)} hint="Opens your wallet to approve the purchase" label="Approve and buy" onPress={() => void buy(st.q, st.snap)} />
       ) : (
         <InkButton
           busy={st.s === 'quoting' || st.s === 'signing' || st.s === 'confirming'}

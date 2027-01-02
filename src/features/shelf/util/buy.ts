@@ -159,6 +159,17 @@ function assertShareValue(q: Pick<Quote, 'outAmount' | 'usdMicros'>, asset: Pick
 
 const net = () => AbortSignal.timeout(NET_TIMEOUT_MS)
 
+// The way out has to exist: selling what this buy gets straight back to USDC may cost at most 2%, as on a basket leg.
+const MAX_ROUND_TRIP_PCT = 2
+async function assertWayBack(q: Pick<Quote, 'outputMint' | 'outAmount' | 'usdMicros'>) {
+  const back = await quote(q.outputMint, USDC_MINT, BigInt(q.outAmount)).catch(() => {
+    throw new Error('There is no route to sell this stock back right now, so it is not offered.')
+  })
+  const lossPct = ((q.usdMicros - Number(back.outAmount)) / q.usdMicros) * 100
+  if (!(lossPct <= MAX_ROUND_TRIP_PCT))
+    throw new Error(`Selling this straight back would lose ${lossPct.toFixed(1)}%, over the ${MAX_ROUND_TRIP_PCT}% limit, so it is not offered.`)
+}
+
 async function quote(inputMint: string, outputMint: string, amount: bigint): Promise<Omit<Quote, 'usdMicros'>> {
   const res = await fetch(
     `${JUP}/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amount}&slippageBps=${SWAP_SLIPPAGE_BPS}`,
@@ -216,6 +227,7 @@ export async function quoteBuy(usdAmount: number, payWith: PayWith, outputMint: 
         : { ...(await quote(SOL_MINT, outputMint, BigInt((await quote(USDC_MINT, SOL_MINT, BigInt(usdMicros))).outAmount))), usdMicros, at }
     if (asset) await assertSolPrice(base, asset)
     if (asset?.decimals !== undefined) assertShareValue(base, { decimals: asset.decimals, multiplier: asset.multiplier ?? null, reference: asset.reference ?? null })
+    await assertWayBack(base)
     return owner ? { ...base, owner, cost: (await proven(owner, base)).cost } : base
   }
   // A pool that moved between the quote and the check fails the simulation, about 1 SOL buy in 20. One whole new quote settles most of them. Nothing has been shown or signed yet.

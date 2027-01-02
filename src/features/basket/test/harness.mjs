@@ -663,12 +663,14 @@ async function route(w, url, init) {
       if (q.outputMint === USDC && w.mints[q.inputMint]) {
         const c = w.mints[q.inputMint]
         if (c.noRoute) return json({ errorCode: 'COULD_NOT_FIND_ANY_ROUTE', error: 'Could not find any route' }, 400)
-        const out = BigInt(Math.floor(Number(q.amount) * (c.sellRate ?? 1)))
+        const out = BigInt(Math.floor(Number(q.amount) * (c.sellRate ?? c.usdPerRaw ?? 1)))
         return json({ ...q, inAmount: q.amount, outAmount: String(out), otherAmountThreshold: String((out * 99n) / 100n), priceImpactPct: c.impact, routePlan: [], ...(c.saleQuoteLies ?? {}) })
       }
       const cfg = w.mints[q.outputMint]
       if (!cfg || cfg.noRoute) return json({ error: 'Could not find any route' }, 400)
       const out = BigInt(Math.floor(Number(q.amount) * cfg.rate * (cfg.outScale ?? 1)))
+      const paidMicros = q.inputMint === WSOL ? (Number(q.amount) * w.solUsdMicros) / 1e9 : Number(q.amount)
+      if (out > 0n) cfg.usdPerRaw = paidMicros / Number(out)
       return json({ ...q, ...(cfg.quoteLies ?? {}), inAmount: cfg.quoteLies?.inAmount ?? q.amount, outAmount: String(out), priceImpactPct: cfg.impact })
     }
     if (u.pathname.endsWith('/swap')) {

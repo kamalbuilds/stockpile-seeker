@@ -17,6 +17,7 @@ import { dayLabel, reasonFor, spendMoney, usdc } from '@/features/basket/ui/mone
 import { displayName } from '@/features/basket/ui/names'
 import { Label, Leader, Mono, Receipt, Rule, Serif, usePaper } from '@/features/basket/ui/paper'
 import { buyProblem, needsNewQuote } from '@/features/basket/ui/problems'
+import { SellConsent } from '@/features/basket/ui/sell-consent'
 import { UnwrapConsent, useUnwrapAgreed } from '@/features/basket/ui/unwrap-consent'
 import { useBuyRefusal } from '@/features/basket/ui/use-buy-refusal'
 import { useWalletChange } from '@/features/basket/ui/use-wallet-change'
@@ -84,6 +85,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   const last = useMemo(() => lastBasket(orders, wallet.account?.address), [orders, wallet.account?.address])
   const quoted = review.s === 'quoted' || review.s === 'signing' ? review.q : null
   const [agreed, setAgreed] = useUnwrapAgreed(quoted)
+  const [sellAgreed, setSellAgreed] = useUnwrapAgreed(review.s === 'quoted' || review.s === 'signing' ? review.q : null)
   const blocked = useBuyRefusal()
   const damaged = orderStore.damaged?.() ?? false
   const skipped = spend.skippedWeeks.includes(week)
@@ -288,7 +290,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
               <Leader label="Network fees" sub={solText(quoted.cost.feeLamports)} value={usdc(lamportsUsd(quoted.cost.feeLamports, quoted.cost.solUsdMicros))} />
               <Leader
                 label="Account rent"
-                sub={`${solText(quoted.cost.rentLamports)}, ${quoted.cost.newAccounts ? `held by the network for ${quoted.cost.newAccounts} new stock account${quoted.cost.newAccounts > 1 ? 's' : ''} in your wallet` : 'no new accounts needed'}`}
+                sub={`${solText(quoted.cost.rentLamports)}, ${quoted.cost.newAccounts ? `a one-time network cost to open ${quoted.cost.newAccounts} new stock account${quoted.cost.newAccounts > 1 ? 's' : ''} in your wallet. Stockpile does not return it` : 'no new accounts needed'}`}
                 value={usdc(lamportsUsd(quoted.cost.rentLamports, quoted.cost.solUsdMicros))}
               />
               <Leader strong label="Cost to buy" sub={quoted.cost.pctOfBasket.toFixed(1) + '% of the basket, paid in SOL'} value={usdc(quoted.cost.totalMicros)} />
@@ -314,7 +316,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
       {quoted && quoted.approvals > 1 ? (
         <Notice title={`Your wallet will ask ${quoted.approvals} times`} tone="ink">{`It takes ${quoted.maxPerRequest} transaction${quoted.maxPerRequest > 1 ? 's' : ''} per approval. Approve each one.`}</Notice>
       ) : null}
-      {quoted && quoted.mode === 'signAndSend' ? <Notice title="Your wallet sends for you" tone="ink">It signs and sends each purchase in one step, then we confirm it on Solana.</Notice> : null}
+      <SellConsent agreed={sellAgreed} needed={!!quoted && quoted.mode === 'signAndSend'} onChange={setSellAgreed} />
 
       {quoted ? <UnwrapConsent agreed={agreed} lamports={quoted.cost.unwrapsLamports} onChange={setAgreed} /> : null}
 
@@ -323,7 +325,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
       {blocked || refusedPrices ? null : reviewing && quoted ? (
         <InkButton
           busy={review.s === 'signing'}
-          disabled={damaged || quoted.balances.usdcMicros < quoted.budgetMicros || quoted.balances.lamports < quoted.cost.totalLamports || (quoted.cost.unwrapsLamports > 0 && !agreed)}
+          disabled={damaged || quoted.balances.usdcMicros < quoted.budgetMicros || quoted.balances.lamports < quoted.cost.totalLamports || (quoted.cost.unwrapsLamports > 0 && !agreed) || (quoted.mode === 'signAndSend' && !sellAgreed)}
           hint="Opens your wallet to approve the purchase"
           label={review.s === 'signing' ? 'Waiting for your wallet' : quoted.approvals > 1 ? `Approve in ${quoted.approvals} steps` : 'Approve and buy'}
           onPress={() => void approve(quoted)}
