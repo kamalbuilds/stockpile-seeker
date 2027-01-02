@@ -1,5 +1,5 @@
 import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
-import { buyWords } from '@/features/basket/util/buy-gate'
+import { buyWords, setupSteps } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { getLocales } from 'expo-localization'
 import { useState } from 'react'
@@ -49,10 +49,7 @@ export function BasketFeatureSetup() {
   // The country on screen, which on a first run is not saved yet.
   const gate = useBuyGate(country)
   const words = buyWords(gate)
-  // The weekly amount is only about buying, so it is left out only where buying is refused. A country still being
-  // checked keeps all three steps.
-  const short = gate.state === 'refused' && !!country
-  const step = at === 2 && short ? 1 : at
+  const { short, step, total } = setupSteps(gate, country, at)
 
   function save(write: () => void) {
     try {
@@ -92,7 +89,7 @@ export function BasketFeatureSetup() {
   return (
     <ShellUiPage>
       <View style={{ gap: 6 }}>
-        <Label>Step {step + 1} of {short ? 2 : 3}</Label>
+        <Label>Step {step + 1} of {total}</Label>
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700', lineHeight: 36 }}>
           {step === 0 ? 'Your money, your country' : step === 1 ? 'What do you already pay for?' : 'How much each Friday?'}
         </Serif>

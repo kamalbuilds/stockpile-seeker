@@ -1,4 +1,4 @@
-import { reminderAction } from '@/features/basket/util/buy-gate'
+import { reminderAction, mayInvite } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useStore } from '@nanostores/react'
 import { useEffect, useRef, useState } from 'react'
@@ -33,11 +33,11 @@ export function ReminderCard() {
     const sub = AppState.addEventListener('change', (s) => s === 'active' && load())
     return () => sub.remove()
   }, [])
-  if (state === null || failed || gate.state !== 'allowed') return null
+  if (state === null || failed || !mayInvite(gate)) return null
 
   async function turnOn() {
     try {
-      await enableFridayReminder(new Set(made ? made.split(',') : []), () => gateRef.current.state === 'allowed')
+      await enableFridayReminder(new Set(made ? made.split(',') : []), () => mayInvite(gateRef.current))
     } catch {
       setFailed(true)
     }

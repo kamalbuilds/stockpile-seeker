@@ -1,5 +1,5 @@
 import { IssuerDocs } from '@/features/basket/ui/issuer-docs'
-import { sellHeld, type WalletMode } from '@/features/basket/util/buy-gate'
+import { sellHeld, type WalletMode, singleBuyBlocked } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { useEffect, useRef, useState } from 'react'
@@ -74,7 +74,7 @@ export function BuyPanel({ asset: liveAsset, issuer: liveIssuer, fx }: { asset: 
   const [solOff, setSolOff] = useState<string | null | undefined>(undefined)
   const gate = useBuyGate()
   // Only a clear yes shows amounts and a review, and the answer that came with these prices counts too.
-  const blocked = gate.state !== 'allowed' || !!liveAsset.buyRefusal
+  const blocked = singleBuyBlocked(gate, liveAsset.buyRefusal)
   useEffect(() => void resumeShelfBuys().catch(() => undefined), [])
   const { solReference, servedAt, heardAt, heardWall } = asset
   useEffect(() => {

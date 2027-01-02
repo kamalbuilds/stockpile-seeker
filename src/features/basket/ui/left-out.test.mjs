@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { test } from 'node:test'
 
 await import('../test/harness.mjs')
@@ -53,4 +54,19 @@ test('left out: no line says the S&P 500 has no part when the basket that is bou
     plan: none,
   })
   assert.deepEqual(view.lines.filter((l) => /no S&P 500 part/.test(l)), [])
+})
+
+test('left out: squeezed lines open the section even with no dropped row, and the screen goes by that', () => {
+  const view = leftOutView({
+    again: true,
+    dropped: [],
+    finalPlan: { legs: [], indexMicros: 0 },
+    input: { budgetMicros: 5_000_000, currency: 'USD', entries: [], habits: [], week: '2027-01-01' },
+    last: [{ assetId: 'apple' }],
+    nameOf: (id) => id,
+    plan: { legs: [], indexMicros: 0 },
+  })
+  assert.deepEqual([view.rows.length, view.lines.length > 0, view.show], [0, true, true])
+  const screen = fs.readFileSync(new URL('./open-basket.tsx', import.meta.url), 'utf8')
+  assert.match(screen, /\{leftOut\.show \? \([\s\S]*\{leftOut\.lines\.map\(/)
 })

@@ -5,5 +5,6 @@ export function createMMKV({ id }) {
   return {
     getString: (key) => disk.get(id + ':' + key),
     set: (key, value) => void disk.set(id + ':' + key, value),
+    remove: (key) => void disk.delete(id + ':' + key),
   }
 }

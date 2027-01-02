@@ -1,7 +1,7 @@
 import { CountryCheck } from '@/features/basket/ui/country-check'
 import { IssuerDocs } from '@/features/basket/ui/issuer-docs'
 import { NOT_SOLD_TO } from '@/features/basket/util/issuer-docs'
-import { buyWords, sellHeld } from '@/features/basket/util/buy-gate'
+import { basketButton, mayInvite, buyWords, sellHeld } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useQuery } from '@tanstack/react-query'
 import { router } from 'expo-router'
@@ -93,7 +93,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   const gate = useBuyGate()
   const words = buyWords(gate)
   // Only a clear yes shows prices, buttons and purchases to come.
-  const closed = gate.state !== 'allowed'
+  const closed = !mayInvite(gate)
   const damaged = orderStore.damaged?.() ?? false
   const skipped = spend.skippedWeeks.includes(week)
   // A refusal or a review was about the old wallet. A sale already with the wallet is left alone.
@@ -127,7 +127,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
 
   // Said before anything else, on every branch below.
   const notice =
-    gate.state === 'allowed' ? null : !spend.country ? (
+    mayInvite(gate) ? null : !spend.country ? (
       <Receipt>
         <Label>Where you live</Label>
         <Mono style={{ fontSize: 14, lineHeight: 20 }}>Where do you live? Baskets are not offered in every country.</Mono>
@@ -209,6 +209,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
   }
 
   const reviewing = review.s === 'quoted' || review.s === 'signing'
+  const button = basketButton(gate, reviewing && !!quoted)
   const offline = preview.isError && !preview.data
   const recorded = spendMoney(spend.entries.filter((e) => weekKey(e.at) === weekKey(now)).reduce((sum, e) => sum + e.amountCents, 0), currency)
   const leftOut = leftOutView({
@@ -282,7 +283,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
               />
             </View>
           ) : null}
-          {leftOut.rows.length > 0 || leftOut.lines.length > 0 ? (
+          {leftOut.show ? (
             <View style={{ gap: 6 }}>
               <Rule />
               <Label>Left out</Label>
@@ -343,7 +344,7 @@ export function OpenBasket({ week, now, currency, onSigning }: { week: string; n
 
       {!closed && reviewing && quoted ? <IssuerDocs issuers={quoted.legs.map((l) => l.issuer)} /> : null}
 
-      {closed ? null : reviewing && quoted ? (
+      {button === null ? null : button === 'approve' && quoted ? (
         <InkButton
           busy={review.s === 'signing'}
           disabled={damaged || quoted.balances.usdcMicros < quoted.budgetMicros || quoted.balances.lamports < quoted.cost.totalLamports || (quoted.cost.unwrapsLamports > 0 && !agreed) || sellHeld(quoted.mode, sellAgreed)}

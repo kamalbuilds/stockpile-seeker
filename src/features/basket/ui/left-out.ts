@@ -54,7 +54,7 @@ export function leftOutView({
   again: boolean
   last: readonly { assetId: string }[]
   nameOf: (assetId: string) => string
-}): { rows: (Dropped & { name: string })[]; lines: string[] } {
+}): { rows: (Dropped & { name: string })[]; lines: string[]; show: boolean } {
   const previous = again && last.length ? last : null
   const rows = dropped.map((d) => ({ ...d, name: nameOf(d.assetId) }))
   const went = finalPlan ? whereItWent(finalPlan) : { toCompanies: 0, toIndex: 0 }
@@ -77,5 +77,6 @@ export function leftOutView({
   const left = rows.length > 0 || squeezed.length > 0
   const where = !finalPlan || !left ? null : !bought ? 'Nothing is bought, so nothing is spent.' : rows.length && parts.length ? `Where that money goes: ${parts.join(', ')}.` : null
   const lines = [where, ...squeezed, squeezed.length && bought ? 'Their money is split over what is bought above.' : null].filter((line): line is string => !!line)
-  return { lines, rows }
+  // Lines alone open the section: on a repeat of last time there may be no dropped row to show them under.
+  return { lines, rows, show: rows.length > 0 || lines.length > 0 }
 }

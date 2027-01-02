@@ -11,7 +11,7 @@ import { shelfApi } from '@/features/shelf/data-access/shelf-api'
 import { tokenBalances } from '@/features/shelf/data-access/wallet-balances'
 import { pct, usd } from '@/features/shelf/util/format'
 import { sharesFromRaw } from '@/features/shelf/util/shares'
-import { heldStocks, loadStockMints } from '@/features/shelf/util/stock-mints'
+import { holdingsNote, readHoldings } from '@/features/shelf/util/stock-mints'
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
 
 const stockStore = createMMKV({ id: 'stock-mints' })
@@ -24,9 +24,7 @@ export function WalletHoldings() {
     queryFn: async () => {
       const bal = await tokenBalances(owner!).catch(() => null)
       // Only stock tokens are named to the service: with no list, none are, and swap history still finds holdings.
-      const stocks = await loadStockMints(shelfApi.mints, stockStore)
-      const pnl = await shelfApi.wallet(owner!, heldStocks(bal, stocks.mints))
-      return { pnl, bal, listFailed: stocks.failed }
+      return readHoldings(bal, { mints: shelfApi.mints, wallet: (stocks) => shelfApi.wallet(owner!, stocks) }, stockStore)
     },
     queryKey: ['wallet-pnl', owner],
     refetchInterval: 60_000,
@@ -59,6 +57,7 @@ export function WalletHoldings() {
     }
   })
   const held = rows.filter((r) => r.has)
+  const note = holdingsNote(q.data, held.length)
   const total = held.every((r) => r.value != null) ? held.reduce((s, r) => s + (r.value ?? 0), 0) : null
   return (
     <Card className="gap-2 p-4">
@@ -68,8 +67,8 @@ export function WalletHoldings() {
       </Text>
       {q.isPending ? <Text className="text-muted">Reading your wallet…</Text> : null}
       {q.isError ? <Text className="text-sm text-danger">Could not read this wallet right now.</Text> : null}
-      {q.data?.listFailed ? <Text className="text-sm text-danger">The list of stock tokens could not be loaded, so a stock received by transfer may be missing. It is checked again.</Text> : null}
-      {q.data && !q.data.listFailed && held.length === 0 ? (
+      {note === 'list-failed' ? <Text className="text-sm text-danger">The list of stock tokens could not be loaded, so a stock received by transfer may be missing. It is checked again.</Text> : null}
+      {note === 'none' ? (
         <Text className="text-muted">
           No tokenized stocks in this wallet.
         </Text>

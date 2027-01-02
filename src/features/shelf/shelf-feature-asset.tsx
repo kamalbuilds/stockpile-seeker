@@ -1,4 +1,4 @@
-import { buyWords } from '@/features/basket/util/buy-gate'
+import { buyWords, stockVerdict } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useQuery } from '@tanstack/react-query'
@@ -150,6 +150,7 @@ function Verdict({ asset, best }: { asset: Asset & { serverBest: string | null }
   const gate = useBuyGate()
   const words = buyWords(gate)
   const { country } = useSpend()
+  const verdict = stockVerdict(gate, country, !!best || asset.issuers.some((i) => i.routable))
   const skipped = asset.issuers.filter((i) => i.mint !== asset.best && sharePrice(i))
   const priciest = skipped.reduce<Issuer | null>(
     (m, i) => ((sharePremium(i) ?? -1e9) > (m ? (sharePremium(m) ?? -1e9) : -1e9) ? i : m),
@@ -158,13 +159,15 @@ function Verdict({ asset, best }: { asset: Asset & { serverBest: string | null }
   return (
     <Card className="gap-2 border border-success/40 p-4">
       <Label>{best ? words.assetLabel(best.mint === asset.serverBest) : 'On Solana'}</Label>
-      {gate.state !== 'allowed' && !country ? (
+      {verdict === 'pick' ? (
         <View style={{ gap: 8 }}>
           <Text className="text-base text-foreground">Where do you live? Buying is not offered in every country.</Text>
           <CountryPicker onPick={setCountry} value={country} />
         </View>
-      ) : gate.state !== 'allowed' && (best || asset.issuers.some((i) => i.routable)) ? (
-        gate.state === 'refused' ? <Text className="text-base text-foreground">{gate.reason}</Text> : <CountryCheck gate={gate} />
+      ) : verdict === 'reason' && gate.state === 'refused' ? (
+        <Text className="text-base text-foreground">{gate.reason}</Text>
+      ) : verdict === 'check' && gate.state === 'unknown' ? (
+        <CountryCheck gate={gate} />
       ) : best ? (
         <Text className="text-base text-foreground">
           <Text className="font-bold">{best.symbol}</Text> from {best.issuer}:{' '}

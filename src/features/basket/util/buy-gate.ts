@@ -107,3 +107,20 @@ export function buyWords(gate: Gate) {
     weeklyNote: pick('USDC, split across your companies each Friday.', null),
   }
 }
+
+// What each screen does with the answer. One function each, so no screen grows its own reading of a state.
+export const mayInvite = (gate: Gate) => gate.state === 'allowed'
+// A screen holding a country that is not saved yet asks about that one.
+export const screenCountry = (saved: string | null, chosen: string | null | undefined) => (chosen === undefined ? saved : chosen)
+export const basketButton = (gate: Gate, reviewing: boolean): 'approve' | 'review' | null =>
+  !mayInvite(gate) ? null : reviewing ? 'approve' : 'review'
+export const retryOffered = <T>(gate: Gate, waiting: T[]): T[] => (mayInvite(gate) ? waiting : [])
+export const singleBuyBlocked = (gate: Gate, buyRefusal: unknown) => !mayInvite(gate) || !!buyRefusal
+// The weekly amount step is only about buying: it is left out where buying is refused, never while it is being checked.
+export function setupSteps(gate: Gate, country: string | null, at: number) {
+  const short = gate.state === 'refused' && !!country
+  return { short, step: short && at === 2 ? 1 : at, total: short ? 2 : 3 }
+}
+// What the top card of a stock page says: ask where the person lives, say why not, offer to check, or name the token.
+export const stockVerdict = (gate: Gate, country: string | null, offered: boolean): 'pick' | 'reason' | 'check' | 'token' =>
+  mayInvite(gate) ? 'token' : !country ? 'pick' : !offered ? 'token' : gate.state === 'refused' ? 'reason' : 'check'

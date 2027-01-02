@@ -1,5 +1,5 @@
 import { CoinGeckoAttribution } from '@/features/shelf/ui/coingecko-attribution'
-import { buyWords } from '@/features/basket/util/buy-gate'
+import { buyWords, mayInvite } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { router } from 'expo-router'
 import { useEffect, useState } from 'react'
@@ -51,7 +51,7 @@ function Basket({ currency }: { currency: string }) {
         <Serif accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700' }}>{words.homeTitle}</Serif>
       </View>
 
-      {marketClosed(now) && gate.state === 'allowed' ? (
+      {marketClosed(now) && mayInvite(gate) ? (
         <Notice title="Wall Street is closed. Solana is open." tone="warn">
           Stock tokens can price differently from the real share until the market opens.
         </Notice>

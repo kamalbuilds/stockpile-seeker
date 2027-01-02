@@ -1,5 +1,5 @@
 import { IssuerDocs } from '@/features/basket/ui/issuer-docs'
-import { buyWords, sellHeld } from '@/features/basket/util/buy-gate'
+import { buyWords, sellHeld, mayInvite, retryOffered } from '@/features/basket/util/buy-gate'
 import { useBuyGate } from '@/features/basket/ui/use-buy-gate'
 import { useState } from 'react'
 import { Linking, View } from 'react-native'
@@ -129,7 +129,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
 
   // A retry is a buy: offered only on a clear yes, and the screen says why when legs wait for it.
   const waiting = orders.filter((o) => legsToRetry(o).length > 0)
-  const retryOrders = gate.state === 'allowed' ? waiting : []
+  const retryOrders = retryOffered(gate, waiting)
 
   return (
     <View style={{ gap: 14 }}>
@@ -177,7 +177,7 @@ export function OrderReceipt({ orders, onDropped }: { orders: Order[]; onDropped
       <SellConsent agreed={sellAgreed} mode={look?.quote.mode} onChange={setSellAgreed} />
       {look ? <IssuerDocs issuers={look.quote.legs.map((l) => l.issuer)} /> : null}
 
-      {waiting.length > 0 && gate.state !== 'allowed' ? (
+      {waiting.length > 0 && !mayInvite(gate) ? (
         gate.state === 'refused' ? <Notice title="Buying is off" tone="warn">{gate.reason}</Notice> : <CountryCheck gate={gate} />
       ) : null}
 
