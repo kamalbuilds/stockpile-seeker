@@ -11,7 +11,7 @@
         "android.permission.SYSTEM_ALERT_WINDOW"
       ],
       "package": "com.kamalbuilds.shelf",
-      "versionCode": 4,
+      "versionCode": 10,
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "android.permission.CAMERA"
