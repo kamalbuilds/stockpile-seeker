@@ -13,7 +13,9 @@ export function compactUsd(n: number) {
 
 export function pct(n: number | null | undefined, digits = 2) {
   if (n === null || n === undefined || !Number.isFinite(n)) return 'n/a'
-  return `${n > 0 ? '+' : ''}${n.toFixed(digits)}%`
+  // A move that rounds to nothing has no sign: never "-0.00%".
+  const v = Number(n.toFixed(digits)) || 0
+  return `${v > 0 ? '+' : ''}${v.toFixed(digits)}%`
 }
 
 export function closeLabel(ms: number) {
