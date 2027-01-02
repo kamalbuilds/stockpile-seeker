@@ -46,10 +46,10 @@ async function v1Quote(input, output, amount) {
       const impact = Number(q.priceImpactPct) * 100
       value = { routable: true, priceImpactPct: Number.isFinite(impact) ? impact : null, outAmount: q.outAmount }
     }
-    // Busy is not "no route": it is asked again next time instead of being remembered.
-    if (r.status === 429 || r.status >= 500) return value
+    // Busy or down is not "no route": the whole question is answered "try again", and nothing is remembered.
+    if (r.status === 429 || r.status >= 500) throw new Error(String(r.status))
   } catch {
-    return value
+    throw Object.assign(new Error('Jupiter is busy right now. Try again in a minute.'), { status: 503 })
   }
   if (quotes.size > 500) quotes.clear()
   quotes.set(key, { value, until: Date.now() + 30_000 })

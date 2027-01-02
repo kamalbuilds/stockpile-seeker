@@ -1,5 +1,6 @@
 import { catalog } from './match.js'
-import { getIssuers, solReference } from './asset.js'
+import { getIssuers, MIN_LIQUIDITY_USD, solReference } from './asset.js'
+import { measure } from './depth.js'
 import { quote, sell } from './jupiter.js'
 
 // CoinGecko RWA id of SPDR S&P 500 ETF Trust. Its Solana tokens come from CoinGecko's own token list, never a hardcoded mint.
@@ -43,16 +44,52 @@ export function parseBasket({ ids, micros: amounts, index } = {}) {
   return { ids: idList, micros: legMicros, index: indexMicros }
 }
 
+// Why one token is not offered, or null. Without a measurement only a deep pool near the reference passes, and the app measures the rest itself.
+function refusal(i, m, reference) {
+  const gap = (price) => Math.abs(price / reference - 1) * 100
+  if (!m) return i.price && i.liquidityUsd >= MIN_LIQUIDITY_USD && gap(i.price) <= MAX_REFERENCE_GAP_PCT ? null : 'Jupiter could not be asked about this token just now, and its pools are small. Try again in a minute'
+  if (!m.routable) return 'No Jupiter route for this token right now'
+  if (m.impactPct > MAX_IMPACT_PCT) return `Price impact ${m.impactPct.toFixed(2)}% is over ${MAX_IMPACT_PCT}%`
+  const away = gap(priceAt(i, m))
+  if (!(away <= MAX_REFERENCE_GAP_PCT)) return `Quote is ${away.toFixed(1)}% away from the reference price`
+  if (m.roundTripPct === null) return 'No sell quote, so the exit could not be checked'
+  return m.roundTripPct > MAX_ROUND_TRIP_PCT ? `Selling back loses ${m.roundTripPct.toFixed(1)}%, over ${MAX_ROUND_TRIP_PCT}%` : null
+}
+const priceAt = (i, m) => m.size / 1e6 / ((Number(m.out) / 10 ** i.decimals) * i.multiplier)
+
+// The allowed tokens in order of their pools. The first that passes is the leg, and deep ones after it go along for the app to try next. When none passes the leg says why the first did not.
+// A measurement that takes too long counts as not known: the answer is for a person who is waiting, and it is there for the next one.
+const WAIT_MS = 4_000
+async function firstGood(leg, usable, amount, reference) {
+  const until = Date.now() + WAIT_MS
+  let why = null
+  for (const [k, i] of usable.entries()) {
+    let timer
+    const late = new Promise((r) => (timer = setTimeout(r, Math.max(0, until - Date.now()), null)))
+    const m = await Promise.race([measure(i.mint, amount), late])
+    clearTimeout(timer)
+    const offer = ({ issuer, symbol, mint, decimals, multiplier, price }, seen) => ({ issuer, symbol, mint, decimals, multiplier, price: price ?? reference, priceImpactPct: seen?.impactPct ?? null, roundTripPct: seen?.roundTripPct ?? null })
+    const no = refusal(i, m, reference)
+    if (no === null) {
+      const { symbol, ...first } = offer(i, m)
+      const others = usable.slice(k + 1).filter((o) => refusal(o, null, reference) === null).map((o) => offer(o, null))
+      return { ...leg, ...first, price: m ? priceAt(i, m) : first.price, buyable: true, ...(others.length && { others }) }
+    }
+    why ??= { ...leg, ...offer(i, m), symbol: leg.symbol, reason: no }
+  }
+  return why
+}
+
 // The leg names the issuer and mint it would buy, or says why it cannot. Never substitutes silently.
-// The app builds the swap itself and holds it to 1% impact, 5% around the reference and a 2% way back, so for it this service only picks the token: the allowed issuer with the deepest pools.
-// v1: a version before 0.5.0 leaves those three checks to this service, with one Jupiter quote per candidate issuer at the leg's own dollar size.
+// The app builds and proves the swap itself. This is the second opinion: the same three limits (1% impact, 5% around the reference, 2% way back) on this service's own measurements.
+// v1: a version before 0.5.0 leaves those checks to this service alone, with one Jupiter quote per candidate issuer at the leg's own dollar size.
 async function quoteLeg(id, amount, allows, v1) {
   const leg = { id, name: catalog[id]?.name ?? null, symbol: catalog[id]?.symbol.toUpperCase() ?? null, image: null, issuer: null, mint: null, decimals: null, multiplier: null, price: null, micros: amount, buyable: false, priceImpactPct: null, roundTripPct: null, reference: null, referenceSource: null, referenceAt: null, reason: null }
   const fail = (reason) => ({ ...leg, reason })
   if (id !== INDEX_ID && !catalog[id].onSolana) return fail('No Solana token for this company')
   let asset
   try {
-    asset = await getIssuers(id)
+    asset = await getIssuers(id, v1)
   } catch (e) {
     return fail(`Market data unavailable: ${e.message}`)
   }
@@ -71,8 +108,7 @@ async function quoteLeg(id, amount, allows, v1) {
   }
   if (!v1) {
     if (!asset.reference) return fail('No reference price to check this purchase against')
-    const [{ issuer, mint, decimals, multiplier, price }] = usable
-    return { ...leg, issuer, mint, decimals, multiplier, price: price ?? asset.reference, buyable: true }
+    return firstGood(leg, usable, amount, asset.reference)
   }
   const quoted = await Promise.all(
     usable.map(async (i) => {

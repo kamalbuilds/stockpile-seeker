@@ -4,7 +4,7 @@ import { getMintConfigs, multiplierAt, perShare } from './multiplier.js'
 import { catalog } from './match.js'
 import { lastCloseMs, sessionAt } from './session.js'
 
-const MIN_LIQUIDITY_USD = 25_000
+export const MIN_LIQUIDITY_USD = 25_000
 const MAX_UNKNOWN_GAP_PCT = 5
 
 // A reference price is a positive finite number per share. Anything else is no reference.
@@ -20,7 +20,8 @@ export async function solReference() {
 }
 
 // Issuer rows for one RWA. Prices are per share: CoinGecko's onchain price is per raw token, the mint's multiplier turns raw into shares.
-export async function getIssuers(id) {
+// live: also ask Jupiter which of the deep pools it prices. A basket does not need it: it measures the tokens it offers.
+export async function getIssuers(id, live = true) {
   const d = await cg(`/rwas/${encodeURIComponent(id)}?tokens=true&tokenized_market_data=true`, 60_000)
   const sol = (d.tokens || []).filter((t) => t.platforms?.solana)
   const md = d.tokenized_market_data || {}
@@ -69,9 +70,9 @@ export async function getIssuers(id) {
   // A pool deep enough on CoinGecko that Jupiter does not price is a stale pool: no route and no premium.
   // When Jupiter says nothing the pool stands only near the reference: the app still builds and proves the swap itself before it offers one.
   const deep = issuers.filter((i) => i.price && i.liquidityUsd >= MIN_LIQUIDITY_USD)
-  const live = deep.length ? await jupiterPrices(deep.map((i) => i.mint)) : new Map()
+  const priced = deep.length && live ? await jupiterPrices(deep.map((i) => i.mint)) : new Map()
   for (const i of deep) {
-    i.routable = live.get(i.mint) ?? (reference !== null && Math.abs(i.price / reference - 1) * 100 <= MAX_UNKNOWN_GAP_PCT)
+    i.routable = priced.get(i.mint) ?? (reference !== null && Math.abs(i.price / reference - 1) * 100 <= MAX_UNKNOWN_GAP_PCT)
     if (i.routable && reference) i.premiumPct = ((i.price - reference) / reference) * 100
   }
   return { d, md, reference, referenceAt, issuers }
